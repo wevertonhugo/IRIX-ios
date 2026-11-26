@@ -1,0 +1,34 @@
+name: IrixStudio
+options:
+  bundleIdPrefix: com.weverton
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  IrixStudio:
+    type: application
+    platform: iOS
+    sources: [IrixStudio]
+    scheme: {}
+    info:
+      path: IrixStudio/Info.plist
+      properties:
+        CFBundleDisplayName: IRIX
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSPhotoLibraryUsageDescription: "O IRIX abre os vídeos que você escolher para editar."
+        NSPhotoLibraryAddUsageDescription: "O IRIX salva o vídeo editado nas suas Fotos."
+        NSSpeechRecognitionUsageDescription: "O IRIX transcreve a sua fala para cortar regravações e criar as legendas."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.weverton.irixstudio
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_BITCODE: "NO"
