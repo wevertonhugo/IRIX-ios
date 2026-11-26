@@ -1,0 +1,42 @@
+title: "IRIX STUDIO AI - servidor gratuito"
+description: "Cria a rede e o servidor ARM gratuito (Always Free) com o IRIX já preparado."
+schemaVersion: 1.1.0
+version: "20261126"
+locale: "pt_BR"
+variableGroups:
+  - title: "IRIX"
+    variables: [senha, ocpus, memoria_gb]
+  - title: "Automático"
+    visible: false
+    variables: [tenancy_ocid, compartment_ocid, region]
+variables:
+  senha:
+    type: password
+    title: "Senha do IRIX (usuário: irix)"
+    description: "Mínimo 10 caracteres: letras, números ou @ # ! . _ -"
+    required: true
+    pattern: "^[A-Za-z0-9@#!._-]{10,}$"
+  ocpus:
+    type: integer
+    title: "OCPUs (gratuito: até 2)"
+    minimum: 1
+    maximum: 2
+    default: 1
+    required: true
+  memoria_gb:
+    type: integer
+    title: "Memória em GB (gratuito: até 12)"
+    minimum: 6
+    maximum: 12
+    default: 6
+    required: true
+outputGroups:
+  - title: "Seu IRIX"
+    outputs: [endereco_do_irix, ip_publico]
+outputs:
+  endereco_do_irix:
+    type: link
+    title: "Abra no Safari do iPhone"
+  ip_publico:
+    type: copyableString
+    title: "IP público"

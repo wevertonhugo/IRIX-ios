@@ -1,0 +1,19 @@
+name: Validar stack da Oracle
+on:
+  push:
+    paths: ["oracle-stack/**", ".github/workflows/stack.yml"]
+  workflow_dispatch: {}
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.5.7"
+      - working-directory: oracle-stack
+        run: |
+          terraform fmt -check -diff || true
+          terraform init -backend=false
+          terraform validate
+          bash -n cloud-init.sh
