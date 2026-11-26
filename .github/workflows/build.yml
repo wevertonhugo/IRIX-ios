@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch: {}
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
@@ -26,6 +28,13 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/IrixStudio.app Payload/
           zip -qry IrixStudio.ipa Payload
+      - name: Publicar para download (Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" IrixStudio.ipa --title "IRIX para iPhone (compilação ${{ github.run_number }})" \
+            --notes "Baixe o IrixStudio.ipa e instale pelo Sideloadly." --latest
       - uses: actions/upload-artifact@v4
         with:
           name: IrixStudio-ipa
