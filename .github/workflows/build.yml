@@ -2,6 +2,7 @@ name: Compilar IRIX (.ipa)
 on:
   push:
     branches: [main]
+    paths: ["IrixStudio/**", "project.yml", ".github/workflows/build.yml"]
   workflow_dispatch: {}
 permissions:
   contents: write

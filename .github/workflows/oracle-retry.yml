@@ -1,0 +1,49 @@
+name: Criar servidor na Oracle (tentativa automática)
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch: {}
+permissions:
+  actions: write
+  issues: write
+  contents: read
+concurrency: oracle-retry
+jobs:
+  tentar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar acesso à Oracle
+        id: cfg
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          if [ -z "$OCI_CONFIG" ] || [ -z "$OCI_PRIVATE_KEY" ]; then
+            echo "Faltam os segredos OCI_CONFIG / OCI_PRIVATE_KEY / OCI_STACK_OCID no GitHub."; exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/chave.pem
+          chmod 600 ~/.oci/chave.pem
+          printf '%s\n' "$OCI_CONFIG" | grep -v '^key_file' > ~/.oci/config
+          echo "key_file=$HOME/.oci/chave.pem" >> ~/.oci/config
+          grep -q '^\[DEFAULT\]' ~/.oci/config || sed -i '1i [DEFAULT]' ~/.oci/config
+          chmod 600 ~/.oci/config
+          pip install -q oci
+      - name: Tentar criar o servidor
+        id: tentar
+        if: steps.cfg.outputs.ok == 'true'
+        env:
+          STACK_ID: ${{ secrets.OCI_STACK_OCID }}
+        run: python tools/oracle_retry.py
+      - name: Avisar e parar as tentativas
+        if: steps.tentar.outputs.done == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create -R "${{ github.repository }}" \
+            --title "Servidor do IRIX criado na Oracle!" \
+            --body "O servidor foi criado. IP: ${{ steps.tentar.outputs.ip }}. Espere uns 10 minutos e abra no Safari do iPhone: ${{ steps.tentar.outputs.url }} (usuário irix e a sua senha)."
+          gh workflow disable oracle-retry.yml -R "${{ github.repository }}"
