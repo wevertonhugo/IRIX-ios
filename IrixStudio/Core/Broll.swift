@@ -197,6 +197,7 @@ enum Broll {
     static func sources(_ s: IrixSettings) -> [BrollSource] {
         var src: [BrollSource] = []
         if let lib = LocalLibrarySource.saved() { src.append(lib) }
+        if PhotoLibrarySource.enabled && PhotoLibrarySource.authorized { src.append(PhotoLibrarySource()) }
         if !s.pixabayKey.isEmpty { src.append(PixabaySource(key: s.pixabayKey)) }
         if !s.pexelsKey.isEmpty { src.append(PexelsSource(key: s.pexelsKey)) }
         if !s.unsplashKey.isEmpty { src.append(UnsplashSource(key: s.unsplashKey)) }
@@ -292,6 +293,9 @@ enum Broll {
         let history = loadHistory()
         let vertical = tl.height > tl.width
         var dead = Set<String>()
+        // variedade dentro do vídeo: o mesmo clipe (mesmo em outro banco), o mesmo autor e o mesmo conceito não se repetem
+        var usedSigs = Set<String>(), authorUses: [String: Int] = [:], conceptUses: [String: Int] = [:]
+        func sig(_ c: BrollCandidate) -> String? { c.duration > 0 && c.width > 0 ? "\(c.width)x\(c.height)|\(Int(c.duration.rounded()))" : nil }
         for sid in concepts.keys.sorted(by: { sp[$0]!.0 < sp[$1]!.0 }) {
             let (a, b) = sp[sid]!
             let start = a + 0.25
@@ -299,6 +303,8 @@ enum Broll {
             if dur < 1.8 || start < 3.0 || start + dur > finalStart - 0.2 || start - lastEnd < 2.0 { continue }
             if covered + dur > limit { break }
             let con = concepts[sid]!
+            let reuse = conceptUses[con.name, default: 0]
+            if reuse >= 2 && con.name != "llm" { log.append("B-roll: conceito \"\(con.name)\" já usado 2 vezes; frase sem B-roll para não repetir"); continue }
             var pool: [(Double, Double, BrollCandidate, BrollSource, String)] = []
             var photoStage = false
             for src in sources where !dead.contains(src.name) {
@@ -306,12 +312,15 @@ enum Broll {
                     if pool.contains(where: { $0.1 >= 0.5 }) { break }
                     photoStage = true
                 }
-                let isLocal = src is LocalLibrarySource
+                let isLocal = src is LocalLibrarySource, isPhotos = src is PhotoLibrarySource
                 let sentWords = Set(TextUtil.contentTokens(S[sid]!.text).map { TextUtil.stripAccents($0) })
-                let qs = isLocal ? [([con.name] + con.stems.sorted() + con.queries + TextUtil.contentTokens(S[sid]!.text)).joined(separator: " ")] : Array(con.queries.prefix(3))
+                // na segunda vez do mesmo conceito, começa pelas outras buscas
+                let rotated = reuse > 0 && con.queries.count > 1 ? Array(con.queries.dropFirst(reuse)) + Array(con.queries.prefix(reuse)) : con.queries
+                let qs = isLocal ? [([con.name] + con.stems.sorted() + con.queries + TextUtil.contentTokens(S[sid]!.text)).joined(separator: " ")]
+                       : isPhotos ? [(con.queries + con.tags.sorted()).joined(separator: " ")] : Array(rotated.prefix(3))
                 for q in qs {
                     let found: [BrollCandidate]
-                    do { found = try await src.search(q, lang: "en").filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.5) } }
+                    do { found = try await src.search(q, lang: "en").filter { !usedIds.contains($0.id) && !(sig($0).map(usedSigs.contains) ?? false) && ($0.duration == 0 || $0.duration >= dur + 0.5) } }
                     catch { log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(90))))"); dead.insert(src.name); break }
                     for c in found {
                         let rel = isLocal ? LocalLibrarySource.relevance(c.tags, con, sentWords) : BrollConcepts.relevance(c.tags, con.tags, q)
@@ -319,6 +328,8 @@ enum Broll {
                         let jit = hashFrac("\(projectKey)|\(sid)|\(c.provider)\(c.id)|\(p.brollSeed)") * 0.08
                         var fs = candidateScore(c, rel: rel, vertical: vertical, durNeeded: dur, history: history, projectKey: projectKey, jitter: jit)
                         if isLocal { fs += 0.3 }                          // sua biblioteca tem prioridade
+                        if isPhotos { fs += 0.2 }                         // depois, a sua galeria
+                        fs -= 0.18 * Double(authorUses[c.credit, default: 0]) + 0.1 * Double(reuse)
                         pool.append((fs, rel, c, src, q))
                     }
                 }
@@ -335,6 +346,9 @@ enum Broll {
                 if chosen.kind == "image" { path = prepareImage(path) }
             } catch { log.append("B-roll: falha ao baixar de \(chosen.provider) (\(String(error.localizedDescription.prefix(90))))"); continue }
             usedIds.insert(chosen.id)
+            if let sg = sig(chosen) { usedSigs.insert(sg) }
+            authorUses[chosen.credit, default: 0] += 1
+            conceptUses[con.name, default: 0] += 1
             var srcIn = 0.0
             if chosen.duration > dur + 1.2 { srcIn = ((0.3 + hashFrac("\(projectKey)|\(sid)") * max(0, chosen.duration - dur - 1.2)) * 100).rounded() / 100 }
             out.append(BrollItem(file: path, srcIn: srcIn, kind: chosen.kind, candKey: "\(chosen.provider):\(chosen.id)", outStart: (start * 1000).rounded() / 1000,

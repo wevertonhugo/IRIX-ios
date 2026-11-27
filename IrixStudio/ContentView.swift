@@ -38,6 +38,7 @@ struct ContentView: View {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
+                        Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         TimelineEditor(studio: studio, v: v)
                         ChatPanel(studio: studio)
                         BrollPanel(studio: studio, v: v)
@@ -65,18 +66,14 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) { SettingsView() }
             .fullScreenCover(isPresented: $showCanvas) { if let v = studio.current { PositionCanvas(studio: studio, v: v) } }
             .fullScreenCover(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
-            .fullScreenCover(isPresented: $showFull) {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    if let player = studio.player { PlayerView(player: player).ignoresSafeArea() }
-                    Button { showFull = false } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)) }
-                        .padding(.top, 8).padding(.trailing, 16)
-                }
-                .onAppear { studio.player?.play() }
-            }
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
+    }
+
+    private func openFull(_ player: AVPlayer) {
+        showFull = true
+        FullScreenPlayer.present(player) { showFull = false }
     }
 
     private var header: some View {
@@ -114,12 +111,12 @@ struct ContentView: View {
                     ForEach(studio.versions) { Text($0.id).tag($0.id) }
                 }.pickerStyle(.segmented)
             }
-            PlayerView(player: player)
+            PlayerView(player: showFull ? nil : player)
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(alignment: .topTrailing) {
-                    Button { showFull = true } label: {
+                    Button { openFull(player) } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").font(.headline).padding(9)
                             .background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white)
                     }.padding(10)
@@ -159,15 +156,44 @@ struct ContentView: View {
 // MARK: - opções (mesmos controles do IRIX do Windows)
 /// player com tela cheia e velocidade (0.5x a 3x; só muda a reprodução)
 struct PlayerView: UIViewControllerRepresentable {
-    let player: AVPlayer
+    let player: AVPlayer?
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player
-        vc.speeds = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0].map { AVPlaybackSpeed(rate: Float($0), localizedName: String(format: "%.1fx", $0)) }
+        vc.speeds = FullScreenPlayer.speeds
         vc.allowsPictureInPicturePlayback = false
         return vc
     }
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { if vc.player !== player { vc.player = player } }
+}
+
+/// tela cheia de verdade: o player do sistema apresentado por cima de tudo (com velocidade e botão de fechar)
+final class ClosingPlayerController: AVPlayerViewController {
+    var onClose: (() -> Void)?
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil { onClose?(); onClose = nil }
+    }
+}
+
+enum FullScreenPlayer {
+    static let speeds = [0.5, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0].map { AVPlaybackSpeed(rate: Float($0), localizedName: String(format: "%gx", $0)) }
+    @MainActor static func present(_ player: AVPlayer, onClose: @escaping () -> Void) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene.windows.first?.rootViewController else { onClose(); return }
+        while let p = top.presentedViewController { top = p }
+        let vc = ClosingPlayerController()
+        vc.onClose = onClose
+        vc.speeds = speeds
+        vc.allowsPictureInPicturePlayback = false
+        vc.modalPresentationStyle = .fullScreen
+        vc.videoGravity = .resizeAspect
+        // solta o player da miniatura antes, para o vídeo não ficar preto
+        DispatchQueue.main.async {
+            vc.player = player
+            top.present(vc, animated: true) { player.play() }
+        }
+    }
 }
 
 struct EditorOptions: View {

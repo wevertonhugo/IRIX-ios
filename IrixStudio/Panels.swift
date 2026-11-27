@@ -190,6 +190,23 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var testResult = ""
     @State private var pickFolder = false
+    @State private var photosOn = PhotoLibrarySource.enabled
+    @State private var albumSel = PhotoLibrarySource.albumId ?? ""
+    @State private var albums: [(id: String, title: String)] = []
+    @State private var photoMsg = ""
+    @State private var indexing = false
+
+    private func indexNow(full: Bool = false) async {
+        indexing = true
+        photoMsg = "Lendo a galeria…"
+        var last = (indexed: 0, total: 0), prev = -1
+        repeat {
+            prev = last.indexed
+            last = await PhotoLibrarySource.updateIndex(budget: 400) { n, t in Task { @MainActor in photoMsg = "Lendo a galeria… \(n) de \(t)" } }
+        } while full && last.indexed < last.total && last.indexed > prev
+        photoMsg = "\(last.0) de \(last.1) itens prontos para B-roll"
+        indexing = false
+    }
 
     var body: some View {
         NavigationStack {
@@ -204,7 +221,26 @@ struct SettingsView: View {
                         Spacer()
                         Button("Escolher") { pickFolder = true }
                     }
-                    Text("Ordem: sua pasta → vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
+                    Toggle("Usar fotos e vídeos do iPhone como B-roll", isOn: Binding(get: { photosOn }, set: { on in
+                        Task {
+                            if on && !(await PhotoLibrarySource.requestAccess()) { photoMsg = "Sem acesso às Fotos. Libere em Ajustes do iPhone → Apps → IRIX → Fotos → Acesso total."; return }
+                            photosOn = on; UserDefaults.standard.set(on, forKey: PhotoLibrarySource.enabledKey)
+                            if on { albums = PhotoLibrarySource.albums(); await indexNow() }
+                        }
+                    }))
+                    if photosOn {
+                        Picker("De onde", selection: Binding(get: { albumSel }, set: { albumSel = $0; UserDefaults.standard.set($0.isEmpty ? nil : $0, forKey: PhotoLibrarySource.albumKey); Task { await indexNow() } })) {
+                            Text("Toda a galeria").tag("")
+                            ForEach(albums, id: \.id) { Text($0.title).tag($0.id) }
+                        }
+                        HStack {
+                            Text(photoMsg).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(indexing ? "Lendo…" : "Ler a galeria agora") { Task { await indexNow(full: true) } }.disabled(indexing)
+                        }
+                        Text("A leitura acontece só no iPhone (nada é enviado). O IRIX reconhece o que aparece em cada foto ou vídeo e usa quando combina com a fala. Dica: crie um álbum \"B-roll\" com as suas cenas e escolha ele acima.").font(.caption2)
+                    } else if !photoMsg.isEmpty { Text(photoMsg).font(.caption).foregroundStyle(.orange) }
+                    Text("Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
                 Section("Revisor") {
                     Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
@@ -220,6 +256,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .onAppear { if photosOn && PhotoLibrarySource.authorized { albums = PhotoLibrarySource.albums(); let ix = PhotoLibrarySource.loadIndex(); photoMsg = "\(ix.count) itens lidos" } }
             .fileImporter(isPresented: $pickFolder, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { LocalLibrarySource.save(u) } }
             .navigationTitle("Ajustes")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }

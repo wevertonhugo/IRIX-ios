@@ -212,7 +212,12 @@ final class Studio: ObservableObject {
             let srcs = Broll.sources(settings)
             if p.broll != "off" && !srcs.isEmpty {
                 setProgress("\(vid): Buscando B-roll", 0.04)
+                if PhotoLibrarySource.enabled && PhotoLibrarySource.authorized {
+                    setProgress("Lendo a galeria para B-roll", 0.42)
+                    await PhotoLibrarySource.updateIndex(budget: 300)
+                }
                 tl.broll = await Broll.plan(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
+                Broll.recordUsage(tl.broll, projectKey: projectKey)
                 Broll.recordUsage(tl.broll, projectKey: projectKey)
             } else if p.broll == "on" {
                 notes.append("B-roll automático pedido, mas não há fonte: coloque a chave do Pixabay em Ajustes ou ligue o Openverse.")

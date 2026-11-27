@@ -27,11 +27,12 @@ enum BurnedText {
             let toks = (req.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.6 }
                 .flatMap { TextUtil.norm($0.string).split(separator: " ").map { TextUtil.stripAccents(String($0)) } }.filter { $0.count >= 3 }
             let near = Set(words.filter { $0.1 - 2.5 <= t && t <= $0.2 + 2.5 && $0.0.count >= 3 }.map(\.0))
-            let match = toks.filter { near.contains($0) || spoken.contains($0) }
-            if match.count >= 2 { hits += 1; found.append(match.prefix(6).joined(separator: " ")) }
+            let match = toks.filter { near.contains($0) && !TextUtil.stopwords.contains($0) }
+            if Set(match).count >= 3 { hits += 1; found.append(match.prefix(6).joined(separator: " ")) }
         }
         let ratio = frames > 0 ? Double(hits) / Double(frames) : 0
-        return (ratio >= 0.4, ratio, Array(found.prefix(3)))
+        _ = spoken
+        return (ratio >= 0.5, ratio, Array(found.prefix(3)))
     }
 }
 

@@ -20,7 +20,7 @@ targets:
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSPhotoLibraryUsageDescription: "O IRIX abre os vídeos que você escolher para editar."
+        NSPhotoLibraryUsageDescription: "O IRIX abre os vídeos que você escolher para editar e, se você ativar, usa suas fotos e vídeos como imagens de apoio (B-roll). Tudo é analisado no próprio iPhone."
         NSPhotoLibraryAddUsageDescription: "O IRIX salva o vídeo editado nas suas Fotos."
         NSSpeechRecognitionUsageDescription: "O IRIX transcreve a sua fala para cortar regravações e criar as legendas."
     settings:

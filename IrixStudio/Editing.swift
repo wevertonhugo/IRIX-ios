@@ -218,40 +218,68 @@ struct CaptionEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var i = 0
     @State private var texts: [Int: String] = [:]
-    @State private var text = ""
     @State private var frame: UIImage?
     @State private var dy = 0.0          // deslocamento arrastado (fração da altura)
     @State private var dragStart: Double?
     @State private var scaleSteps = 0
     @State private var showLook = false
+    @State private var showAll = false
     @FocusState private var focused: Bool
 
     var caps: [CaptionEvent] { v.timeline.captions }
     var tl: Timeline { v.timeline }
 
+    private func binding(_ k: Int) -> Binding<String> {
+        Binding(get: { texts[k] ?? caps[k].text }, set: { texts[k] = $0 })
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
+            Group {
                 if caps.isEmpty {
-                    Spacer()
-                    Text("Esta versão não tem legendas. Ligue \"Legendas\" nas opções e crie uma versão.").multilineTextAlignment(.center).padding()
-                    Spacer()
+                    VStack(spacing: 14) {
+                        Spacer()
+                        Text("Esta versão saiu sem legendas.").font(.headline)
+                        Text("Se o IRIX achou que o vídeo já tinha legenda gravada, ele desliga as dele. Toque abaixo para criar uma versão com legendas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Button("Criar versão com legendas") {
+                            dismiss()
+                            Task { var p = studio.params; p.captions = true; p.captionsForce = true; studio.params = p; await studio.createVersion(label: "com legendas") }
+                        }.buttonStyle(.borderedProminent)
+                        Spacer()
+                    }.padding()
+                } else if showAll {
+                    List(caps.indices, id: \.self) { k in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(String(format: "%.1fs", caps[k].outStart)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            TextField("(apagada)", text: binding(k), axis: .vertical).font(.body)
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
                 } else {
-                    canvas
-                    controls
+                    VStack(spacing: 10) {
+                        canvas
+                        controls
+                    }
                 }
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle(caps.isEmpty ? "Legendas" : "Legenda \(i + 1) de \(caps.count)")
+            .navigationTitle(caps.isEmpty ? "Legendas" : showAll ? "Todas as legendas" : "Legenda \(i + 1) de \(caps.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { studio.holdAutoApply = false; dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Concluir") { finish() }.bold() }
+                ToolbarItem(placement: .confirmationAction) { Button("Concluir") { finish() }.bold().disabled(caps.isEmpty) }
+                if !caps.isEmpty {
+                    ToolbarItem(placement: .principal) {
+                        Picker("", selection: $showAll) { Text("Uma a uma").tag(false); Text("Lista").tag(true) }.pickerStyle(.segmented).frame(width: 190)
+                    }
+                }
                 ToolbarItemGroup(placement: .keyboard) {
-                    Button { go(-1) } label: { Image(systemName: "chevron.left") }.disabled(i == 0)
-                    Button { go(1) } label: { Image(systemName: "chevron.right") }.disabled(i >= caps.count - 1)
+                    if !showAll {
+                        Button { go(-1) } label: { Image(systemName: "chevron.left") }.disabled(i == 0)
+                        Button { go(1) } label: { Image(systemName: "chevron.right") }.disabled(i >= caps.count - 1)
+                    }
                     Spacer()
-                    Button("OK") { focused = false }
+                    Button("OK") { focused = false; hideKeyboard() }
                 }
             }
             .sheet(isPresented: $showLook) { CaptionLookSheet(studio: studio, v: v) }
@@ -259,13 +287,13 @@ struct CaptionEditor: View {
                 studio.holdAutoApply = true
                 let t = studio.player?.currentTime().seconds ?? 0
                 i = caps.firstIndex { $0.outStart <= t && t < $0.outEnd } ?? caps.firstIndex { $0.outStart >= t } ?? 0
-                text = caps.isEmpty ? "" : caps[i].text
             }
             .onDisappear { studio.holdAutoApply = false }
             .task(id: i) { await loadFrame() }
         }
     }
 
+    /// quadro do vídeo com a legenda como vai ficar (toque nela para editar o texto)
     private var canvas: some View {
         GeometryReader { geo in
             let ar = CGFloat(tl.width) / CGFloat(tl.height)
@@ -273,27 +301,24 @@ struct CaptionEditor: View {
             let w = h * ar
             let lay = CaptionRenderer(tl).layoutFractions
             let scale = (tl.captionPos.scale) * pow(1.1, Double(scaleSteps))
-            let fontSize = max(14, CGFloat(lay.size / max(0.01, tl.captionPos.scale) * scale) * h)
+            let fontSize = max(12, CGFloat(lay.size / max(0.01, tl.captionPos.scale) * scale) * h)
             let cy = CGFloat(max(0.08, min(0.95, lay.centerY + dy))) * h
-            ZStack(alignment: .topLeading) {
+            ZStack {
                 if let frame { Image(uiImage: frame).resizable().frame(width: w, height: h) } else { Color(white: 0.1).frame(width: w, height: h) }
                 // cobre a legenda já gravada no quadro para mostrar só a que você está editando
-                Rectangle().fill(Color.black.opacity(0.55)).frame(width: w, height: fontSize * 2.6).offset(y: CGFloat(lay.centerY) * h - fontSize * 1.3)
-                TextField("(sem legenda)", text: $text, axis: .vertical)
-                    .focused($focused)
+                Rectangle().fill(Color.black.opacity(0.6)).frame(width: w, height: fontSize * 2.8).position(x: w / 2, y: CGFloat(lay.centerY) * h)
+                Text(caps.indices.contains(i) ? (texts[i] ?? caps[i].text) : "")
                     .font(Font(CaptionRenderer.uiFont(fontName, size: fontSize) as CTFont))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black, radius: 2)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(1...3)
-                    .padding(.horizontal, 6)
+                    .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                    .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.5)
                     .frame(width: w * 0.86)
+                    .padding(4)
                     .background(RoundedRectangle(cornerRadius: 6).stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
-                    .offset(x: w * 0.07, y: cy - fontSize * 0.8)
-                    .onChange(of: text) { _, t in texts[i] = t }
-                Image(systemName: "arrow.up.and.down.circle.fill").font(.title2).foregroundStyle(.yellow)
-                    .padding(6).contentShape(Rectangle())
-                    .offset(x: w - 44, y: cy - 22)
+                    .position(x: w / 2, y: cy)
+                    .onTapGesture { focused = true }
+                Image(systemName: "arrow.up.and.down.circle.fill").font(.largeTitle).foregroundStyle(.yellow)
+                    .frame(width: 50, height: 50).contentShape(Rectangle())
+                    .position(x: w - 28, y: cy)
                     .gesture(DragGesture().onChanged { g in
                         if dragStart == nil { dragStart = dy }
                         dy = (dragStart ?? 0) + Double(g.translation.height / h)
@@ -301,29 +326,34 @@ struct CaptionEditor: View {
             }
             .frame(width: w, height: h)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .position(x: geo.size.width / 2, y: h / 2)
+            .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
         .padding(.horizontal, 8)
     }
 
     private var controls: some View {
         VStack(spacing: 10) {
+            TextField("Texto da legenda (vazio apaga)", text: binding(i), axis: .vertical)
+                .focused($focused)
+                .lineLimit(1...3)
+                .font(.title3.weight(.semibold))
+                .padding(12)
+                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? Color.yellow : Color.white.opacity(0.25)))
+                .submitLabel(.done)
             HStack(spacing: 14) {
                 Button { go(-1) } label: { Image(systemName: "chevron.left.circle.fill").font(.largeTitle) }.disabled(i == 0)
-                VStack(spacing: 2) {
-                    Text(String(format: "%.1fs", caps[i].outStart)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Text("toque no texto para corrigir").font(.caption2).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity)
+                Text(String(format: "%.1fs", caps[i].outStart)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 Button { go(1) } label: { Image(systemName: "chevron.right.circle.fill").font(.largeTitle) }.disabled(i >= caps.count - 1)
             }
             HStack(spacing: 10) {
-                Button { scaleSteps -= 1 } label: { Label("A−", systemImage: "textformat.size.smaller") }
-                Button { scaleSteps += 1 } label: { Label("A+", systemImage: "textformat.size.larger") }
-                Button(role: .destructive) { text = ""; texts[i] = "" } label: { Label("Apagar", systemImage: "trash") }
-                Button { showLook = true } label: { Label("Estilo", systemImage: "paintpalette") }
+                Button { scaleSteps -= 1 } label: { Text("A−") }
+                Button { scaleSteps += 1 } label: { Text("A+") }
+                Button(role: .destructive) { texts[i] = "" } label: { Text("Apagar") }
+                Button { showLook = true } label: { Text("Estilo") }
             }
-            .buttonStyle(.bordered).font(.callout).labelStyle(.titleOnly)
-            Text("Arraste ⇕ para subir ou descer todas as legendas. Ao concluir, o IRIX refaz o vídeo com as correções.").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .buttonStyle(.bordered).font(.callout)
+            Text("Escreva o texto no campo acima. Arraste ⇕ para subir ou descer todas as legendas. Ao concluir, o IRIX refaz o vídeo com as correções.").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.horizontal).padding(.bottom, 8)
     }
@@ -334,12 +364,11 @@ struct CaptionEditor: View {
         return CaptionRenderer(tl).fontName
     }
 
+    private func hideKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+
     private func go(_ d: Int) {
         let n = max(0, min(caps.count - 1, i + d))
-        guard n != i else { return }
-        texts[i] = text
-        i = n
-        text = texts[n] ?? caps[n].text
+        if n != i { i = n }
     }
 
     private func loadFrame() async {
@@ -353,7 +382,6 @@ struct CaptionEditor: View {
     }
 
     private func finish() {
-        texts[i] = text
         focused = false
         for (k, t) in texts where caps.indices.contains(k) && t.trimmingCharacters(in: .whitespacesAndNewlines) != caps[k].text {
             studio.editCaption(caps[k], text: t.replacingOccurrences(of: "\n", with: " "))
