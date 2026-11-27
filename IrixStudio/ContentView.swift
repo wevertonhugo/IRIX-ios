@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showCaptions = false
     @State private var showCanvas = false
+    @State private var showFull = false
 
     var body: some View {
         NavigationStack {
@@ -62,8 +63,17 @@ struct ContentView: View {
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
             .fullScreenCover(isPresented: $showCanvas) { if let v = studio.current { PositionCanvas(studio: studio, v: v) } }
+            .fullScreenCover(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
+            .fullScreenCover(isPresented: $showFull) {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    if let player = studio.player { PlayerView(player: player).ignoresSafeArea() }
+                    Button { showFull = false } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)) }
+                        .padding(.top, 8).padding(.trailing, 16)
+                }
+                .onAppear { studio.player?.play() }
+            }
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
@@ -108,6 +118,12 @@ struct ContentView: View {
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(alignment: .topTrailing) {
+                    Button { showFull = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.headline).padding(9)
+                            .background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white)
+                    }.padding(10)
+                }
             Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration)) · \(v.timeline.sfx.count) efeito(s)").font(.subheadline.weight(.semibold))
             Text(v.summary).font(.caption).foregroundStyle(.secondary)
             HStack {

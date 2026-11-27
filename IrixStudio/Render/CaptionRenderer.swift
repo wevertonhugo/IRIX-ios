@@ -163,6 +163,12 @@ final class CaptionRenderer {
     }
 
     /// camadas de texto para o instante t (vídeo editado)
+    /// centro vertical da legenda e tamanho da letra, como frações da altura (para o editor na tela)
+    var layoutFractions: (centerY: Double, size: Double) {
+        let cy = alignTop ? (marginV + size * 0.6) / H : (H - marginV - size * 0.6) / H
+        return (Double(cy), Double(size / H))
+    }
+
     func overlay(at t: Double) -> CIImage? {
         var layers: [CIImage] = []
         if let ev = events.first(where: { $0.outStart <= t && t < $0.outEnd }), let img = captionImage(ev, t) { layers.append(img) }
