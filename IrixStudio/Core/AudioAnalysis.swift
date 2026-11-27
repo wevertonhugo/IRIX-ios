@@ -81,6 +81,34 @@ final class AudioAnalysis {
         return false
     }
 
+    /// Ajusta o início e o fim de cada palavra pela energia da voz: o reconhecimento costuma esticar a palavra
+    /// por cima da pausa seguinte, e aí a pausa não aparece para ser encurtada.
+    func refine(_ words: [Word]) -> [Word] {
+        guard !levels.isEmpty else { return words }
+        let fr = Double(frameSize) / sampleRate
+        var out = words
+        for k in out.indices {
+            let i0 = frameIndex(out[k].start), i1 = min(levels.count, frameIndex(out[k].end) + 1)
+            guard i1 - i0 >= 6 else { continue }
+            // fim: primeiro silêncio de 160 ms depois de haver voz
+            var heard = false, quiet = 0, cut: Int? = nil
+            for i in i0..<i1 {
+                if levels[i] > voiceThreshold { heard = true; quiet = 0 } else if heard {
+                    quiet += 1
+                    if quiet >= 8 { cut = i - quiet + 1; break }
+                }
+            }
+            if let c = cut { out[k].end = max(out[k].start + 0.08, Double(c) * fr + 0.04) }
+            // início: pula silêncio de 160 ms no começo
+            var lead = 0
+            for i in i0..<min(i1, frameIndex(out[k].end)) { if levels[i] > voiceThreshold { break }; lead += 1 }
+            if lead >= 8 { out[k].start = min(out[k].end - 0.08, Double(i0 + lead) * fr - 0.03) }
+        }
+        for k in out.indices.dropFirst() where out[k].start < out[k - 1].end { out[k].start = out[k - 1].end }
+        for k in out.indices where out[k].end < out[k].start + 0.05 { out[k].end = out[k].start + 0.05 }
+        return out
+    }
+
     /// Divide o áudio em blocos de até ~50 s, cortando no ponto mais silencioso.
     func chunks(maxLength: Double = 50, minLength: Double = 30) -> [Segment] {
         var out: [Segment] = []

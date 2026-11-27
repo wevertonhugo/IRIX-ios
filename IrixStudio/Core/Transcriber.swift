@@ -1,5 +1,6 @@
 import Foundation
 import Speech
+import AVFoundation
 
 enum Transcriber {
     static func authorize() async -> Bool {
@@ -10,13 +11,76 @@ enum Transcriber {
         }
     }
 
-    /// Transcreve o áudio em blocos e devolve as palavras com início e fim (tempo do vídeo original).
+    /// Transcreve e devolve as palavras com início e fim (tempo do vídeo original), já ajustadas pela energia da voz.
     static func transcribe(_ audio: AudioAnalysis, progress: @escaping (Double) -> Void) async throws -> [Word] {
+        guard await authorize() else { throw IrixError.speechDenied }
+        var words: [Word] = []
+        if #available(iOS 26.0, *), let w = try? await transcribeLongForm(audio, progress: progress), !w.isEmpty {
+            words = w
+        } else {
+            words = try await transcribeChunks(audio, progress: progress)
+        }
+        return audio.refine(words)
+    }
+
+    /// iOS 26+: SpeechAnalyzer/SpeechTranscriber, feito para áudio longo, com tempo de cada palavra
+    @available(iOS 26.0, *)
+    static func transcribeLongForm(_ audio: AudioAnalysis, progress: @escaping (Double) -> Void) async throws -> [Word] {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "pt-BR")) else { return [] }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        if let req = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            progress(0.02)
+            try await req.downloadAndInstall()
+        }
+        let url = try audio.writeChunk(Segment(start: 0, end: audio.duration))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let total = max(audio.duration, 0.1)
+        let collector = Task { () -> [Word] in
+            var out: [Word] = []
+            for try await result in transcriber.results {
+                for run in result.text.runs {
+                    guard let tr = run.audioTimeRange else { continue }
+                    let text = String(result.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let toks = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+                    guard !toks.isEmpty else { continue }
+                    let a = tr.start.seconds, b = max(tr.end.seconds, a + 0.05)
+                    let chars = Double(toks.reduce(0) { $0 + $1.count })
+                    var t = a
+                    for tok in toks {
+                        let d = (b - a) * Double(tok.count) / max(chars, 1)
+                        out.append(Word(text: tok, start: t, end: t + d))
+                        t += d
+                    }
+                    progress(min(0.99, b / total))
+                }
+            }
+            return out
+        }
+        let file = try AVAudioFile(forReading: url)
+        if let last = try await analyzer.analyzeSequence(from: file) {
+            try await analyzer.finalizeAndFinish(through: last)
+        } else {
+            await analyzer.cancelAndFinishNow()
+        }
+        let words = try await collector.value
+        // pontuação solta vira parte da palavra anterior
+        var merged: [Word] = []
+        for w in words.sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, w.text.allSatisfy({ ".,!?…;:".contains($0) }) {
+                merged[merged.count - 1].text = last.text + w.text
+            } else { merged.append(w) }
+        }
+        return merged
+    }
+
+    /// iOS 17 a 25: reconhecimento clássico em blocos curtos cortados nas pausas
+    static func transcribeChunks(_ audio: AudioAnalysis, progress: @escaping (Double) -> Void) async throws -> [Word] {
         guard await authorize() else { throw IrixError.speechDenied }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "pt-BR")), recognizer.isAvailable else {
             throw IrixError.speechUnavailable
         }
-        let chunks = audio.chunks()
+        let chunks = audio.chunks(maxLength: 20, minLength: 8)
         var words: [Word] = []
         for (i, chunk) in chunks.enumerated() {
             defer { progress(Double(i + 1) / Double(chunks.count)) }
