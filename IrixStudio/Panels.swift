@@ -1,0 +1,218 @@
+import SwiftUI
+import UIKit
+import PhotosUI
+import AVKit
+import UniformTypeIdentifiers
+
+/// Chat com fila de alterações (SOLICITAR ALTERAÇÕES), nova versão e desfazer, como no Windows v0.3.
+struct ChatPanel: View {
+    @ObservedObject var studio: Studio
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Chat").font(.headline)
+            ForEach(studio.chat.suffix(12)) { m in
+                HStack {
+                    if m.fromUser { Spacer(minLength: 40) }
+                    Text(m.text).font(.callout).padding(10)
+                        .background(m.fromUser ? irixAccent.opacity(0.35) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    if !m.fromUser { Spacer(minLength: 40) }
+                }
+            }
+            HStack {
+                TextField("Ex.: deixe mais impactante, legendas maiores…", text: $text, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...4)
+                Button {
+                    let t = text; text = ""
+                    Task { await studio.send(t) }
+                } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if !studio.pending.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Alterações pendentes").font(.caption.weight(.semibold))
+                    ForEach(Array(studio.pending.enumerated()), id: \.offset) { _, p in Text("• \(p)").font(.caption).foregroundStyle(.secondary) }
+                }
+                Toggle("Criar como nova versão", isOn: $studio.pendingBranch).font(.callout)
+                HStack {
+                    Button {
+                        Task { await studio.applyPending() }
+                    } label: {
+                        Text("SOLICITAR ALTERAÇÕES (\(studio.pending.count))").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(10)
+                            .background(irixAccent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+                    }
+                    Button("Descartar") { studio.discardPending() }.font(.caption)
+                }
+            }
+            if let v = studio.current, !v.history.isEmpty {
+                Button { studio.undo() } label: { Label("Desfazer o último ajuste", systemImage: "arrow.uturn.backward") }.font(.callout)
+            }
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// B-roll do vídeo: lista (remover), inserir sua mídia ou uma busca no ponto pausado, trocar imagens, créditos.
+struct BrollPanel: View {
+    @ObservedObject var studio: Studio
+    let v: VersionInfo
+    @State private var pick: PhotosPickerItem?
+    @State private var query = ""
+    @State private var dur = 3.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("B-roll e mídias").font(.headline)
+            if v.timeline.broll.isEmpty { Text("Nenhum B-roll nesta versão.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(Array(v.timeline.broll.enumerated()), id: \.offset) { _, b in
+                HStack(alignment: .top) {
+                    Image(systemName: b.kind == "image" ? "photo" : "film").foregroundStyle(b.manual ? .yellow : irixAccent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "%.1f–%.1fs · %@", b.outStart, b.outEnd, b.query)).font(.caption.weight(.semibold))
+                        Text(b.manual ? (b.reason.isEmpty ? "sua mídia" : b.reason) : String(format: "%@ · %@ · relevância %.2f", b.concept ?? "", b.provider, b.relevance))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { studio.removeBroll(b) } label: { Image(systemName: "trash") }.font(.caption)
+                }
+            }
+            Divider()
+            Text("Inserir no ponto pausado do vídeo").font(.caption.weight(.semibold))
+            Stepper(String(format: "Duração: %.1f s", dur), value: $dur, in: 1...8, step: 0.5).font(.callout)
+            PhotosPicker(selection: $pick, matching: .any(of: [.images, .videos])) {
+                Label("＋ Inserir foto ou vídeo seu aqui", systemImage: "photo.badge.plus")
+            }
+            .onChange(of: pick) { _, it in Task { await studio.insertBroll(it, dur: dur); pick = nil } }
+            HStack {
+                TextField("Buscar no banco (ex.: cigarro quebrado)", text: $query).textFieldStyle(.roundedBorder)
+                Button("🔎 Inserir") { let q = query; query = ""; Task { await studio.insertBroll(nil, query: q, dur: dur) } }.disabled(query.isEmpty)
+            }
+            HStack {
+                Button("Trocar o B-roll") { studio.queue("trocar as imagens de B-roll") { $0.broll = "on"; $0.brollSeed += 1 } }
+                Spacer()
+                Button("Sem B-roll") { studio.queue("sem B-roll") { $0.broll = "off" } }
+            }.font(.callout)
+            if !v.timeline.broll.isEmpty {
+                DisclosureGroup("Créditos das imagens") { Text(Broll.creditsText(v.timeline)).font(.caption2).textSelection(.enabled) }.font(.caption)
+            }
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Relatório do Revisor de Qualidade (critérios mensuráveis) e correções automáticas.
+struct ReviewPanel: View {
+    let v: VersionInfo
+    @State private var open = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(v.autoFixes, id: \.self) { Text("✔︎ \($0)").font(.caption).foregroundStyle(.green) }
+                ForEach(v.qa) { c in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text((c.passed ? "✅ " : "⚠️ ") + c.criterion).font(.caption)
+                        Text("Medido: \(c.measured)" + (c.detail.isEmpty ? "" : " — \(c.detail)")).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(v.notes, id: \.self) { Text("• \($0)").font(.caption2).foregroundStyle(.secondary) }
+            }.padding(.top, 6)
+        } label: {
+            let failed = v.qa.filter { !$0.passed }.count
+            Text("Revisor: \(v.qa.count - failed) de \(v.qa.count) critérios atendidos").font(.subheadline)
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Mídias extras, logo e trilha (antes de criar ou como ajuste).
+struct MediaOptions: View {
+    @ObservedObject var studio: Studio
+    @State private var extra: [PhotosPickerItem] = []
+    @State private var logo: PhotosPickerItem?
+    @State private var showMusic = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("B-roll automático", selection: $studio.params.broll) { Text("Automático").tag("auto"); Text("Ligado").tag("on"); Text("Desligado").tag("off") }.pickerStyle(.segmented)
+            Stepper("Quantidade de B-roll: \(["menos", "normal", "mais"][studio.params.brollAmount + 1])", value: $studio.params.brollAmount, in: -1...1)
+            if Broll.sources(studio.settings).isEmpty { Text("Sem banco de imagens: ligue o Openverse ou coloque a chave do Pixabay em Ajustes (⚙︎).").font(.caption2).foregroundStyle(.orange) }
+            PhotosPicker(selection: $extra, maxSelectionCount: 30, matching: .any(of: [.images, .videos])) {
+                Label("＋ Mídias extras (o IRIX escolhe onde entram)", systemImage: "square.stack.3d.up")
+            }
+            .onChange(of: extra) { _, items in Task { await studio.addExtraMedia(items); extra = [] } }
+            if !studio.params.extraMedia.isEmpty {
+                HStack {
+                    Text("\(studio.params.extraMedia.count) mídia(s) extra(s)").font(.caption)
+                    Spacer()
+                    Button("Limpar") { studio.params.extraMedia = [] }.font(.caption)
+                }
+            }
+            HStack {
+                PhotosPicker(selection: $logo, matching: .images) { Label(studio.params.logoPath == nil ? "◎ Logo" : "◎ Trocar logo", systemImage: "seal") }
+                    .onChange(of: logo) { _, it in Task { await studio.setLogo(it); logo = nil } }
+                Spacer()
+                if studio.params.logoPath != nil { Button("Sem logo") { studio.params.logoPath = nil }.font(.caption) }
+            }
+            if studio.params.logoPath != nil {
+                Picker("Posição da logo", selection: $studio.params.logoPos) {
+                    Text("Automática").tag("auto"); ForEach(Logo.posNames.sorted(by: { $0.key < $1.key }), id: \.key) { Text($0.value.capitalized).tag($0.key) }
+                }
+                Stepper(String(format: "Tamanho da logo: %.0f%%", studio.params.logoScale * 100), value: $studio.params.logoScale, in: 0.5...2, step: 0.2)
+                Text("PNG com fundo transparente é o ideal; em JPG com fundo liso o fundo é removido. A logo vale só para este vídeo.").font(.caption2).foregroundStyle(.secondary)
+            }
+            Toggle("Trilha de fundo", isOn: $studio.params.music)
+            if studio.params.music {
+                HStack {
+                    Text(studio.params.musicPath.map { ($0 as NSString).lastPathComponent } ?? "Base ambiente gerada no iPhone").font(.caption)
+                    Spacer()
+                    Button("Escolher arquivo") { showMusic = true }.font(.caption)
+                    if studio.params.musicPath != nil { Button("Gerada") { studio.params.musicPath = nil }.font(.caption) }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: "Volume da trilha: %.0f dB (com ducking sob a voz)", studio.params.musicLevelDb)).font(.subheadline)
+                    Slider(value: $studio.params.musicLevelDb, in: -36...(-12))
+                }
+            }
+        }
+        .fileImporter(isPresented: $showMusic, allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav]) { r in
+            if case .success(let url) = r { studio.setMusic(url) }
+        }
+    }
+}
+
+/// Ajustes: bancos de imagens e IA externa (as chaves ficam só neste iPhone).
+struct SettingsView: View {
+    @ObservedObject var s = IrixSettings.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var testResult = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("B-roll (bancos de imagens)") {
+                    TextField("Chave Pixabay (vídeos)", text: $s.pixabayKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Chave Pexels (opcional)", text: $s.pexelsKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Chave Unsplash (fotos)", text: $s.unsplashKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Toggle("Usar fotos do Openverse (sem chave)", isOn: $s.openverseOn)
+                    Text("Ordem: vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante.").font(.caption2)
+                }
+                Section("IA externa (opcional)") {
+                    Picker("Provedor", selection: $s.llmProvider) { Text("Nenhuma").tag("none"); Text("Anthropic").tag("anthropic") }
+                    if s.llmProvider == "anthropic" {
+                        SecureField("Chave (sk-ant-…)", text: $s.llmKey)
+                        TextField("Modelo", text: $s.llmModel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Testar conexão") { Task { testResult = await (s.llm?.test() ?? "Coloque a chave.") } }
+                        if !testResult.isEmpty { Text(testResult).font(.caption) }
+                        Text("A chave vem de console.anthropic.com (API Keys). A assinatura Claude Pro/Max não inclui API.").font(.caption2)
+                    }
+                }
+            }
+            .navigationTitle("Ajustes")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
+        }
+    }
+}

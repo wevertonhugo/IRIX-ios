@@ -10,14 +10,14 @@ final class AudioAnalysis {
 
     var duration: Double { Double(samples.count) / sampleRate }
 
-    static func load(from url: URL) async throws -> AudioAnalysis {
+    static func load(from url: URL, maxSeconds: Double? = nil) async throws -> AudioAnalysis {
         let a = AudioAnalysis()
-        try await a.read(url)
+        try await a.read(url, maxSeconds: maxSeconds)
         a.computeLevels()
         return a
     }
 
-    private func read(_ url: URL) async throws {
+    private func read(_ url: URL, maxSeconds: Double? = nil) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw IrixError.noAudio }
         let reader = try AVAssetReader(asset: asset)
@@ -33,6 +33,7 @@ final class AudioAnalysis {
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         output.alwaysCopiesSampleData = false
         reader.add(output)
+        if let m = maxSeconds { reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: m, preferredTimescale: 600)) }
         guard reader.startReading() else { throw reader.error ?? IrixError.audioRead }
         var all: [Float] = []
         all.reserveCapacity(Int(sampleRate) * 120)

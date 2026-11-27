@@ -16,6 +16,7 @@ struct ContentView: View {
     @StateObject private var studio = Studio()
     @State private var pick: PhotosPickerItem?
     @State private var showDecisions = false
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -28,7 +29,12 @@ struct ContentView: View {
                             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     if studio.busy { processing }
-                    if let v = studio.current, let player = studio.player, !studio.busy { result(v, player) }
+                    if let v = studio.current, let player = studio.player, !studio.busy {
+                        result(v, player)
+                        ChatPanel(studio: studio)
+                        BrollPanel(studio: studio, v: v)
+                        ReviewPanel(v: v)
+                    }
                     if studio.prepared && !studio.busy {
                         EditorOptions(studio: studio)
                         Button {
@@ -48,6 +54,7 @@ struct ContentView: View {
                 .padding()
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
+            .sheet(isPresented: $showSettings) { SettingsView() }
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
@@ -61,6 +68,7 @@ struct ContentView: View {
                 Text("diretor criativo autônomo").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3) }
         }
     }
 
@@ -220,6 +228,7 @@ struct EditorOptions: View {
                            Binding(get: { studio.params.eqBands[i] }, set: { studio.params.eqBands[i] = $0; eqPreset = "personalizado" }), -12...12, fmt: "%+.0f dB")
                 }
             }
+            group("B-roll, mídias, logo e trilha") { MediaOptions(studio: studio) }
             group("Efeitos sonoros") {
                 Picker("Efeitos", selection: p.sfx) { Text("Automático").tag("auto"); Text("Ligados").tag("on"); Text("Desligados").tag("off") }.pickerStyle(.segmented)
                 Stepper("Quantidade: \(["menos", "normal", "mais"][studio.params.sfxAmount + 1])", value: p.sfxAmount, in: -1...1)

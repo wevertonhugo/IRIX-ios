@@ -255,9 +255,93 @@ enum AudioEngine {
         return [L.map { Float($0 / peak * 0.8) }, R.map { Float($0 / peak * 0.8) }]
     }
 
+    // MARK: trilha (porte de music.py: base ambiente sintetizada, livre de direitos)
+    static func generateMusic(duration: Double, mood: String) -> [[Float]] {
+        let notes = ["C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11]
+        let moods: [String: ([(String, String)], Double, Bool)] = [
+            "A": ([("A", "m"), ("F", "M"), ("C", "M"), ("G", "M")], 70, false),
+            "B": ([("D", "m"), ("A#", "M"), ("F", "M"), ("C", "M")], 104, true),
+            "C": ([("C", "M"), ("G", "M"), ("A", "m"), ("F", "M")], 84, false)]
+        let (prog, bpm, pulse) = moods[mood] ?? moods["C"]!
+        var rng = RNG(state: 3)
+        let bar = 4 * 60 / bpm
+        let n = Int(sr * (duration + 1))
+        var L = [Double](repeating: 0, count: n), R = [Double](repeating: 0, count: n)
+        func freq(_ semi: Int, _ oct: Int) -> Double { 440 * pow(2, Double(semi - 9) / 12 + Double(oct - 4)) }
+        var k = 0
+        while Double(k) * bar < duration + 1 {
+            let (root, kind) = prog[k % prog.count]
+            let r = notes[root]!
+            let chord = [r, r + (kind == "m" ? 3 : 4), r + 7, r + 12]
+            let a = Int(Double(k) * bar * sr), b = min(n, Int((Double(k + 1) * bar + 0.6) * sr))
+            for (j, semi) in chord.enumerated() {
+                let f = freq(semi % 12, 3 + (semi >= 12 ? 1 : 0))
+                let det = 1 + (rng.next() - 0.5) * 0.004
+                let pan = 0.35 + 0.3 * Double(j % 2)
+                for i in a..<b {
+                    let t = Double(i - a) / sr
+                    let env = min(1, t / 0.9) * exp(-max(0, t - bar) * 3)
+                    let tone = (sin(2 * .pi * f * det * t) + 0.3 * sin(2 * .pi * 2 * f * t)) * 0.12 * env
+                    L[i] += tone * (1 - pan); R[i] += tone * pan
+                }
+            }
+            let fb = freq(r, 2)
+            for i in a..<b { let t = Double(i - a) / sr; let env = min(1, t / 0.9) * exp(-max(0, t - bar) * 3); let v = sin(2 * .pi * fb * t) * 0.18 * env; L[i] += v; R[i] += v }
+            if pulse {
+                let beat = 60 / bpm
+                for q in 0..<4 {
+                    let s0 = a + Int(Double(q) * beat * sr), len = Int(0.18 * sr)
+                    if s0 + len < n { for i in 0..<len { let kt = Double(i) / sr; let v = sin(2 * .pi * (55 + 90 * exp(-kt * 30)) * kt) * exp(-kt * 18) * 0.35; L[s0 + i] += v; R[s0 + i] += v } }
+                }
+            }
+            k += 1
+        }
+        for (d, g) in [(0.031, 0.35), (0.047, 0.3), (0.089, 0.22), (0.131, 0.15)] {
+            let sh = Int(d * sr)
+            let l0 = L, r0 = R
+            for i in sh..<n { L[i] += r0[i - sh] * g; R[i] += l0[i - sh] * g }
+        }
+        var peak = 1e-9
+        for i in 0..<n {
+            let t = Double(i) / sr
+            let fade = max(0, min(1, min(t / 2, (duration + 1 - t) / 3)))
+            L[i] *= fade; R[i] *= fade
+            peak = max(peak, abs(L[i]), abs(R[i]))
+        }
+        return [L.map { Float($0 / peak * 0.6) }, R.map { Float($0 / peak * 0.6) }]
+    }
+
+    /// trilha em loop, nível, fades (1,2 s / 2,5 s) e ducking pela voz (como o sidechaincompress do Windows)
+    static func duckedMusic(_ music: [[Float]], voice: [[Float]], levelDb: Double) -> [[Float]] {
+        let n = voice[0].count
+        guard n > 0, !music[0].isEmpty else { return [[Float](repeating: 0, count: n), [Float](repeating: 0, count: n)] }
+        let g0 = pow(10, levelDb / 20)
+        var out: [[Float]] = [[Float](repeating: 0, count: n), [Float](repeating: 0, count: n)]
+        let m = music[0].count
+        let dur = Double(n) / sr
+        for i in 0..<n {
+            let t = Double(i) / sr
+            let fade = min(1, t / 1.2) * min(1, max(0, (dur - t) / 2.5))
+            for c in 0..<2 { out[c][i] = music[min(c, music.count - 1)][i % m] * Float(g0 * fade) }
+        }
+        let thr = 0.02, ratio = 10.0
+        let att = exp(-1 / (sr * 0.015)), rel = exp(-1 / (sr * 0.38))
+        var env = 0.0
+        for i in 0..<n {
+            let v = Double(max(abs(voice[0][i]), abs(voice[1][i])))
+            env = v > env ? att * env + (1 - att) * v : rel * env + (1 - rel) * v
+            if env > thr {
+                let over = 20 * log10(env / thr)
+                let g = Float(pow(10, -(over - over / ratio) / 20))
+                out[0][i] *= g; out[1][i] *= g
+            }
+        }
+        return out
+    }
+
     // MARK: montagem
     /// Gera o áudio final do vídeo editado e grava em arquivo .caf; devolve a duração.
-    static func render(_ tl: Timeline, source: [[Float]], to url: URL) throws -> Double {
+    static func render(_ tl: Timeline, source: [[Float]], music: [[Float]]? = nil, to url: URL) throws -> Double {
         // trechos contíguos na fonte viram um só (divisões visuais não criam "buracos")
         struct Seg { var a: Double; var b: Double; var xfade: Double }
         var segs: [Seg] = []
@@ -299,6 +383,13 @@ enum AudioEngine {
         if abs(tl.audio.voiceGain) > 0.05 {
             let g = Float(pow(10, tl.audio.voiceGain / 20))
             for c in 0..<2 { for k in out[c].indices { out[c][k] *= g } }
+        }
+        // trilha com ducking (arquivo seu ou base ambiente gerada)
+        var bed: [[Float]]? = music
+        if bed == nil, let spec = tl.audio.music, spec.hasPrefix("auto:") { bed = generateMusic(duration: Double(out[0].count) / sr, mood: String(spec.dropFirst(5))) }
+        if let bed {
+            let mus = duckedMusic(bed, voice: out, levelDb: tl.audio.musicDb)
+            for c in 0..<2 { for k in out[c].indices { out[c][k] += mus[c][k] } }
         }
         // efeitos sonoros
         var cache: [String: [[Float]]] = [:]

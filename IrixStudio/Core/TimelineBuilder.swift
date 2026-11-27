@@ -393,7 +393,8 @@ enum TimelineBuilder {
                           clips: clips, captionStyle: st.captions, version: version)
         tl.crop = computeCrop(srcW: an.visual.width, srcH: an.visual.height, aspect: params.aspect, cropX: params.cropX)
         tl.grade = computeGrade(an, params, st)
-        tl.audio = AudioSettings(lufs: params.loudnessLufs, truePeak: -1.5, voiceGain: params.voiceGainDb, eq: params.eqBands, denoise: params.denoise)
+        tl.audio = AudioSettings(lufs: params.loudnessLufs, truePeak: -1.5, voiceGain: params.voiceGainDb, eq: params.eqBands, denoise: params.denoise,
+                                 music: params.musicPath ?? (params.music ? "auto:\(params.style)" : nil), musicDb: params.musicLevelDb)
         if let vision, params.faceTracking {
             for i in tl.clips.indices {
                 if let f = vision.faceFocus(tl.clips[i].srcIn, tl.clips[i].srcOut) {

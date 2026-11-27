@@ -138,6 +138,67 @@ struct EditParams: Codable {
     var cropX: Double = 0.5
     var loudnessLufs: Double = -14
     var notes: [String] = []
+    // trilha
+    var music = false
+    var musicPath: String? = nil
+    var musicLevelDb: Double = -16
+    // legendas mesmo se o vídeo já tiver
+    var captionsForce = false
+    // B-roll e mídias
+    var broll = "auto"                      // auto | on | off
+    var brollAmount = 0                     // -1 menos | 0 | +1 mais
+    var brollSeed = 0                       // troca as imagens escolhidas
+    var manualBroll: [ManualBroll] = []     // inseridos por você
+    var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
+    var extraMedia: [String] = []           // várias mídias de uma vez (o IRIX escolhe onde entram)
+    // logo (só no vídeo atual)
+    var logoPath: String? = nil
+    var logoPos = "auto"                    // auto | tl | tc | tr | ml | bl | br | xy:x,y
+    var logoScale: Double = 1.0
+    var logoOpacity: Double = 1.0
+}
+
+struct ManualBroll: Codable, Equatable {
+    var file: String? = nil
+    var query: String? = nil
+    var srcT: Double
+    var dur: Double = 3
+    var kind: String? = nil
+    var srcIn: Double = 0
+}
+
+struct BrollItem: Codable {
+    var file: String
+    var srcIn: Double = 0
+    var kind = "video"                      // video | image
+    var candKey: String? = nil
+    var outStart: Double
+    var outEnd: Double
+    var query: String
+    var concept: String? = nil
+    var sentenceId: Int? = nil
+    var provider: String
+    var credit: String
+    var page: String
+    var relevance: Double = 0
+    var score: Double = 0
+    var tags = ""
+    var manual = false
+    var reason = ""
+    var srcT: Double? = nil
+}
+
+struct LogoPlacement: Codable {
+    var file: String
+    var x: Double
+    var y: Double
+    var w: Double
+    var opacity: Double = 1
+    var pos: String
+    var reason: String
+    var faceOverlap: Double = 0
+    var uiOverlap: Double = 0
+    var captionOverlap: Double = 0
 }
 
 struct Decision: Codable {
@@ -231,6 +292,7 @@ struct TitleOverlay: Codable {
     var y: Double
     var h: Double
     var style: String
+    var hideLogoUntil: Double? = nil
 }
 
 struct AudioSettings: Codable {
@@ -239,6 +301,8 @@ struct AudioSettings: Codable {
     var voiceGain: Double = 0
     var eq: [Double] = [0, 0, 0, 0, 0]
     var denoise = "leve"
+    var music: String? = nil          // arquivo ou "auto:A|B|C"
+    var musicDb: Double = -16
 }
 
 struct Timeline: Codable {
@@ -257,6 +321,14 @@ struct Timeline: Codable {
     var captionPos = CaptionPos()
     var sfx: [SfxEvent] = []
     var title: TitleOverlay? = nil
+    var broll: [BrollItem] = []
+    var logo: LogoPlacement? = nil
+
+    /// tempo do vídeo editado → tempo do original
+    func outToSrc(_ t: Double) -> Double? {
+        for (c, o) in zip(clips, clipOutStarts()) where o - 1e-6 <= t && t <= o + c.duration + 1e-6 { return c.srcIn + (t - o) }
+        return nil
+    }
 
     var duration: Double {
         var total = 0.0

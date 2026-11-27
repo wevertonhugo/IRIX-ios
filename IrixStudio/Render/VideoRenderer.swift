@@ -11,13 +11,51 @@ final class FrameRenderer {
     let captions: CaptionRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
+    let brollOrientation: [Int: CGImagePropertyOrientation]
+    private var stills: [Int: CIImage] = [:]
+    private var logoImage: CIImage?
+    private let lock = NSLock()
 
-    init(_ tl: Timeline, orientation: CGImagePropertyOrientation) {
+    init(_ tl: Timeline, orientation: CGImagePropertyOrientation, brollOrientation: [Int: CGImagePropertyOrientation] = [:]) {
         self.tl = tl
         self.outStarts = tl.clipOutStarts()
         self.orientation = orientation
         self.captions = CaptionRenderer(tl)
+        self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
+        if let lg = tl.logo, let img = CIImage(contentsOf: URL(fileURLWithPath: lg.file)) {
+            let lw = max(8, CGFloat(lg.w) * W)
+            let s = lw / img.extent.width
+            var l = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            l = l.transformed(by: CGAffineTransform(translationX: CGFloat(lg.x) * W - l.extent.minX, y: H - CGFloat(lg.y) * H - l.extent.height - l.extent.minY))
+            if lg.opacity < 0.999 { l = l.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(lg.opacity))]) }
+            logoImage = l
+        }
+    }
+
+    /// preenche a tela inteira (recorte central)
+    func fill(_ img: CIImage, zoom: CGFloat = 1) -> CIImage {
+        var i = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        let s = max(W / i.extent.width, H / i.extent.height) * zoom
+        i = i.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        i = i.transformed(by: CGAffineTransform(translationX: (W - i.extent.width) / 2, y: (H - i.extent.height) / 2))
+        return i.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+    }
+
+    /// quadro do B-roll: vídeo recortado para o formato, ou foto com zoom lento (Ken Burns)
+    func brollImage(_ j: Int, _ buf: CVPixelBuffer?, t: Double) -> CIImage? {
+        let b = tl.broll[j]
+        if b.kind == "image" {
+            lock.lock()
+            var still = stills[j]
+            if still == nil, let im = CIImage(contentsOf: URL(fileURLWithPath: b.file), options: [.applyOrientationProperty: true]) { still = im; stills = [j: im] }
+            lock.unlock()
+            guard let s = still else { return nil }
+            let p = max(0, min(1, (t - b.outStart) / max(0.1, b.outEnd - b.outStart)))
+            return fill(s, zoom: CGFloat(1 + 0.08 * p))
+        }
+        guard let buf else { return nil }
+        return fill(CIImage(cvPixelBuffer: buf).oriented(brollOrientation[j] ?? .up))
     }
 
     /// quadro de um clipe no instante t (saída), já recortado/ampliado para o tamanho final
@@ -78,7 +116,7 @@ final class FrameRenderer {
         return img.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
-    func compose(_ layers: [(Int, CVPixelBuffer)], t: Double, dissolve: (Int, Int, Double)?) -> CIImage {
+    func compose(_ layers: [(Int, CVPixelBuffer)], t: Double, dissolve: (Int, Int, Double)?, broll: Int? = nil, brollBuffer: CVPixelBuffer? = nil) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         var img: CIImage
         if let d = dissolve, let a = layers.first(where: { $0.0 == d.0 }), let b = layers.first(where: { $0.0 == d.1 }) {
@@ -93,7 +131,9 @@ final class FrameRenderer {
         } else {
             img = black
         }
+        if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = b.composited(over: img) }
         img = grade(img.composited(over: black))
+        if let lg = logoImage, t >= (tl.title?.hideLogoUntil ?? -1) { img = lg.composited(over: img) }
         if let ov = captions.overlay(at: t) { img = ov.composited(over: img) }
         return img.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
@@ -110,8 +150,13 @@ final class IrixInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let dissolveStart: Double
     let dissolveDur: Double
     let renderer: FrameRenderer
+    let broll: Int?
+    let brollTrack: CMPersistentTrackID?
 
-    init(range: CMTimeRange, layers: [(clip: Int, track: CMPersistentTrackID)], dissolveFrom: Int?, dissolveStart: Double, dissolveDur: Double, renderer: FrameRenderer) {
+    init(range: CMTimeRange, layers: [(clip: Int, track: CMPersistentTrackID)], dissolveFrom: Int?, dissolveStart: Double, dissolveDur: Double, renderer: FrameRenderer,
+         broll: Int? = nil, brollTrack: CMPersistentTrackID? = nil) {
+        self.broll = broll
+        self.brollTrack = brollTrack
         self.timeRange = range
         self.layers = layers
         self.requiredSourceTrackIDs = layers.map { NSNumber(value: $0.track) }
@@ -137,12 +182,13 @@ final class IrixCompositor: NSObject, AVVideoCompositing {
                 }
                 let t = request.compositionTime.seconds
                 var layers: [(Int, CVPixelBuffer)] = []
-                for l in ins.layers { if let b = request.sourceFrame(byTrackID: l.track) { layers.append((l.clip, b)) } }
+                for l in ins.layers where l.clip >= 0 { if let b = request.sourceFrame(byTrackID: l.track) { layers.append((l.clip, b)) } }
+                let bBuf = ins.brollTrack.flatMap { request.sourceFrame(byTrackID: $0) }
                 var dis: (Int, Int, Double)? = nil
-                if let from = ins.dissolveFrom, let to = ins.layers.last?.clip {
+                if let from = ins.dissolveFrom, let to = ins.layers.filter({ $0.clip >= 0 }).last?.clip {
                     dis = (from, to, max(0, min(1, (t - ins.dissolveStart) / max(ins.dissolveDur, 1e-3))))
                 }
-                let img = ins.renderer.compose(layers, t: t, dissolve: dis)
+                let img = ins.renderer.compose(layers, t: t, dissolve: dis, broll: ins.broll, brollBuffer: bBuf)
                 ins.renderer.context.render(img, to: out, bounds: CGRect(x: 0, y: 0, width: ins.renderer.W, height: ins.renderer.H),
                                             colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
                 request.finish(withComposedVideoFrame: out)
@@ -217,11 +263,33 @@ enum VideoRenderer {
             try aT.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(ad, total)), of: aSrc, at: .zero)
         }
 
+        // B-roll em vídeo: uma faixa própria; fotos entram direto no compositor
+        var brollTrack: AVMutableCompositionTrack? = nil
+        var brollOrient: [Int: CGImagePropertyOrientation] = [:]
+        var brollLast = -1.0
+        for (j, bi) in tl.broll.enumerated() where bi.kind == "video" {
+            let a = AVURLAsset(url: URL(fileURLWithPath: bi.file))
+            guard let bt = try? await a.loadTracks(withMediaType: .video).first, bi.outStart >= brollLast - 1e-4 else { continue }
+            let bd = (try? await a.load(.duration).seconds) ?? 0
+            let len = min(bi.outEnd - bi.outStart, max(0, bd - bi.srcIn))
+            guard len > 0.2 else { continue }
+            if brollTrack == nil { brollTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
+            do {
+                try brollTrack!.insertTimeRange(CMTimeRange(start: CMTime(seconds: bi.srcIn, preferredTimescale: ts), duration: CMTime(seconds: len, preferredTimescale: ts)), of: bt, at: CMTime(seconds: bi.outStart, preferredTimescale: ts))
+                brollOrient[j] = orientation((try? await bt.load(.preferredTransform)) ?? .identity)
+                brollLast = bi.outStart + len
+            } catch { continue }
+        }
         for t in tracks where t.segments.isEmpty { comp.removeTrack(t) }
-        let compEnd = comp.tracks(withMediaType: .video).map { $0.timeRange.end }.max() ?? total
-        let renderer = FrameRenderer(tl, orientation: orientation(transform))
+        let mainEnd = tracks.filter { !$0.segments.isEmpty }.map { $0.timeRange.end }.max() ?? total
+        if let bt = brollTrack, bt.timeRange.end > mainEnd { bt.removeTimeRange(CMTimeRange(start: mainEnd, end: bt.timeRange.end)) }
+        let compEnd = mainEnd
+        let renderer = FrameRenderer(tl, orientation: orientation(transform), brollOrientation: brollOrient)
         var instructions: [IrixInstruction] = []
         func cm(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: ts) }
+        // trechos principais (corte seco ou dissolve)
+        struct Piece { var a: Double; var b: Double; var last: Bool; var layers: [(clip: Int, track: CMPersistentTrackID)]; var from: Int?; var dStart: Double; var dDur: Double }
+        var pieces: [Piece] = []
         var cursor = 0.0
         for (k, c) in tl.clips.enumerated() {
             let id = tracks[trackOf[k]].trackID
@@ -231,17 +299,31 @@ enum VideoRenderer {
             let soloEnd = nextDis ? starts[k + 1] : end
             if c.transitionIn == "dissolve" && k > 0 {
                 let dEnd = start + c.transitionDur
-                let prevId = tracks[trackOf[k - 1]].trackID
-                instructions.append(IrixInstruction(range: CMTimeRange(start: CMTime(seconds: cursor, preferredTimescale: ts), end: CMTime(seconds: dEnd, preferredTimescale: ts)),
-                                                    layers: [(k - 1, prevId), (k, id)], dissolveFrom: k - 1, dissolveStart: start, dissolveDur: c.transitionDur, renderer: renderer))
+                pieces.append(Piece(a: cursor, b: dEnd, last: false, layers: [(k - 1, tracks[trackOf[k - 1]].trackID), (k, id)], from: k - 1, dStart: start, dDur: c.transitionDur))
                 cursor = dEnd
             }
             let isLast = k == tl.clips.count - 1
             let segEnd = isLast ? compEnd.seconds : soloEnd
             if segEnd > cursor + 1e-4 {
-                instructions.append(IrixInstruction(range: CMTimeRange(start: cm(cursor), end: isLast ? compEnd : cm(segEnd)),
-                                                    layers: [(k, id)], dissolveFrom: nil, dissolveStart: 0, dissolveDur: 0, renderer: renderer))
+                pieces.append(Piece(a: cursor, b: segEnd, last: isLast, layers: [(k, id)], from: nil, dStart: 0, dDur: 0))
                 cursor = segEnd
+            }
+        }
+        // divide nos limites do B-roll
+        let cuts = tl.broll.flatMap { [$0.outStart, $0.outEnd] }.sorted()
+        for pc in pieces {
+            var bounds = [pc.a] + cuts.filter { $0 > pc.a + 1e-3 && $0 < pc.b - 1e-3 } + [pc.b]
+            bounds = bounds.reduce(into: [Double]()) { acc, v in if acc.isEmpty || v > acc.last! + 1e-4 { acc.append(v) } }
+            for i in 0..<(bounds.count - 1) {
+                let a = bounds[i], b = bounds[i + 1]
+                let mid = (a + b) / 2
+                let bj = tl.broll.firstIndex { $0.outStart <= mid && mid < $0.outEnd }
+                var layers = pc.layers
+                var bTrack: CMPersistentTrackID? = nil
+                if let j = bj, tl.broll[j].kind == "video", brollOrient[j] != nil, let bt = brollTrack { bTrack = bt.trackID; layers.append((-1 - j, bt.trackID)) }
+                let endT = (pc.last && i == bounds.count - 2) ? compEnd : cm(b)
+                instructions.append(IrixInstruction(range: CMTimeRange(start: cm(a), end: endT), layers: layers, dissolveFrom: pc.from, dissolveStart: pc.dStart,
+                                                    dissolveDur: pc.dDur, renderer: renderer, broll: bj, brollTrack: bTrack))
             }
         }
         let vc = AVMutableVideoComposition()
