@@ -49,6 +49,13 @@ struct VersionInfo: Identifiable {
     var qa: [QACheck] = []
 }
 
+struct PendingChange: Identifiable {
+    let id = UUID()
+    var label: String
+    var screen: Bool                       // edição feita na tela: aplicada sozinha ~2,5 s depois
+    var apply: (inout EditParams) -> Void
+}
+
 struct ChatMessage: Identifiable {
     let id = UUID()
     var fromUser: Bool
@@ -74,9 +81,19 @@ final class Studio: ObservableObject {
     @Published var hooks: [HookCandidate] = []
     @Published var analysisNote = ""
     @Published var chat: [ChatMessage] = []
-    @Published var pending: [String] = []
-    @Published var pendingParams: EditParams?
+    @Published var changes: [PendingChange] = []
     @Published var pendingBranch = false
+    private var autoTask: Task<Void, Never>?
+
+    /// pedidos do chat e do painel (esperam o botão)
+    var pending: [String] { changes.filter { !$0.screen }.map(\.label) }
+    /// parâmetros com todas as alterações pendentes aplicadas
+    var pendingParams: EditParams? {
+        guard !changes.isEmpty else { return nil }
+        var p = current?.params ?? params
+        for c in changes { c.apply(&p) }
+        return p
+    }
 
     let settings = IrixSettings.shared
     private(set) var tr: Transcript?
@@ -107,7 +124,7 @@ final class Studio: ObservableObject {
 
     func reset() {
         player?.pause()
-        versions = []; currentId = nil; player = nil; prepared = false; hooks = []; chat = []; pending = []; pendingParams = nil
+        versions = []; currentId = nil; player = nil; prepared = false; hooks = []; chat = []; changes = []
         tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false
         // logo e mídias valem só para o vídeo atual
         params.hookSid = nil; params.captionEdits = [:]; params.textFixes = [:]; params.dropRanges = []; params.cutGaps = []
@@ -302,41 +319,123 @@ final class Studio: ObservableObject {
         guard !t.isEmpty else { return }
         chat.append(ChatMessage(fromUser: true, text: t))
         let base = pendingParams ?? current?.params ?? params
-        var res = Chat.interpret(t, base: base, context: context)
+        let ctx = context
+        var res = Chat.interpret(t, base: base, context: ctx)
+        var llmParams: EditParams? = nil
         if !res.understood, let llm = settings.llm {
-            do { res = try await Chat.interpretLLM(t, base: base, llm: llm) }
+            do { res = try await Chat.interpretLLM(t, base: base, llm: llm); llmParams = res.params }
             catch { res.reply = "Não entendi esse pedido sozinho, e a IA externa não respondeu: \(error.localizedDescription)" }
         }
         chat.append(ChatMessage(fromUser: false, text: res.reply))
         guard res.understood else { return }
         if res.variants {
-            pending = []; pendingParams = nil
+            changes = []
             await variants(base: res.params)
             return
         }
-        pendingParams = res.params
-        pending.append(res.changes.joined(separator: ", "))
+        // a alteração é refeita sobre os parâmetros do momento em que for aplicada (não desfaz edições feitas na tela)
+        if let lp = llmParams { changes.append(PendingChange(label: res.changes.joined(separator: ", "), screen: false) { $0 = lp }) }
+        else { changes.append(PendingChange(label: res.changes.joined(separator: ", "), screen: false) { $0 = Chat.interpret(t, base: $0, context: ctx).params }) }
         if res.branch { pendingBranch = true }
     }
 
-    /// ajuste vindo de um controle da tela (painel, B-roll, legenda, timeline): entra na mesma fila do chat
-    func queue(_ label: String, _ change: (inout EditParams) -> Void) {
-        var p = pendingParams ?? current?.params ?? params
-        change(&p)
-        pendingParams = p
-        pending.append(label)
+    /// ajuste vindo do painel: entra na fila e espera o botão SOLICITAR ALTERAÇÕES
+    func queue(_ label: String, _ change: @escaping (inout EditParams) -> Void) {
+        changes.append(PendingChange(label: label, screen: false, apply: change))
+    }
+
+    /// edição feita na tela (timeline, legenda na tela, posicionar): aplicada sozinha ~2,5 s depois da última mexida
+    func screenEdit(_ label: String, _ change: @escaping (inout EditParams) -> Void) {
+        changes.append(PendingChange(label: label, screen: true, apply: change))
+        scheduleAutoApply()
+    }
+
+    var holdAutoApply = false { didSet { if !holdAutoApply { scheduleAutoApply() } } }
+
+    func scheduleAutoApply() {
+        autoTask?.cancel()
+        guard changes.contains(where: { $0.screen }) else { return }
+        autoTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self, !Task.isCancelled, !self.holdAutoApply, !self.busy else { return }
+            await self.applyScreenEdits()
+        }
+    }
+
+    func applyScreenEdits() async {
+        let screen = changes.filter { $0.screen }
+        guard !screen.isEmpty, let cur = current else { return }
+        var p = cur.params
+        for c in screen { c.apply(&p) }
+        changes.removeAll { $0.screen }
+        await createVersion(with: p, inPlace: cur.id, chatLabel: screen.map(\.label).joined(separator: "; "))
     }
 
     func applyPending() async {
         guard let p = pendingParams else { return }
-        let label = pending.joined(separator: "; ")
+        autoTask?.cancel()
+        let label = changes.map(\.label).joined(separator: "; ")
         let inPlace = pendingBranch ? nil : currentId
         let branch = pendingBranch
-        pending = []; pendingParams = nil; pendingBranch = false
+        changes = []; pendingBranch = false
         await createVersion(label: branch ? "Nova versão: \(label.prefix(50))" : "", with: p, inPlace: inPlace, chatLabel: label)
     }
 
-    func discardPending() { pending = []; pendingParams = nil; pendingBranch = false }
+    func discardPending() { changes = []; pendingBranch = false; autoTask?.cancel() }
+
+    // MARK: edições na tela (porte de main_window: drop_out_range, move_broll_item, delete_caption, remove_sfx)
+    func dropOutRange(_ a: Double, _ b: Double, _ desc: String) {
+        guard let tl = current?.timeline, let words = tr?.words else { return }
+        let teaser = zip(tl.clips, tl.clipOutStarts()).contains { $0.0.label == "teaser" && $0.1 < b - 0.05 && a < $0.1 + $0.0.duration - 0.05 }
+        if teaser { screenEdit("remover o gancho de abertura") { $0.hookMode = "off" }; return }
+        var rngs: [[Double]] = []
+        for (c, o) in zip(tl.clips, tl.clipOutStarts()) {
+            let oa = max(a, o), ob = min(b, o + c.duration)
+            if ob - oa > 0.03 { rngs.append([c.srcIn + (oa - o), c.srcIn + (ob - o)]) }
+        }
+        var gaps: [[Double]] = []
+        for r in rngs {
+            let ga = ([r[0]] + words.filter { ($0.start + $0.end) / 2 < r[0] && $0.end > r[0] }.map { $0.end + 0.02 }).max()!
+            let gb = ([r[1]] + words.filter { ($0.start + $0.end) / 2 > r[1] && $0.start < r[1] }.map { $0.start - 0.02 }).min()!
+            if gb - ga > 0.05 { gaps.append([ga, gb]) }
+        }
+        let snapped: [[Double]] = rngs.compactMap { r in
+            let inside = words.filter { r[0] <= ($0.start + $0.end) / 2 && ($0.start + $0.end) / 2 <= r[1] }
+            guard let f = inside.first, let l = inside.last else { return nil }
+            return [f.start - 0.01, l.end + 0.01]
+        }
+        guard !snapped.isEmpty || !gaps.isEmpty else { return }
+        screenEdit(desc) { p in
+            for x in snapped where !p.dropRanges.contains(x) { p.dropRanges.append(x) }
+            for x in gaps where !p.cutGaps.contains(x) { p.cutGaps.append(x) }
+        }
+    }
+
+    func moveBroll(_ b: BrollItem, to a: Double, end e: Double) {
+        guard let tl = current?.timeline, let st = tl.outToSrc(a + 0.01) else { return }
+        let f = b.manual ? b.page : b.file
+        guard !f.isEmpty else { return }
+        let item = ManualBroll(file: FileManager.default.fileExists(atPath: f) ? f : b.file, query: nil, srcT: st, dur: max(0.5, e - a), kind: b.kind, srcIn: b.srcIn)
+        screenEdit(String(format: "mover mídia \"%@\" para %.1fs (%.1fs)", b.query, a, e - a)) { p in
+            if b.manual {
+                if let s0 = b.srcT { p.manualBroll.removeAll { abs($0.srcT - s0) <= 0.05 } }
+                p.extraMedia.removeAll { $0 == b.page || $0 == b.file }
+            } else if let sid = b.sentenceId, !p.brollSkip.contains(sid) { p.brollSkip.append(sid) }
+            p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }
+            p.manualBroll.append(item)
+        }
+    }
+
+    func editCaption(_ ev: CaptionEvent, text: String) {
+        guard ev.wi >= 0 else { return }
+        let new = text.trimmingCharacters(in: .whitespaces)
+        screenEdit(new.isEmpty ? "remover legenda \"\(ev.text)\"" : "legenda \"\(ev.text)\" → \"\(new)\"") { $0.captionEdits[String(ev.wi)] = new }
+    }
+
+    func removeSfx(_ e: SfxEvent) {
+        guard let st = current?.timeline.outToSrc(e.t) else { return }
+        screenEdit(String(format: "remover efeito \"%@\" em %.1fs", e.kind, e.t)) { p in if !p.sfxSkip.contains(st) { p.sfxSkip.append(st) } }
+    }
 
     // MARK: mídias, logo, trilha
     func addExtraMedia(_ items: [PhotosPickerItem]) async {
@@ -374,7 +473,7 @@ final class Studio: ObservableObject {
     }
 
     func removeBroll(_ b: BrollItem) {
-        queue(String(format: "remover B-roll \"%@\" (%.1fs)", b.query, b.outStart)) { p in
+        screenEdit(String(format: "remover B-roll \"%@\" (%.1fs)", b.query, b.outStart)) { p in
             if b.manual {
                 if let st = b.srcT { p.manualBroll.removeAll { abs($0.srcT - st) <= 0.05 } }
                 p.extraMedia.removeAll { $0 == b.page || $0 == b.file }

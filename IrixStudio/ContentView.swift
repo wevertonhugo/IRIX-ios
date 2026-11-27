@@ -17,6 +17,8 @@ struct ContentView: View {
     @State private var pick: PhotosPickerItem?
     @State private var showDecisions = false
     @State private var showSettings = false
+    @State private var showCaptions = false
+    @State private var showCanvas = false
 
     var body: some View {
         NavigationStack {
@@ -31,6 +33,11 @@ struct ContentView: View {
                     if studio.busy { processing }
                     if let v = studio.current, let player = studio.player, !studio.busy {
                         result(v, player)
+                        HStack(spacing: 10) {
+                            Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                            Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                        }.font(.callout)
+                        TimelineEditor(studio: studio, v: v)
                         ChatPanel(studio: studio)
                         BrollPanel(studio: studio, v: v)
                         ReviewPanel(v: v)
@@ -55,6 +62,8 @@ struct ContentView: View {
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
+            .fullScreenCover(isPresented: $showCanvas) { if let v = studio.current { PositionCanvas(studio: studio, v: v) } }
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
