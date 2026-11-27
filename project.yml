@@ -8,14 +8,16 @@ targets:
     type: application
     platform: iOS
     sources: [IrixStudio]
-    scheme: {}
+    scheme:
+      testTargets: [IrixStudioTests]
     info:
       path: IrixStudio/Info.plist
       properties:
         CFBundleDisplayName: IRIX
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
+        UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSPhotoLibraryUsageDescription: "O IRIX abre os vídeos que você escolher para editar."
@@ -32,3 +34,16 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: "NO"
+  IrixStudioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [IrixStudioTests]
+    dependencies:
+      - target: IrixStudio
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        PRODUCT_BUNDLE_IDENTIFIER: com.weverton.irixstudio.tests
+        CODE_SIGNING_ALLOWED: "NO"

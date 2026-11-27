@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PhotosUI
 import AVKit
 
@@ -9,156 +10,251 @@ struct IrixApp: App {
     }
 }
 
-private let accent = Color(red: 0.18, green: 0.48, blue: 1.0)
+let irixAccent = Color(red: 0.18, green: 0.48, blue: 1.0)
 
 struct ContentView: View {
     @StateObject private var studio = Studio()
     @State private var pick: PhotosPickerItem?
+    @State private var showDecisions = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     header
-                    if let player = studio.resultPlayer {
-                        resultView(player)
-                    } else if studio.busy {
-                        processingView
-                    } else {
-                        pickerView
-                        if studio.sourceURL != nil { optionsView }
+                    if studio.sourceURL == nil {
+                        pickButton(title: "Escolher vídeo", primary: true)
+                        Text("Grave o vídeo falando e escolha aqui. O IRIX transcreve, entende a fala, corta regravações e hesitações, encontra o gancho, segue o seu rosto, coloca legendas e trata o áudio.")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
+                    if studio.busy { processing }
+                    if let v = studio.current, let player = studio.player, !studio.busy { result(v, player) }
+                    if studio.prepared && !studio.busy {
+                        EditorOptions(studio: studio)
+                        Button {
+                            Task { await studio.createVersion() }
+                        } label: {
+                            Label(studio.versions.isEmpty ? "Editar vídeo" : "Criar nova versão com estas opções", systemImage: "wand.and.stars")
+                                .font(.headline).frame(maxWidth: .infinity).padding()
+                                .background(irixAccent, in: RoundedRectangle(cornerRadius: 14)).foregroundStyle(.white)
+                        }
+                    }
+                    if studio.sourceURL != nil && !studio.busy { pickButton(title: "Trocar vídeo", primary: false) }
                     if let msg = studio.errorMessage {
-                        Text(msg)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            .multilineTextAlignment(.center)
-                            .padding()
-                            .frame(maxWidth: .infinity)
-                            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        Text(msg).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center).padding()
+                            .frame(maxWidth: .infinity).background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
                 .padding()
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
         }
-        .tint(accent)
-        .onChange(of: pick) { _, item in
-            Task { await studio.load(item) }
-        }
+        .tint(irixAccent)
+        .onChange(of: pick) { _, item in Task { await studio.load(item) } }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "camera.aperture").font(.title).foregroundStyle(accent)
+            Image(systemName: "camera.aperture").font(.title).foregroundStyle(irixAccent)
             VStack(alignment: .leading, spacing: 0) {
                 Text("IRIX STUDIO AI").font(.title2.weight(.black))
-                Text("edição automática no seu iPhone").font(.caption).foregroundStyle(.secondary)
+                Text("diretor criativo autônomo").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
         }
     }
 
-    private var pickerView: some View {
-        VStack(spacing: 12) {
-            if let player = studio.sourcePlayer {
-                VideoPlayer(player: player)
-                    .frame(height: 360)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
-            PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) {
-                Label(studio.sourceURL == nil ? "Escolher vídeo" : "Trocar vídeo", systemImage: "video.badge.plus")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(studio.sourceURL == nil ? accent : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                    .foregroundStyle(.white)
-            }
-            if studio.loadingSource { ProgressView("Abrindo o vídeo…") }
+    private func pickButton(title: String, primary: Bool) -> some View {
+        PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) {
+            Label(title, systemImage: "video.badge.plus").font(.headline).frame(maxWidth: .infinity).padding()
+                .background(primary ? irixAccent : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14)).foregroundStyle(.white)
         }
     }
 
-    private var optionsView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Edição").font(.headline)
-            Picker("Pausas", selection: $studio.options.pauses) {
-                ForEach(PauseStyle.allCases) { Text($0.rawValue).tag($0) }
+    private var processing: some View {
+        VStack(spacing: 12) {
+            ProgressView(value: studio.progress).tint(irixAccent)
+            Text(studio.stage).font(.headline).multilineTextAlignment(.center)
+            Text("Deixe o IRIX aberto até terminar.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 24)
+    }
+
+    private func result(_ v: VersionInfo, _ player: AVPlayer) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if studio.versions.count > 1 {
+                Picker("Versão", selection: Binding(get: { studio.currentId ?? v.id }, set: { studio.select($0) })) {
+                    ForEach(studio.versions) { Text($0.id).tag($0.id) }
+                }.pickerStyle(.segmented)
             }
-            Toggle("Tirar regravações (fica a última tentativa)", isOn: $studio.options.removeRetakes)
-            Toggle("Formato Reels 9:16", isOn: $studio.options.vertical)
-            Toggle("Legenda karaokê", isOn: $studio.options.captions)
-            if studio.options.captions {
-                Picker("Cor do destaque", selection: $studio.options.highlight) {
-                    ForEach(HighlightColor.allCases) { Text($0.rawValue).tag($0) }
+            VideoPlayer(player: player)
+                .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: 520)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration)) · \(v.sfxCount) efeito(s)").font(.subheadline.weight(.semibold))
+            Text(v.summary).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button {
+                    Task { await studio.saveToPhotos() }
+                } label: {
+                    Label(studio.savedToPhotos ? "Salvo" : "Salvar nas Fotos", systemImage: studio.savedToPhotos ? "checkmark.circle.fill" : "square.and.arrow.down")
+                        .frame(maxWidth: .infinity).padding(10)
+                        .background(studio.savedToPhotos ? Color.green.opacity(0.6) : irixAccent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+                }.disabled(studio.savedToPhotos)
+                ShareLink(item: v.url) {
+                    Label("Compartilhar", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).padding(10)
+                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 }
             }
-            Text("Tudo o que você falou fica no vídeo. Só saem regravações, \"ãh\"/\"hum\" e pausas longas.")
-                .font(.caption).foregroundStyle(.secondary)
-            Button {
-                Task { await studio.run() }
-            } label: {
-                Label("Editar vídeo", systemImage: "wand.and.stars")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(accent, in: RoundedRectangle(cornerRadius: 14))
-                    .foregroundStyle(.white)
+            DisclosureGroup("Decisões do diretor (\(v.decisions.count))", isExpanded: $showDecisions) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(v.decisions.enumerated()), id: \.offset) { _, d in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(Director.fmtTime(d.start)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                            Text(d.reason).font(.caption)
+                        }
+                    }
+                }.padding(.top, 6)
             }
+            .font(.subheadline)
         }
         .padding()
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
+}
 
-    private var processingView: some View {
-        VStack(spacing: 14) {
-            ProgressView(value: studio.progress).tint(accent)
-            Text(studio.stage).font(.headline)
-            Text("Deixe o IRIX aberto até terminar.").font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 40)
-    }
+// MARK: - opções (mesmos controles do IRIX do Windows)
+struct EditorOptions: View {
+    @ObservedObject var studio: Studio
+    @State private var eqPreset = "natural"
 
-    private func resultView(_ player: AVPlayer) -> some View {
-        VStack(spacing: 14) {
-            VideoPlayer(player: player)
-                .aspectRatio(studio.options.vertical ? 9.0 / 16.0 : 16.0 / 9.0, contentMode: .fit)
-                .frame(maxHeight: 520)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            if let r = studio.report { reportView(r) }
-            Button {
-                Task { await studio.saveToPhotos() }
-            } label: {
-                Label(studio.savedToPhotos ? "Salvo nas Fotos" : "Salvar nas Fotos",
-                      systemImage: studio.savedToPhotos ? "checkmark.circle.fill" : "square.and.arrow.down")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(studio.savedToPhotos ? Color.green.opacity(0.7) : accent, in: RoundedRectangle(cornerRadius: 14))
-                    .foregroundStyle(.white)
+    private var p: Binding<EditParams> { $studio.params }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !studio.analysisNote.isEmpty { Text(studio.analysisNote).font(.caption).foregroundStyle(.secondary) }
+            group("Estilo") {
+                Picker("Estilo", selection: p.style) {
+                    Text("A Cinematográfica").tag("A"); Text("B Dinâmica").tag("B"); Text("C Natural").tag("C")
+                }.pickerStyle(.segmented)
+                Stepper("Intensidade: \(studio.params.intensity)", value: p.intensity, in: -2...2)
+                Stepper("Ritmo de cortes: \(studio.params.cutDensity)", value: p.cutDensity, in: -2...2)
             }
-            .disabled(studio.savedToPhotos)
-            if let url = studio.resultURL {
-                ShareLink(item: url) {
-                    Label("Compartilhar", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+            group("Formato e duração") {
+                Picker("Formato", selection: p.aspect) { ForEach(Aspect.allCases) { Text($0.label).tag($0) } }
+                Picker("Duração alvo", selection: Binding(get: { studio.params.targetDuration ?? 0 }, set: { studio.params.targetDuration = $0 == 0 ? nil : $0 })) {
+                    Text("Livre").tag(0.0); ForEach([15.0, 30, 45, 60, 90], id: \.self) { Text("\(Int($0)) s").tag($0) }
+                }
+                Toggle("Pode cortar frases para caber", isOn: p.allowDropForDuration)
+            }
+            group("Gancho") {
+                Picker("Modo", selection: p.hookMode) { Text("Teaser").tag("teaser"); Text("Mover").tag("move"); Text("Sem gancho").tag("off") }.pickerStyle(.segmented)
+                if !studio.hooks.isEmpty {
+                    Text("Ranking de ganchos").font(.caption.weight(.semibold))
+                    ForEach(studio.hooks, id: \.sid) { h in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\"\(h.text)\"").font(.caption)
+                                Text(String(format: "%.2f · ", h.score) + h.reasons.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(studio.params.hookSid == h.sid ? "✓" : "Usar") { studio.useHook(h.sid) }.font(.caption.weight(.semibold))
+                        }
+                    }
+                    if studio.params.hookSid != nil { Button("Voltar ao gancho automático") { studio.params.hookSid = nil }.font(.caption) }
+                }
+                Toggle("Texto do gancho na tela", isOn: p.hookTitle)
+                if studio.params.hookTitle {
+                    Picker("Visual", selection: p.hookTitleStyle) { ForEach(HookTitle.styles, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("Duração", selection: p.hookTitleDur) { Text("Durante o gancho").tag("gancho"); Text("3 s").tag("3s"); Text("5 s").tag("5s"); Text("Vídeo todo").tag("video") }
+                    TextField("Texto (vazio = gerado da frase do gancho)", text: p.hookTitleText).textFieldStyle(.roundedBorder)
                 }
             }
-            Button("Mudar opções e refazer") { studio.backToOptions() }
-                .padding(.top, 4)
+            group("Legendas") {
+                Toggle("Legendas", isOn: p.captions)
+                if studio.params.captions {
+                    Picker("Estilo", selection: p.captionStyle) {
+                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante")
+                    }
+                    Picker("Fonte", selection: p.captionFont) { Text("Do estilo").tag(""); ForEach(CaptionRenderer.fontNames, id: \.self) { Text($0).tag($0) } }
+                    Picker("Destaque", selection: p.captionHighlight) {
+                        ForEach(["amarelo", "verde", "rosa", "roxo", "ciano", "laranja", "branco"], id: \.self) { Text($0.capitalized).tag($0) }
+                        if studio.params.captionHighlight.hasPrefix("#") { Text("Personalizada").tag(studio.params.captionHighlight) }
+                    }
+                    ColorPicker("Cor do destaque (livre)", selection: hexBinding(p.captionHighlight, fallback: .yellow), supportsOpacity: false)
+                    HStack {
+                        ColorPicker("Cor das letras", selection: hexBinding(p.captionColor, fallback: .white), supportsOpacity: false)
+                        if !studio.params.captionColor.isEmpty { Button("Padrão") { studio.params.captionColor = "" }.font(.caption) }
+                    }
+                    Picker("Formato das letras", selection: p.captionCase) { Text("Do estilo").tag("auto"); Text("MAIÚSCULAS").tag("upper"); Text("Normal").tag("normal"); Text("minúsculas").tag("lower") }
+                    slider("Tamanho", p.captionScale, 0.6...1.6, fmt: "%.0f%%", mult: 100)
+                    slider("Posição (− sobe, + desce)", p.captionOffset, -0.25...0.25, fmt: "%+.2f")
+                }
+            }
+            group("Cortes") {
+                Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: p.retakesStrict)
+                Toggle("Remover vícios de linguagem (tipo, né, então)", isOn: Binding(get: { studio.params.removeFillers == true }, set: { studio.params.removeFillers = $0 ? true : nil }))
+                Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
+                Toggle("Preservar a pausa antes da frase final", isOn: p.keepPauseBeforeFinal)
+                Toggle("Destacar a frase final", isOn: p.highlightFinal)
+                Text("Tudo o que você falou fica no vídeo. Saem só regravações, comentários de gravação e hesitações (\"ãh\", \"hum\").").font(.caption2).foregroundStyle(.secondary)
+            }
+            group("Imagem e cor") {
+                Toggle("Seguir o rosto (recorte, zoom e legenda)", isOn: p.faceTracking)
+                Toggle("Correção automática de cor", isOn: p.colorCorrect)
+                Picker("Visual", selection: p.grade) { Text("Do estilo").tag("auto"); Text("Cinematográfico").tag("cinematic"); Text("Vivo").tag("vivid"); Text("Neutro").tag("neutral"); Text("Preto e branco").tag("bw") }
+                slider("Brilho", p.brightness, -0.2...0.2, fmt: "%+.2f")
+                slider("Contraste", p.contrast, 0.7...1.4, fmt: "%.2f")
+                slider("Saturação", p.saturation, 0...2, fmt: "%.2f")
+                slider("Temperatura (fria ↔ quente)", p.temperature, -1...1, fmt: "%+.2f")
+            }
+            group("Áudio") {
+                Picker("Redução de ruído", selection: p.denoise) { Text("Desligada").tag("off"); Text("Leve").tag("leve"); Text("Forte").tag("forte") }
+                slider("Volume da voz", p.voiceGainDb, -6...6, fmt: "%+.1f dB")
+                Picker("Equalizador", selection: Binding(get: { eqPreset }, set: { k in eqPreset = k; if let v = AudioEngine.eqPresets.first(where: { $0.0 == k }) { studio.params.eqBands = v.2 } })) {
+                    ForEach(AudioEngine.eqPresets, id: \.0) { Text($0.1).tag($0.0) }
+                    Text("Personalizado").tag("personalizado")
+                }
+                ForEach(0..<5, id: \.self) { i in
+                    slider("\(AudioEngine.eqBands[i].0) \(Int(AudioEngine.eqBands[i].1)) Hz",
+                           Binding(get: { studio.params.eqBands[i] }, set: { studio.params.eqBands[i] = $0; eqPreset = "personalizado" }), -12...12, fmt: "%+.0f dB")
+                }
+            }
+            group("Efeitos sonoros") {
+                Picker("Efeitos", selection: p.sfx) { Text("Automático").tag("auto"); Text("Ligados").tag("on"); Text("Desligados").tag("off") }.pickerStyle(.segmented)
+                Stepper("Quantidade: \(["menos", "normal", "mais"][studio.params.sfxAmount + 1])", value: p.sfxAmount, in: -1...1)
+                slider("Volume dos efeitos", p.sfxLevelDb, -30...(-6), fmt: "%.0f dB")
+            }
         }
     }
 
-    private func reportView(_ r: EditReport) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(String(format: "Duração: %.1f s → %.1f s", r.originalDuration, r.finalDuration)).font(.subheadline.weight(.semibold))
-            Text("Palavras: \(r.wordCount) · Pausas encurtadas: \(r.pausesShortened) · Hesitações: \(r.hesitationsRemoved)")
-                .font(.caption).foregroundStyle(.secondary)
-            if !r.retakesRemoved.isEmpty {
-                Text("Regravações removidas:").font(.caption.weight(.semibold))
-                ForEach(r.retakesRemoved, id: \.self) { Text("• \($0)").font(.caption).foregroundStyle(.secondary) }
-            }
+    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            content()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, fmt: String, mult: Double = 1) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack { Text(label).font(.subheadline); Spacer(); Text(String(format: fmt, value.wrappedValue * mult)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            Slider(value: value, in: range)
+        }
+    }
+
+    private func hexBinding(_ hex: Binding<String>, fallback: Color) -> Binding<Color> {
+        Binding(get: {
+            if let c = CaptionRenderer.color(hex: hex.wrappedValue) { return Color(c) }
+            if let c = CaptionRenderer.highlights[hex.wrappedValue] { return Color(c) }
+            return fallback
+        }, set: { color in
+            let ui = UIColor(color)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+            hex.wrappedValue = String(format: "#%02X%02X%02X", Int(max(0, min(1, r)) * 255), Int(max(0, min(1, g)) * 255), Int(max(0, min(1, b)) * 255))
+        })
     }
 }

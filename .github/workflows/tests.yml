@@ -1,0 +1,32 @@
+name: Testes no simulador
+on:
+  push:
+    branches: [main]
+    paths: ["IrixStudio/**", "IrixStudioTests/**", "project.yml", ".github/workflows/tests.yml"]
+  workflow_dispatch: {}
+jobs:
+  testar:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar fontes
+        run: |
+          mkdir -p IrixStudio/Fonts
+          curl -sSfL -o IrixStudio/Fonts/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf || true
+          curl -sSfL -o /tmp/inter.zip https://github.com/rsms/inter/releases/download/v4.0/Inter-4.0.zip && unzip -q -o /tmp/inter.zip -d /tmp/inter || true
+          for f in Inter-Black Inter-Regular Inter-SemiBold InterDisplay-Light InterDisplay-Medium; do
+            src=$(find /tmp/inter -name "$f.ttf" | head -1); [ -n "$src" ] && cp "$src" IrixStudio/Fonts/ || true
+          done
+      - run: brew install xcodegen && xcodegen generate
+      - name: Escolher simulador
+        id: sim
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[(k,x) for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]; c.sort(key=lambda kx: kx[0]); print(c[-1][1]['udid'])")
+          echo "id=$ID" >> "$GITHUB_OUTPUT"; echo "Simulador: $ID"
+      - name: Testar
+        run: |
+          set -o pipefail
+          xcodebuild test -project IrixStudio.xcodeproj -scheme IrixStudio -destination "id=${{ steps.sim.outputs.id }}" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "error:|Test Case|RESUMO|DECISAO|GANCHOS|TIMELINE|AUDIO|VIDEO|FRAME_|XCTAssert|failed|passed|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" test.log

@@ -1,0 +1,329 @@
+import Foundation
+import AVFoundation
+
+/// Áudio do vídeo editado (porte de render.render_voice/render_audio + eq.py + sfx.synth):
+/// trechos da voz com microfades, cruzamento nos dissolves, filtro de graves, redução de ruído, presença,
+/// equalizador de 5 faixas, compressor, efeitos sonoros e loudness EBU R128 (-14 LUFS, pico -1,5 dB).
+enum AudioEngine {
+    static let sr = 48_000.0
+
+    // MARK: leitura da fonte
+    static func readSource(_ url: URL) async throws -> [[Float]] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw IrixError.noAudio }
+        let reader = try AVAssetReader(asset: asset)
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sr, AVNumberOfChannelsKey: 2,
+                                       AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+                                       AVLinearPCMIsNonInterleaved: false]
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        reader.add(out)
+        guard reader.startReading() else { throw reader.error ?? IrixError.audioRead }
+        var L: [Float] = [], R: [Float] = []
+        while let sb = out.copyNextSampleBuffer() {
+            guard let bb = CMSampleBufferGetDataBuffer(sb) else { continue }
+            let len = CMBlockBufferGetDataLength(bb)
+            var chunk = [Float](repeating: 0, count: len / 4)
+            chunk.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: len, destination: $0.baseAddress!) }
+            var i = 0
+            while i + 1 < chunk.count { L.append(chunk[i]); R.append(chunk[i + 1]); i += 2 }
+        }
+        if reader.status == .failed { throw reader.error ?? IrixError.audioRead }
+        return [L, R]
+    }
+
+    // MARK: filtros (RBJ cookbook)
+    struct Biquad {
+        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
+        static func make(_ b0: Double, _ b1: Double, _ b2: Double, _ a0: Double, _ a1: Double, _ a2: Double) -> Biquad {
+            Biquad(b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0)
+        }
+        static func highpass(_ f: Double, q: Double = 0.7071) -> Biquad {
+            let w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w)
+            return make((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al)
+        }
+        static func peak(_ f: Double, q: Double, gainDb: Double) -> Biquad {
+            let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w)
+            return make(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A)
+        }
+        static func lowShelf(_ f: Double, q: Double, gainDb: Double) -> Biquad {
+            let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w), s = 2 * sqrt(A) * al
+            return make(A * ((A + 1) - (A - 1) * c + s), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - s),
+                        (A + 1) + (A - 1) * c + s, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - s)
+        }
+        static func highShelf(_ f: Double, q: Double, gainDb: Double) -> Biquad {
+            let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w), s = 2 * sqrt(A) * al
+            return make(A * ((A + 1) + (A - 1) * c + s), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - s),
+                        (A + 1) - (A - 1) * c + s, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - s)
+        }
+        static func kShelf() -> Biquad { highShelf(1681.97, q: 0.7071, gainDb: 3.9998) }
+        static func kHighpass() -> Biquad { highpass(38.13, q: 0.5003) }
+
+        func run(_ x: inout [Float]) {
+            var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+            for i in x.indices {
+                let v = Double(x[i])
+                let y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2 = x1; x1 = v; y2 = y1; y1 = y
+                x[i] = Float(y)
+            }
+        }
+    }
+
+    /// equalizador de 5 faixas do IRIX: Graves 100 Hz, Corpo 300, Médios 1 k, Presença 3 k, Brilho 8 k
+    static let eqBands: [(String, Double, String)] = [("Graves", 100, "low"), ("Corpo", 300, "peak"), ("Médios", 1000, "peak"), ("Presença", 3000, "peak"), ("Brilho", 8000, "high")]
+    static let eqPresets: [(String, String, [Double])] = [
+        ("natural", "Natural (sem mudança)", [0, 0, 0, 0, 0]), ("clara", "Voz clara (podcast)", [-2, -2, 0, 3, 2]),
+        ("encorpada", "Voz encorpada (rádio)", [4, 2, -1, 1, 0]), ("suave", "Suave (menos chiado)", [1, 0, 0, -3, -4]),
+        ("celular", "Microfone de celular", [3, 1, -2, 1, -1]), ("lapela", "Microfone de lapela", [-1, -2, 1, 2, 3])]
+
+    static func eqFilters(_ bands: [Double]) -> [Biquad] {
+        var out: [Biquad] = []
+        for ((_, f, kind), g0) in zip(eqBands, bands) {
+            let g = max(-12, min(12, g0))
+            if abs(g) < 0.05 { continue }
+            switch kind {
+            case "low": out.append(.lowShelf(f, q: 0.6, gainDb: g))
+            case "high": out.append(.highShelf(f, q: 0.6, gainDb: g))
+            default: out.append(.peak(f, q: 1.0, gainDb: g))
+            }
+        }
+        return out
+    }
+
+    // MARK: dinâmica
+    /// redução de ruído por expansor: abaixa o que fica perto do ruído de fundo (leve: até 8 dB, forte: até 18 dB)
+    static func denoise(_ ch: inout [[Float]], mode: String) {
+        guard mode != "off", let n = ch.first?.count, n > 0 else { return }
+        let maxCut = mode == "forte" ? 18.0 : 8.0
+        let win = Int(sr * 0.02)
+        var levels: [Double] = []
+        var i = 0
+        while i < n {
+            let e = min(n, i + win)
+            var s = 0.0
+            for k in i..<e { let v = Double(ch[0][k]); s += v * v }
+            levels.append(10 * log10(s / Double(max(1, e - i)) + 1e-12))
+            i = e
+        }
+        let floor = levels.sorted()[Int(Double(levels.count) * 0.15)]
+        var gainPrev = 1.0
+        for (b, lv) in levels.enumerated() {
+            let over = lv - floor
+            let cut = over >= 12 ? 0 : maxCut * (1 - over / 12)
+            let target = pow(10, -max(0, cut) / 20)
+            let a = b * win, e = min(n, a + win)
+            for k in a..<e {
+                let t = Double(k - a) / Double(max(1, e - a))
+                let g = Float(gainPrev + (target - gainPrev) * t)
+                for c in ch.indices { ch[c][k] *= g }
+            }
+            gainPrev = target
+        }
+    }
+
+    /// compressor (threshold 0.09, razão 3, ataque 8 ms, soltura 140 ms, ganho 1.6) como no Windows
+    static func compress(_ ch: inout [[Float]], threshold: Double = 0.09, ratio: Double = 3, attackMs: Double = 8, releaseMs: Double = 140, makeup: Double = 1.6) {
+        guard let n = ch.first?.count else { return }
+        let att = exp(-1 / (sr * attackMs / 1000)), rel = exp(-1 / (sr * releaseMs / 1000))
+        let thrDb = 20 * log10(threshold)
+        var env = 0.0
+        for i in 0..<n {
+            var peak = 0.0
+            for c in ch.indices { peak = max(peak, abs(Double(ch[c][i]))) }
+            env = peak > env ? att * env + (1 - att) * peak : rel * env + (1 - rel) * peak
+            let lv = 20 * log10(env + 1e-9)
+            let gr = lv > thrDb ? (thrDb + (lv - thrDb) / ratio) - lv : 0
+            let g = Float(pow(10, gr / 20) * makeup)
+            for c in ch.indices { ch[c][i] *= g }
+        }
+    }
+
+    // MARK: loudness (ITU-R BS.1770 / EBU R128)
+    static func integratedLoudness(_ ch: [[Float]]) -> Double {
+        guard let n = ch.first?.count, n > Int(sr * 0.4) else { return -70 }
+        var weighted = ch
+        for c in weighted.indices { Biquad.kShelf().run(&weighted[c]); Biquad.kHighpass().run(&weighted[c]) }
+        let block = Int(sr * 0.4), hop = Int(sr * 0.1)
+        var blocks: [Double] = []
+        var s = 0
+        while s + block <= n {
+            var z = 0.0
+            for c in weighted.indices { var acc = 0.0; for k in s..<(s + block) { let v = Double(weighted[c][k]); acc += v * v }; z += acc / Double(block) }
+            blocks.append(z)
+            s += hop
+        }
+        let lk: (Double) -> Double = { -0.691 + 10 * log10($0 + 1e-12) }
+        let absGated = blocks.filter { lk($0) > -70 }
+        guard !absGated.isEmpty else { return -70 }
+        let rel = lk(absGated.reduce(0, +) / Double(absGated.count)) - 10
+        let gated = absGated.filter { lk($0) > rel }
+        guard !gated.isEmpty else { return -70 }
+        return lk(gated.reduce(0, +) / Double(gated.count))
+    }
+
+    /// limitador com antecipação de 5 ms (pico máximo em dBFS)
+    static func limit(_ ch: inout [[Float]], ceilingDb: Double) {
+        guard let n = ch.first?.count, n > 0 else { return }
+        let ceil = Float(pow(10, ceilingDb / 20))
+        let look = Int(sr * 0.005)
+        var need = [Float](repeating: 1, count: n)
+        for i in 0..<n {
+            var p: Float = 0
+            for c in ch.indices { p = max(p, abs(ch[c][i])) }
+            if p > ceil { need[i] = ceil / p }
+        }
+        // mínimo da janela à frente (fila monotônica) + soltura suave
+        var ahead = [Float](repeating: 1, count: n)
+        var dq: [Int] = []
+        var head = 0
+        var j = n - 1
+        while j >= 0 {
+            while dq.count > head && need[dq.last!] >= need[j] { dq.removeLast() }
+            dq.append(j)
+            while dq.count > head && dq[head] > j + look { head += 1 }
+            ahead[j] = need[dq[head]]
+            j -= 1
+        }
+        var g: Float = 1
+        let rel = Float(exp(-1 / (sr * 0.08)))
+        for k in 0..<n {
+            let target = ahead[k]
+            g = target < g ? target : rel * g + (1 - rel) * target
+            for c in ch.indices { ch[c][k] *= g }
+        }
+    }
+
+    // MARK: efeitos sonoros (porte de sfx.synth)
+    struct RNG {
+        var state: UInt64
+        mutating func next() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 11) / Double(1 << 53) }
+        mutating func normal() -> Double { let u = max(next(), 1e-12), v = next(); return sqrt(-2 * log(u)) * cos(2 * .pi * v) }
+    }
+
+    static func lowpassNoise(_ n: Int, _ cut: (Int) -> Double, seed: UInt64) -> [Double] {
+        var rng = RNG(state: seed &* 2654435761 &+ 1)
+        var y = [Double](repeating: 0, count: n)
+        var acc = 0.0
+        for i in 0..<n { acc += cut(i) * (rng.normal() - acc); y[i] = acc }
+        return y
+    }
+
+    static func env(_ n: Int, attack: Double, release: Double) -> [Double] {
+        (0..<n).map { i in let t = Double(i) / sr; return min(1, t / max(attack, 1e-3)) * exp(-max(0, t - attack) / max(release, 1e-3)) }
+    }
+
+    static func synth(_ kind: String) -> [[Float]] {
+        var L: [Double] = [], R: [Double] = []
+        switch kind {
+        case "whoosh", "swoosh":
+            let d = kind == "whoosh" ? 0.55 : 0.32
+            let n = Int(sr * d)
+            let y0 = lowpassNoise(n, { i in let t = Double(i) / Double(n - 1); return 0.02 + 0.3 * pow(sin(.pi * t), 2) }, seed: kind == "whoosh" ? 7 : 11)
+            for i in 0..<n {
+                let t = Double(i) / Double(n - 1)
+                let y = y0[i] * pow(sin(.pi * t), 1.5)
+                L.append(y * (1 - 0.5 * t)); R.append(y * (0.5 + 0.5 * t))
+            }
+        case "pop":
+            let n = Int(sr * 0.12); let e = env(n, attack: 0.002, release: 0.03); var ph = 0.0
+            for i in 0..<n { let t = Double(i) / sr; ph += 2 * .pi * (900 * exp(-t * 30) + 300) / sr; let y = sin(ph) * e[i]; L.append(y); R.append(y) }
+        case "tick":
+            let n = Int(sr * 0.06); let e = env(n, attack: 0.0008, release: 0.012)
+            for i in 0..<n { let t = Double(i) / sr; let y = (sin(2 * .pi * 2400 * t) + 0.4 * sin(2 * .pi * 4800 * t)) * e[i]; L.append(y); R.append(y) }
+        case "boom":
+            let n = Int(sr * 0.7); let e = env(n, attack: 0.004, release: 0.22); let e2 = env(n, attack: 0.002, release: 0.05)
+            let nz = lowpassNoise(n, { _ in 0.05 }, seed: 3); var ph = 0.0
+            for i in 0..<n { let t = Double(i) / sr; ph += 2 * .pi * (40 + 90 * exp(-t * 14)) / sr; let y = sin(ph) * e[i] + 0.15 * nz[i] * e2[i]; L.append(y); R.append(y) }
+        case "riser":
+            let n = Int(sr * 1.3)
+            let nz = lowpassNoise(n, { i in let t = Double(i) / Double(n - 1); return 0.01 + 0.25 * t * t }, seed: 5); var ph = 0.0
+            for i in 0..<n {
+                let t = Double(i) / Double(n - 1)
+                ph += 2 * .pi * (180 + 520 * t * t) / sr
+                let y = (nz[i] + sin(ph) * 0.35) * pow(t, 2.2) * (1 - min(1, max(0, (t - 0.97) / 0.03)))
+                L.append(y); R.append(y)
+            }
+        default: // ding
+            let n = Int(sr * 1.2); let e = env(n, attack: 0.003, release: 0.35)
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let y = (sin(2 * .pi * 1318.5 * t) + 0.35 * sin(2 * .pi * 2637 * t) + 0.15 * sin(2 * .pi * 3951 * t)) * e[i]
+                L.append(y); R.append(y)
+            }
+        }
+        let peak = max(L.map(abs).max() ?? 1, R.map(abs).max() ?? 1) + 1e-9
+        return [L.map { Float($0 / peak * 0.8) }, R.map { Float($0 / peak * 0.8) }]
+    }
+
+    // MARK: montagem
+    /// Gera o áudio final do vídeo editado e grava em arquivo .caf; devolve a duração.
+    static func render(_ tl: Timeline, source: [[Float]], to url: URL) throws -> Double {
+        // trechos contíguos na fonte viram um só (divisões visuais não criam "buracos")
+        struct Seg { var a: Double; var b: Double; var xfade: Double }
+        var segs: [Seg] = []
+        for (i, c) in tl.clips.enumerated() {
+            if let last = segs.last, abs(last.b - c.srcIn) < 1e-3, c.transitionIn != "dissolve" { segs[segs.count - 1].b = c.srcOut }
+            else { segs.append(Seg(a: c.srcIn, b: c.srcOut, xfade: (i > 0 && c.transitionIn == "dissolve") ? c.transitionDur : 0)) }
+        }
+        let n0 = source[0].count
+        var out: [[Float]] = [[], []]
+        for s in segs {
+            let i0 = max(0, Int((s.a * sr).rounded())), len = max(0, Int(((s.b - s.a) * sr).rounded()))
+            var piece: [[Float]] = [[Float](repeating: 0, count: len), [Float](repeating: 0, count: len)]
+            for c in 0..<2 { for k in 0..<len where i0 + k < n0 { piece[c][k] = source[c][i0 + k] } }
+            let fi = min(len, Int(sr * 0.012)), fo = min(len, Int(sr * 0.018))
+            for c in 0..<2 {
+                for k in 0..<fi { piece[c][k] *= Float(k) / Float(max(1, fi)) }
+                for k in 0..<fo { piece[c][len - 1 - k] *= Float(k) / Float(max(1, fo)) }
+            }
+            let x = min(Int((s.xfade * sr).rounded()), out[0].count, len)
+            if x > 0 {
+                let base = out[0].count - x
+                for c in 0..<2 {
+                    for k in 0..<x {
+                        let t = Float(k) / Float(x)
+                        out[c][base + k] = out[c][base + k] * (1 - t) + piece[c][k] * t
+                    }
+                    out[c].append(contentsOf: piece[c][x...])
+                }
+            } else {
+                for c in 0..<2 { out[c].append(contentsOf: piece[c]) }
+            }
+        }
+        // tratamento da voz
+        for c in 0..<2 { Biquad.highpass(75).run(&out[c]) }
+        denoise(&out, mode: tl.audio.denoise)
+        let chain: [Biquad] = [.peak(3200, q: 1.2, gainDb: 2)] + eqFilters(tl.audio.eq)
+        for f in chain { for c in 0..<2 { f.run(&out[c]) } }
+        compress(&out)
+        if abs(tl.audio.voiceGain) > 0.05 {
+            let g = Float(pow(10, tl.audio.voiceGain / 20))
+            for c in 0..<2 { for k in out[c].indices { out[c][k] *= g } }
+        }
+        // efeitos sonoros
+        var cache: [String: [[Float]]] = [:]
+        for e in tl.sfx {
+            let snd = cache[e.kind] ?? synth(e.kind)
+            cache[e.kind] = snd
+            let g = Float(pow(10, e.gainDb / 20))
+            let at = Int(max(0, e.t) * sr)
+            for c in 0..<2 { for k in snd[c].indices where at + k < out[c].count { out[c][at + k] += snd[c][k] * g } }
+        }
+        // loudness em 2 passagens: mede, ajusta o ganho e limita o pico
+        let measured = integratedLoudness(out)
+        if measured > -69 {
+            let g = Float(pow(10, (tl.audio.lufs - measured) / 20))
+            for c in 0..<2 { for k in out[c].indices { out[c][k] *= g } }
+        }
+        limit(&out, ceilingDb: tl.audio.truePeak - 0.3)
+        // grava
+        try? FileManager.default.removeItem(at: url)
+        guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 2, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(max(1, out[0].count))) else { throw IrixError.audioRead }
+        buf.frameLength = AVAudioFrameCount(out[0].count)
+        for c in 0..<2 { out[c].withUnsafeBufferPointer { src in buf.floatChannelData![c].update(from: src.baseAddress!, count: out[c].count) } }
+        let file = try AVAudioFile(forWriting: url, settings: fmt.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try file.write(from: buf)
+        return Double(out[0].count) / sr
+    }
+}

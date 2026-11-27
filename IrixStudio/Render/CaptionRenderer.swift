@@ -1,0 +1,229 @@
+import UIKit
+import CoreImage
+
+/// Desenha legendas e o texto do gancho como no IRIX do Windows (porte de captions.py: estilos moderna, karaokê,
+/// clássica e elegante; destaque, fonte, cor, formato das letras, posição fora do rosto, tamanho e deslocamento).
+final class CaptionRenderer {
+    struct StyleDef { var font: String; var rel: Double; var prim: UIColor; var outline: UIColor; var shadow: Double; var border: Double; var box: Bool; var accent: UIColor; var vpos: Double }
+
+    static let highlights: [String: UIColor] = [
+        "amarelo": UIColor(red: 1, green: 225 / 255, blue: 0, alpha: 1), "verde": UIColor(red: 0x32 / 255.0, green: 0xE6 / 255.0, blue: 0x57 / 255.0, alpha: 1),
+        "rosa": UIColor(red: 1, green: 0x5C / 255.0, blue: 0xB4 / 255.0, alpha: 1), "roxo": UIColor(red: 0x8B / 255.0, green: 0x5C / 255.0, blue: 1, alpha: 1),
+        "ciano": UIColor(red: 0x22 / 255.0, green: 0xD3 / 255.0, blue: 0xEE / 255.0, alpha: 1), "laranja": UIColor(red: 1, green: 0x8C / 255.0, blue: 0x24 / 255.0, alpha: 1),
+        "branco": .white]
+
+    static let defs: [String: StyleDef] = [
+        "moderna": StyleDef(font: "Anton", rel: 0.074, prim: .white, outline: .black, shadow: 1.5, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
+        "karaoke": StyleDef(font: "Inter Black", rel: 0.062, prim: .white, outline: .black, shadow: 1.2, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
+        "classica": StyleDef(font: "Inter SemiBold", rel: 0.036, prim: .white, outline: UIColor.black.withAlphaComponent(0.5), shadow: 0, border: 10, box: true, accent: highlights["amarelo"]!, vpos: 0.12),
+        "elegante": StyleDef(font: "Inter Display Light", rel: 0.040, prim: UIColor(white: 0.96, alpha: 1), outline: UIColor.black.withAlphaComponent(0.6), shadow: 1.2, border: 0, box: false, accent: UIColor(red: 1, green: 0xD7 / 255.0, blue: 0x91 / 255.0, alpha: 1), vpos: 0.16),
+    ]
+
+    /// fontes do IRIX (incluídas no app) e equivalentes no iPhone para as fontes do Windows
+    static let fontNames: [String] = ["Anton", "Inter Black", "Inter", "Inter SemiBold", "Inter Display Light", "Arial Black", "Impact", "Georgia", "Segoe UI Black", "Verdana"]
+    static func uiFont(_ name: String, size: CGFloat) -> UIFont {
+        let map: [String: [String]] = [
+            "Anton": ["Anton-Regular", "Anton"], "Inter Black": ["Inter-Black", "Inter Black"], "Inter": ["Inter-Regular", "Inter"],
+            "Inter SemiBold": ["Inter-SemiBold"], "Inter Display Light": ["InterDisplay-Light", "Inter-Light"], "Inter Display Medium": ["InterDisplay-Medium", "Inter-Medium"],
+            "Arial Black": ["Arial-BoldMT"], "Impact": ["Anton-Regular"], "Georgia": ["Georgia"], "Verdana": ["Verdana"], "Segoe UI Black": [],
+        ]
+        for n in map[name] ?? [name] { if let f = UIFont(name: n, size: size) { return f } }
+        let weight: UIFont.Weight = name.contains("Black") || name == "Anton" || name == "Impact" ? .black : name.contains("Light") ? .light : name.contains("SemiBold") ? .semibold : .regular
+        return UIFont.systemFont(ofSize: size, weight: weight)
+    }
+
+    static func color(hex: String) -> UIColor? {
+        let c = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+        guard c.count == 6, let v = Int(c, radix: 16) else { return nil }
+        return UIColor(red: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+
+    static func applyCase(_ t: String, _ c: String) -> String { c == "upper" ? t.uppercased() : c == "lower" ? t.lowercased() : t }
+    static func clean(_ text: String, _ style: String) -> String {
+        var t = text.trimmingCharacters(in: .whitespaces)
+        if ["moderna", "karaoke", "elegante"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…")) }
+        if style == "moderna" || style == "karaoke" { t = t.uppercased() }
+        return t
+    }
+    static func cased(_ text: String, _ style: String, _ c: String) -> String {
+        if c.isEmpty || c == "auto" { return clean(text, style) }
+        var t = text.trimmingCharacters(in: .whitespaces)
+        if ["moderna", "karaoke", "elegante"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…")) }
+        return applyCase(t, c)
+    }
+
+    let W: CGFloat, H: CGFloat
+    let style: String
+    let def: StyleDef
+    let prim: UIColor, accent: UIColor
+    let fontName: String
+    let caseMode: String
+    let size: CGFloat
+    let marginV: CGFloat
+    let alignTop: Bool
+    let maxWidth: CGFloat
+    let events: [CaptionEvent]
+    let title: TitleOverlay?
+    private var cache: [String: CIImage] = [:]
+    private var cacheOrder: [String] = []
+    private let lock = NSLock()
+
+    init(_ tl: Timeline) {
+        W = CGFloat(tl.width); H = CGFloat(tl.height)
+        style = Self.defs[tl.captionStyle] != nil ? tl.captionStyle : "moderna"
+        def = Self.defs[style]!
+        let cp = tl.captionPos
+        var acc = def.accent
+        if let h = Self.highlights[cp.highlight], ["moderna", "karaoke", "classica"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
+        accent = acc
+        prim = Self.color(hex: cp.color) ?? def.prim
+        fontName = cp.font.isEmpty ? def.font : cp.font
+        caseMode = cp.textCase
+        let base = W > H ? min(W, H) : H
+        var sz = base * CGFloat(def.rel) * (H >= W ? 1.0 : 1.55)
+        var mv = H * CGFloat(def.vpos)
+        var top = false
+        if let y = cp.y {
+            if cp.align == "top" { top = true; mv = max(10, H * CGFloat(y) - sz * 0.6) } else { mv = max(10, H * (1 - CGFloat(y)) - sz * 0.6) }
+        }
+        if abs(cp.scale - 1) > 1e-3 { sz *= CGFloat(cp.scale) }
+        if abs(cp.offset) > 1e-4 { mv = max(10, min(H * 0.9, mv + (top ? CGFloat(cp.offset) * H : -CGFloat(cp.offset) * H))) }
+        size = sz; marginV = mv; alignTop = top
+        maxWidth = W * 0.84
+        events = tl.captions
+        title = tl.title
+    }
+
+    // MARK: desenho
+    private func attributed(_ parts: [(String, UIColor)], font: UIFont, spacing: CGFloat) -> NSAttributedString {
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byWordWrapping
+        let s = NSMutableAttributedString()
+        for (i, p) in parts.enumerated() {
+            s.append(NSAttributedString(string: (i == 0 ? "" : " ") + p.0, attributes: [.font: font, .foregroundColor: p.1, .paragraphStyle: para, .kern: spacing]))
+        }
+        return s
+    }
+
+    /// imagem do texto (contorno por baixo, preenchimento por cima, sombra e caixa opaca quando o estilo pede)
+    private func image(_ parts: [(String, UIColor)], font: UIFont, outline: UIColor, border: CGFloat, shadow: CGFloat, box: UIColor?, boxPad: CGFloat, spacing: CGFloat = 0) -> CIImage? {
+        let text = attributed(parts, font: font, spacing: spacing)
+        let bounds = text.boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let pad = max(border, boxPad) + shadow + 4
+        let size = CGSize(width: ceil(bounds.width) + 2 * pad, height: ceil(bounds.height) + 2 * pad)
+        guard size.width > 2, size.height > 2 else { return nil }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1; fmt.opaque = false
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let rect = CGRect(x: pad, y: pad, width: ceil(bounds.width), height: ceil(bounds.height))
+            if let box {
+                box.setFill()
+                UIBezierPath(rect: rect.insetBy(dx: -boxPad, dy: -boxPad * 0.6)).fill()
+            }
+            if shadow > 0 {
+                ctx.cgContext.setShadow(offset: CGSize(width: shadow, height: shadow), blur: shadow * 1.5, color: UIColor.black.withAlphaComponent(0.55).cgColor)
+            }
+            if border > 0 && box == nil {
+                let stroke = NSMutableAttributedString(attributedString: text)
+                stroke.addAttributes([.strokeColor: outline, .strokeWidth: border * 2 / font.pointSize * 100, .foregroundColor: UIColor.clear], range: NSRange(location: 0, length: stroke.length))
+                stroke.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                ctx.cgContext.setShadow(offset: .zero, blur: 0, color: nil)
+            }
+            text.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+        guard let cg = img.cgImage else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
+    private func cached(_ key: String, _ make: () -> CIImage?) -> CIImage? {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[key] { return c }
+        guard let img = make() else { return nil }
+        cache[key] = img
+        cacheOrder.append(key)
+        if cacheOrder.count > 24 { cache.removeValue(forKey: cacheOrder.removeFirst()) }
+        return img
+    }
+
+    /// posiciona a imagem (coordenadas do Core Image: origem embaixo) com fade e "pop"
+    private func place(_ img: CIImage, top: Bool, margin: CGFloat, scale: CGFloat, alpha: CGFloat) -> CIImage {
+        let w = img.extent.width, h = img.extent.height
+        let x = (W - w) / 2
+        let y = top ? H - margin - h : margin
+        var out = img
+        if abs(scale - 1) > 0.001 {
+            out = out.transformed(by: CGAffineTransform(translationX: -w / 2, y: -h / 2).concatenating(CGAffineTransform(scaleX: scale, y: scale)).concatenating(CGAffineTransform(translationX: w / 2, y: h / 2)))
+        }
+        out = out.transformed(by: CGAffineTransform(translationX: x, y: y))
+        if alpha < 0.999 {
+            out = out.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: max(0, alpha))])
+        }
+        return out
+    }
+
+    /// camadas de texto para o instante t (vídeo editado)
+    func overlay(at t: Double) -> CIImage? {
+        var layers: [CIImage] = []
+        if let ev = events.first(where: { $0.outStart <= t && t < $0.outEnd }), let img = captionImage(ev, t) { layers.append(img) }
+        if let tt = title, tt.start <= t && t < tt.end, let img = titleImage(tt, t) { layers.append(img) }
+        guard var out = layers.first else { return nil }
+        for l in layers.dropFirst() { out = l.composited(over: out) }
+        return out
+    }
+
+    private func captionImage(_ ev: CaptionEvent, _ t: Double) -> CIImage? {
+        let emph = ev.emphasis
+        let fsize = emph ? size * 1.18 : size
+        let fname = (emph && style == "elegante" && fontName == def.font) ? "Inter Display Medium" : fontName
+        let font = Self.uiFont(fname, size: fsize)
+        let border = CGFloat(def.box ? 0 : def.border), shadow = CGFloat(def.shadow)
+        let basePrim = emph && (style == "classica" || style == "elegante") ? accent : prim
+        if (style == "karaoke" || style == "moderna") && !ev.words.isEmpty {
+            let words = ev.words.map { style == "karaoke" || style == "moderna" ? Self.cased($0.text, style, caseMode) : Self.applyCase($0.text, caseMode) }
+            var k = 0
+            for (j, w) in ev.words.enumerated() where w.outStart <= t || j == 0 { k = j }
+            let key = "\(ev.wi)-\(k)-\(emph)"
+            guard let img = cached(key, {
+                let parts: [(String, UIColor)] = words.enumerated().map { j, w in
+                    if style == "karaoke" { return (w, j <= k ? accent : prim) }
+                    let hl = emph ? prim : accent
+                    return (j == k ? w : w, j == k ? hl : (emph ? accent : prim))
+                }
+                return image(parts, font: font, outline: def.outline, border: border, shadow: shadow, box: nil, boxPad: 0)
+            }) else { return nil }
+            let since = t - ev.outStart
+            let pop: CGFloat = since < (style == "karaoke" ? 0.08 : 0.09) ? CGFloat((style == "karaoke" ? 1.06 : 1.08) - (style == "karaoke" ? 0.06 : 0.08) * since / (style == "karaoke" ? 0.08 : 0.09)) : 1
+            return place(img, top: alignTop, margin: marginV, scale: pop, alpha: 1)
+        }
+        let text = Self.cased(ev.text, style, caseMode)
+        let key = "\(ev.wi)-all-\(emph)"
+        guard let img = cached(key, {
+            image([(text, basePrim)], font: font, outline: def.outline, border: style == "classica" ? 0 : border, shadow: shadow,
+                  box: style == "classica" ? UIColor.black.withAlphaComponent(0.5) : nil, boxPad: style == "classica" ? 14 : 0, spacing: style == "elegante" ? 1 : 0)
+        }) else { return nil }
+        let fade = style == "elegante" ? 0.18 : 0.06
+        let a = min(1, min((t - ev.outStart) / fade, (ev.outEnd - t) / fade))
+        return place(img, top: alignTop, margin: marginV, scale: 1, alpha: CGFloat(max(0, a)))
+    }
+
+    static let titleLooks: [String: (UIColor, UIColor?, Bool)] = [
+        "amarelo": (UIColor(white: 0.063, alpha: 1), UIColor(red: 1, green: 0xD5 / 255.0, blue: 0, alpha: 1), true),
+        "branco": (UIColor(white: 0.063, alpha: 1), .white, true),
+        "roxo": (.white, UIColor(red: 0x7C / 255.0, green: 0x56 / 255.0, blue: 0xF2 / 255.0, alpha: 1), true),
+        "contorno": (.white, nil, false)]
+
+    private func titleImage(_ tt: TitleOverlay, _ t: Double) -> CIImage? {
+        let look = Self.titleLooks[tt.style] ?? Self.titleLooks["amarelo"]!
+        let fsize = H * (H >= W ? 0.058 : 0.085)
+        let font = Self.uiFont("Anton", size: fsize)
+        guard let img = cached("title-\(tt.text)-\(tt.style)", {
+            image([(tt.text, look.0)], font: font, outline: .black, border: look.2 ? 0 : 6, shadow: 0, box: look.1, boxPad: look.2 ? 14 : 0, spacing: 1)
+        }) else { return nil }
+        let since = t - tt.start
+        var sc: CGFloat = 1
+        if since < 0.16 { sc = CGFloat(0.70 + (1.06 - 0.70) * since / 0.16) } else if since < 0.26 { sc = CGFloat(1.06 - 0.06 * (since - 0.16) / 0.10) }
+        let a = min(1, min(since / 0.12, (tt.end - t) / 0.22))
+        return place(img, top: true, margin: H * CGFloat(tt.y), scale: sc, alpha: CGFloat(max(0, a)))
+    }
+}
