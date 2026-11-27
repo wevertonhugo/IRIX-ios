@@ -196,6 +196,7 @@ enum Broll {
 
     static func sources(_ s: IrixSettings) -> [BrollSource] {
         var src: [BrollSource] = []
+        if let lib = LocalLibrarySource.saved() { src.append(lib) }
         if !s.pixabayKey.isEmpty { src.append(PixabaySource(key: s.pixabayKey)) }
         if !s.pexelsKey.isEmpty { src.append(PexelsSource(key: s.pexelsKey)) }
         if !s.unsplashKey.isEmpty { src.append(UnsplashSource(key: s.unsplashKey)) }
@@ -305,17 +306,23 @@ enum Broll {
                     if pool.contains(where: { $0.1 >= 0.5 }) { break }
                     photoStage = true
                 }
-                for q in con.queries.prefix(3) {
+                let isLocal = src is LocalLibrarySource
+                let sentWords = Set(TextUtil.contentTokens(S[sid]!.text).map { TextUtil.stripAccents($0) })
+                let qs = isLocal ? [([con.name] + con.stems.sorted() + con.queries + TextUtil.contentTokens(S[sid]!.text)).joined(separator: " ")] : Array(con.queries.prefix(3))
+                for q in qs {
                     let found: [BrollCandidate]
                     do { found = try await src.search(q, lang: "en").filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.5) } }
                     catch { log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(90))))"); dead.insert(src.name); break }
                     for c in found {
-                        let rel = BrollConcepts.relevance(c.tags, con.tags, q)
+                        let rel = isLocal ? LocalLibrarySource.relevance(c.tags, con, sentWords) : BrollConcepts.relevance(c.tags, con.tags, q)
                         if rel < 0.5 { continue }
                         let jit = hashFrac("\(projectKey)|\(sid)|\(c.provider)\(c.id)|\(p.brollSeed)") * 0.08
-                        pool.append((candidateScore(c, rel: rel, vertical: vertical, durNeeded: dur, history: history, projectKey: projectKey, jitter: jit), rel, c, src, q))
+                        var fs = candidateScore(c, rel: rel, vertical: vertical, durNeeded: dur, history: history, projectKey: projectKey, jitter: jit)
+                        if isLocal { fs += 0.3 }                          // sua biblioteca tem prioridade
+                        pool.append((fs, rel, c, src, q))
                     }
                 }
+                if isLocal, let mx = pool.map({ $0.1 }).max(), mx >= 0.75 { break }
             }
             if pool.isEmpty { log.append("B-roll: nada relevante para \"\(S[sid]!.text.prefix(50))\" (conceito: \(con.name)); não inserido"); continue }
             var seen = Set<String>(), uniq: [(Double, Double, BrollCandidate, BrollSource, String)] = []

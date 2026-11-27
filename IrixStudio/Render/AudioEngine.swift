@@ -6,6 +6,8 @@ import AVFoundation
 /// equalizador de 5 faixas, compressor, efeitos sonoros e loudness EBU R128 (-14 LUFS, pico -1,5 dB).
 enum AudioEngine {
     static let sr = 48_000.0
+    struct Stats { var voiceLufs: Double; var musicLufs: Double? }
+    static var lastStats = Stats(voiceLufs: -70, musicLufs: nil)
 
     // MARK: leitura da fonte
     static func readSource(_ url: URL) async throws -> [[Float]] {
@@ -339,6 +341,36 @@ enum AudioEngine {
         return out
     }
 
+    /// tratamento da voz: graves de ruído, redução de ruído, presença, equalizador, compressor e volume
+    static func treatVoice(_ out: inout [[Float]], eq: [Double], denoise mode: String, gain: Double) {
+        for c in out.indices { Biquad.highpass(75).run(&out[c]) }
+        denoise(&out, mode: mode)
+        let chain: [Biquad] = [.peak(3200, q: 1.2, gainDb: 2)] + eqFilters(eq)
+        for f in chain { for c in out.indices { f.run(&out[c]) } }
+        compress(&out)
+        if abs(gain) > 0.05 {
+            let g = Float(pow(10, gain / 20))
+            for c in out.indices { for k in out[c].indices { out[c][k] *= g } }
+        }
+    }
+
+    /// ▶ Ouvir: 6 s a partir de um ponto, com o tratamento e a equalização, sem renderizar o vídeo
+    static func preview(_ source: [[Float]], from t: Double, eq: [Double], denoise: String, gain: Double, to url: URL) throws {
+        let i0 = max(0, Int(t * sr)), n = min(Int(6 * sr), max(0, source[0].count - i0))
+        var seg = source.map { Array($0[i0..<(i0 + n)]) }
+        treatVoice(&seg, eq: eq, denoise: denoise, gain: gain)
+        let lufs = integratedLoudness(seg)
+        if lufs > -69 { let g = Float(pow(10, (-16 - lufs) / 20)); for c in seg.indices { for k in seg[c].indices { seg[c][k] *= g } } }
+        limit(&seg, ceilingDb: -1.5)
+        try? FileManager.default.removeItem(at: url)
+        guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 2, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(max(1, n))) else { return }
+        buf.frameLength = AVAudioFrameCount(n)
+        for c in 0..<2 { seg[min(c, seg.count - 1)].withUnsafeBufferPointer { buf.floatChannelData![c].update(from: $0.baseAddress!, count: n) } }
+        let f = try AVAudioFile(forWriting: url, settings: fmt.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try f.write(from: buf)
+    }
+
     // MARK: montagem
     /// Gera o áudio final do vídeo editado e grava em arquivo .caf; devolve a duração.
     static func render(_ tl: Timeline, source: [[Float]], music: [[Float]]? = nil, to url: URL) throws -> Double {
@@ -374,23 +406,17 @@ enum AudioEngine {
                 for c in 0..<2 { out[c].append(contentsOf: piece[c]) }
             }
         }
-        // tratamento da voz
-        for c in 0..<2 { Biquad.highpass(75).run(&out[c]) }
-        denoise(&out, mode: tl.audio.denoise)
-        let chain: [Biquad] = [.peak(3200, q: 1.2, gainDb: 2)] + eqFilters(tl.audio.eq)
-        for f in chain { for c in 0..<2 { f.run(&out[c]) } }
-        compress(&out)
-        if abs(tl.audio.voiceGain) > 0.05 {
-            let g = Float(pow(10, tl.audio.voiceGain / 20))
-            for c in 0..<2 { for k in out[c].indices { out[c][k] *= g } }
-        }
+        treatVoice(&out, eq: tl.audio.eq, denoise: tl.audio.denoise, gain: tl.audio.voiceGain)
         // trilha com ducking (arquivo seu ou base ambiente gerada)
         var bed: [[Float]]? = music
         if bed == nil, let spec = tl.audio.music, spec.hasPrefix("auto:") { bed = generateMusic(duration: Double(out[0].count) / sr, mood: String(spec.dropFirst(5))) }
+        var stats = Stats(voiceLufs: integratedLoudness(out), musicLufs: nil)
         if let bed {
             let mus = duckedMusic(bed, voice: out, levelDb: tl.audio.musicDb)
+            stats.musicLufs = integratedLoudness(mus)
             for c in 0..<2 { for k in out[c].indices { out[c][k] += mus[c][k] } }
         }
+        lastStats = stats
         // efeitos sonoros
         var cache: [String: [[Float]]] = [:]
         for e in tl.sfx {

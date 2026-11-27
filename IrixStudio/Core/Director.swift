@@ -93,6 +93,8 @@ enum Director {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: why, ref: s.id))
             } else if keptBySwap.contains(s.id) {
                 kept.append(s.id)
+            } else if !pres && s.has("off_topic") && params.removeFillers == true && !params.preserveSpeech {
+                dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Fora do assunto principal", ref: s.id))
             } else if !pres && s.has("retake") {
                 let rep = s.tags.first { $0.hasPrefix("replaced_by:") }?.split(separator: ":").last.map(String.init) ?? "?"
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Repetição: a fala é refeita na frase \(rep) (mantida a versão posterior)", ref: s.id))

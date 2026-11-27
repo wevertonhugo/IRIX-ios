@@ -83,9 +83,10 @@ final class FrameRenderer {
         return img.transformed(by: m).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
-    func grade(_ input: CIImage) -> CIImage {
+    func grade(_ input: CIImage) -> CIImage { Self.applyGrade(input, tl.grade, W: W, H: H) }
+
+    static func applyGrade(_ input: CIImage, _ g: Grade, W: CGFloat, H: CGFloat) -> CIImage {
         var img = input
-        let g = tl.grade
         if abs(g.gamma - 1) > 1e-3 { img = img.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 / g.gamma]) }
         if abs(g.saturation - 1) > 1e-3 || abs(g.contrast - 1) > 1e-3 {
             img = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": g.saturation, "inputContrast": g.contrast, "inputBrightness": 0])

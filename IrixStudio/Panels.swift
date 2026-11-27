@@ -189,6 +189,7 @@ struct SettingsView: View {
     @ObservedObject var s = IrixSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var testResult = ""
+    @State private var pickFolder = false
 
     var body: some View {
         NavigationStack {
@@ -198,7 +199,15 @@ struct SettingsView: View {
                     TextField("Chave Pexels (opcional)", text: $s.pexelsKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Chave Unsplash (fotos)", text: $s.unsplashKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Toggle("Usar fotos do Openverse (sem chave)", isOn: $s.openverseOn)
-                    Text("Ordem: vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante.").font(.caption2)
+                    HStack {
+                        Text(LocalLibrarySource.saved().map { "Sua pasta de clipes: \($0.folder.lastPathComponent)" } ?? "Sua pasta de clipes: nenhuma").font(.callout)
+                        Spacer()
+                        Button("Escolher") { pickFolder = true }
+                    }
+                    Text("Ordem: sua pasta → vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
+                }
+                Section("Revisor") {
+                    Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
                 }
                 Section("IA externa (opcional)") {
                     Picker("Provedor", selection: $s.llmProvider) { Text("Nenhuma").tag("none"); Text("Anthropic").tag("anthropic") }
@@ -211,6 +220,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .fileImporter(isPresented: $pickFolder, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { LocalLibrarySource.save(u) } }
             .navigationTitle("Ajustes")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }

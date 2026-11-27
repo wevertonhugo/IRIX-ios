@@ -156,6 +156,9 @@ struct EditParams: Codable {
     var logoPos = "auto"                    // auto | tl | tc | tr | ml | bl | br | xy:x,y
     var logoScale: Double = 1.0
     var logoOpacity: Double = 1.0
+    // correções automáticas do revisor (depois do render)
+    var qaGamma: Double = 1.0
+    var captionShift: Double = 0
 }
 
 struct ManualBroll: Codable, Equatable {

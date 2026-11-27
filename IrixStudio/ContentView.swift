@@ -104,7 +104,7 @@ struct ContentView: View {
                     ForEach(studio.versions) { Text($0.id).tag($0.id) }
                 }.pickerStyle(.segmented)
             }
-            VideoPlayer(player: player)
+            PlayerView(player: player)
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -141,8 +141,22 @@ struct ContentView: View {
 }
 
 // MARK: - opções (mesmos controles do IRIX do Windows)
+/// player com tela cheia e velocidade (0.5x a 3x; só muda a reprodução)
+struct PlayerView: UIViewControllerRepresentable {
+    let player: AVPlayer
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.player = player
+        vc.speeds = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0].map { AVPlaybackSpeed(rate: Float($0), localizedName: String(format: "%.1fx", $0)) }
+        vc.allowsPictureInPicturePlayback = false
+        return vc
+    }
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { if vc.player !== player { vc.player = player } }
+}
+
 struct EditorOptions: View {
     @ObservedObject var studio: Studio
+    @State private var colorPreview: UIImage?
     @State private var eqPreset = "natural"
 
     private var p: Binding<EditParams> { $studio.params }
@@ -224,6 +238,8 @@ struct EditorOptions: View {
                 slider("Contraste", p.contrast, 0.7...1.4, fmt: "%.2f")
                 slider("Saturação", p.saturation, 0...2, fmt: "%.2f")
                 slider("Temperatura (fria ↔ quente)", p.temperature, -1...1, fmt: "%+.2f")
+                Button("Prévia da cor (quadro atual, sem renderizar)") { Task { colorPreview = await studio.previewColor() } }.font(.callout)
+                if let img = colorPreview { Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 260).clipShape(RoundedRectangle(cornerRadius: 10)) }
             }
             group("Áudio") {
                 Picker("Redução de ruído", selection: p.denoise) { Text("Desligada").tag("off"); Text("Leve").tag("leve"); Text("Forte").tag("forte") }
@@ -232,6 +248,7 @@ struct EditorOptions: View {
                     ForEach(AudioEngine.eqPresets, id: \.0) { Text($0.1).tag($0.0) }
                     Text("Personalizado").tag("personalizado")
                 }
+                Button("▶ Ouvir 6 s com esta equalização") { Task { await studio.previewEQ() } }.font(.callout)
                 ForEach(0..<5, id: \.self) { i in
                     slider("\(AudioEngine.eqBands[i].0) \(Int(AudioEngine.eqBands[i].1)) Hz",
                            Binding(get: { studio.params.eqBands[i] }, set: { studio.params.eqBands[i] = $0; eqPreset = "personalizado" }), -12...12, fmt: "%+.0f dB")

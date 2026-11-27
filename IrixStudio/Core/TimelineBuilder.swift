@@ -139,6 +139,7 @@ enum TimelineBuilder {
             if v.satAvg > 1 { g.saturation = (max(0.85, min(1.30, 38.0 / v.satAvg)) * 1000).rounded() / 1000 }
             if v.contrast > 0 && v.contrast < 170 { g.contrast = 1.06 }
         }
+        if abs(p.qaGamma - 1) > 1e-3 { g.gamma = (g.gamma * p.qaGamma * 1000).rounded() / 1000 }
         g.userBrightness = p.brightness; g.userContrast = p.contrast; g.userSaturation = p.saturation; g.userTemperature = p.temperature
         return g
     }
@@ -301,6 +302,16 @@ enum TimelineBuilder {
         return out
     }
 
+    static func shiftCaptions(_ caps: [CaptionEvent], _ shift: Double) -> [CaptionEvent] {
+        guard abs(shift) > 1e-4 else { return caps }
+        return caps.map { e in
+            var e = e
+            e.outStart = max(0, e.outStart + shift); e.outEnd = max(e.outStart + 0.2, e.outEnd + shift)
+            for k in e.words.indices { e.words[k].outStart = max(0, e.words[k].outStart + shift); e.words[k].outEnd = max(0, e.words[k].outEnd + shift) }
+            return e
+        }
+    }
+
     static func removedWordSet(_ plan: EditPlan) -> Set<Int> {
         Set(plan.decisions.filter { $0.action == "remove_filler" || $0.action == "remove_range" }.compactMap(\.wordIndex))
     }
@@ -403,7 +414,7 @@ enum TimelineBuilder {
             }
         }
         if params.captions {
-            tl.captions = buildCaptions(tr, tl, plan, removed, style: st.captions, sidOf: wordSentenceMap(an))
+            tl.captions = shiftCaptions(buildCaptions(tr, tl, plan, removed, style: st.captions, sidOf: wordSentenceMap(an)), params.captionShift)
             var pos = CaptionPos()
             if let vision, params.faceTracking, let p = captionPosition(tl, vision) { pos = p }
             pos.offset = params.captionOffset; pos.scale = params.captionScale; pos.highlight = params.captionHighlight

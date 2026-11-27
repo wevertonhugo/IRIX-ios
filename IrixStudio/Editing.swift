@@ -59,7 +59,7 @@ struct TimelineEditor: View {
             .frame(height: 4 * 34 + 26)
             toolbar
             if !hint.isEmpty { Text(hint).font(.caption2).foregroundStyle(.secondary) }
-            Text("Edições na timeline são aplicadas sozinhas cerca de 2,5 s depois da última mexida.").font(.caption2).foregroundStyle(.secondary)
+            Text("Toque para selecionar e mover o cursor. Arraste uma mídia para mudar de lugar; num trecho de vídeo selecionado, arraste as alças brancas para aparar. As edições são aplicadas sozinhas cerca de 2,5 s depois da última mexida.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding()
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
@@ -101,6 +101,24 @@ struct TimelineEditor: View {
                     .offset(x: CGFloat(it.a) * pps, y: 1)
                     .onTapGesture(count: 2) { if kind == "cap" { capText = tl.captions[it.id].text; editingCaption = it.id } }
                     .onTapGesture { selected = (kind, it.id); seek(it.a + 0.01) }
+                    .gesture(kind == "media" ? DragGesture(minimumDistance: 12).onEnded { g in
+                        let dt = Double(g.translation.width / pps)
+                        let b = tl.broll[it.id]
+                        studio.moveBroll(b, to: max(0, b.outStart + dt), end: max(0, b.outStart + dt) + (b.outEnd - b.outStart))
+                    } : nil)
+                if kind == "video" && sel {
+                    // alças para aparar arrastando: início (para a direita) e fim (para a esquerda)
+                    Capsule().fill(Color.white).frame(width: 8, height: 26).offset(x: CGFloat(it.a) * pps, y: 2)
+                        .gesture(DragGesture(minimumDistance: 4).onEnded { g in
+                            let t = it.a + Double(g.translation.width / pps)
+                            if t > it.a + 0.05 && t < it.b - 0.05 { studio.dropOutRange(it.a, t, String(format: "aparar início %.1fs–%.1fs", it.a, t)) }
+                        })
+                    Capsule().fill(Color.white).frame(width: 8, height: 26).offset(x: CGFloat(it.b) * pps - 8, y: 2)
+                        .gesture(DragGesture(minimumDistance: 4).onEnded { g in
+                            let t = it.b + Double(g.translation.width / pps)
+                            if t > it.a + 0.05 && t < it.b - 0.05 { studio.dropOutRange(t, it.b, String(format: "aparar fim %.1fs–%.1fs", t, it.b)) }
+                        })
+                }
             }
             Text(name).font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary).offset(x: 2, y: -1)
         }

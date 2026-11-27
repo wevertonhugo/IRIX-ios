@@ -2,6 +2,8 @@ import Foundation
 import AVFoundation
 
 /// Porte de nexora/qa.py: o Revisor só usa critérios explícitos e mensuráveis.
+enum QAFix { case gamma(Double), shiftCaptions(Double), musicDb(Double) }
+
 struct QACheck: Identifiable {
     var id: String { name }
     var name: String
@@ -9,6 +11,7 @@ struct QACheck: Identifiable {
     var measured: String
     var passed: Bool
     var detail = ""
+    var fix: QAFix? = nil
 }
 
 enum QA {
@@ -132,18 +135,64 @@ enum QA {
             }
         }
         if plan.params.captions {
-            tl.captions = TimelineBuilder.buildCaptions(tr, tl, plan, TimelineBuilder.removedWordSet(plan), style: tl.captionStyle, sidOf: TimelineBuilder.wordSentenceMap(an))
+            tl.captions = TimelineBuilder.shiftCaptions(TimelineBuilder.buildCaptions(tr, tl, plan, TimelineBuilder.removedWordSet(plan), style: tl.captionStyle, sidOf: TimelineBuilder.wordSentenceMap(an)), plan.params.captionShift)
             var pos = tl.captionPos
             if let vision, plan.params.faceTracking, let p = TimelineBuilder.captionPosition(tl, vision) { pos.y = p.y; pos.align = p.align }
             tl.captionPos = pos
         }
     }
 
-    /// revisão do vídeo pronto (sem re-transcrição, como o modo leve do Windows)
-    static func review(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, videoURL: URL, vision: VisionData?) async -> [QACheck] {
+    static func toks(_ words: [String]) -> [String] {
+        let m = ["um": "1", "uma": "1", "dois": "2", "duas": "2", "três": "3", "quatro": "4", "cinco": "5", "seis": "6", "sete": "7", "oito": "8", "nove": "9", "dez": "10"]
+        return words.flatMap { TextUtil.norm($0).split(separator: " ").map { m[String($0)] ?? String($0) } }
+    }
+
+    /// revisão do vídeo pronto: re-transcreve o vídeo final (mensagem, sincronia das legendas, frases preservadas) e mede o resto
+    static func review(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, videoURL: URL, vision: VisionData?, retranscribe: Bool = true, audioStats: AudioEngine.Stats? = nil) async -> [QACheck] {
         var checks = staticChecks(tr, an, plan, tl, samples: [], sr: 16000).checks
         let st = plan.style
         let asset = AVURLAsset(url: videoURL)
+        if retranscribe, let audio = try? await AudioAnalysis.load(from: videoURL), let outWords = try? await Transcriber.transcribe(audio, progress: { _ in }), !outWords.isEmpty {
+            let removed = TimelineBuilder.removedWordSet(plan)
+            var exp: [Int] = []
+            for c in tl.clips { for (i, w) in tr.words.enumerated() where !removed.contains(i) { let mid = (w.start + w.end) / 2; if c.srcIn <= mid && mid <= c.srcOut { exp.append(i) } } }
+            let expT = toks(exp.map { tr.words[$0].text }), outT = toks(outWords.map(\.text))
+            let matched = SeqTokens.blocks(expT, outT).reduce(0) { $0 + $1.size }
+            let recall = Double(matched) / Double(max(1, expT.count))
+            let contentExp = expT.filter { !TextUtil.stopwords.contains($0) }
+            let missing = SeqTokens.missing(expT, outT).filter { !TextUtil.stopwords.contains($0) && $0.count > 2 }
+            let ok = recall >= 0.92 && missing.count <= max(1, Int(0.03 * Double(contentExp.count)))
+            checks.append(QACheck(name: "mensagem_preservada", criterion: "Re-transcrição do vídeo final contém >= 92% das palavras esperadas e <= 3% das palavras de conteúdo ausentes",
+                                  measured: String(format: "recall %.3f, ausentes: %@", recall, missing.prefix(15).joined(separator: ", ")), passed: ok,
+                                  detail: "Diferenças podem vir de erro do reconhecimento de fala; confira os trechos listados."))
+            if !tl.captions.isEmpty {
+                let capWords = tl.captions.flatMap { $0.words }
+                let ct = toks(capWords.map(\.text)), ot = toks(outWords.map(\.text))
+                if ct.count == capWords.count && ot.count == outWords.count {
+                    var offs: [Double] = []
+                    for bl in SeqTokens.blocks(ct, ot) { for k in 0..<bl.size { offs.append(capWords[bl.i + k].outStart - outWords[bl.j + k].start) } }
+                    if !offs.isEmpty {
+                        let med = VisionData.median(offs)
+                        let p95 = offs.map { abs($0) }.sorted()[Int(0.95 * Double(offs.count - 1))]
+                        let okS = abs(med) <= 0.12 && p95 <= 0.30
+                        checks.append(QACheck(name: "legendas_sincronizadas", criterion: "Desvio mediano entre legenda e fala <= 120 ms e p95 <= 300 ms (medido na re-transcrição)",
+                                              measured: String(format: "mediana %.3fs, p95 %.3fs, %d palavras", med, p95, offs.count), passed: okS,
+                                              fix: (!okS && abs(med) > 0.08) ? .shiftCaptions(-med) : nil))
+                    }
+                }
+            }
+            if !plan.params.preservePhrases.isEmpty {
+                let full = toks(outWords.map(\.text)).joined(separator: " ")
+                let res = plan.params.preservePhrases.map { ph -> Bool in let p = toks([ph]).joined(separator: " "); return Double(SeqMatch.longestMatch(full, p)) >= 0.8 * Double(p.count) }
+                checks.append(QACheck(name: "frases_preservadas", criterion: "Cada frase pedida para preservar aparece no vídeo final (>= 80% dos caracteres)",
+                                      measured: zip(plan.params.preservePhrases, res).map { "\($0.0): \($0.1 ? "sim" : "não")" }.joined(separator: "; "), passed: res.allSatisfy { $0 }))
+            }
+        }
+        if let s = audioStats, let m = s.musicLufs {
+            let diff = s.voiceLufs - m
+            checks.append(QACheck(name: "musica_nao_cobre_voz", criterion: "Voz ao menos 12 LU acima da trilha (após ducking)", measured: String(format: "voz %.1f, trilha %.1f, diferença %.1f LU", s.voiceLufs, m, diff),
+                                  passed: diff >= 12, fix: diff < 12 ? .musicDb(-(12 - diff + 2)) : nil))
+        }
         // loudness final
         if let audio = try? await AudioEngine.readSource(videoURL) {
             let lufs = AudioEngine.integratedLoudness(audio)
@@ -199,7 +248,9 @@ enum QA {
         for k in 0..<8 { if let (img, _) = try? await gen.image(at: CMTime(seconds: dur * (Double(k) + 0.5) / 8, preferredTimescale: 600)) { lumas.append(VisionAnalyzer.measure(img).luma) } }
         if !lumas.isEmpty {
             let y = lumas.reduce(0, +) / Double(lumas.count)
-            checks.append(QACheck(name: "exposicao", criterion: "Luminância média do vídeo final entre 85 e 160 (escala 0-255)", measured: String(format: "%.1f", y), passed: 85 <= y && y <= 160))
+            let okE = 85 <= y && y <= 160
+            checks.append(QACheck(name: "exposicao", criterion: "Luminância média do vídeo final entre 85 e 160 (escala 0-255)", measured: String(format: "%.1f", y), passed: okE,
+                                  fix: okE ? nil : .gamma(y < 85 ? 1.12 : 0.9)))
         }
         // legenda fora do rosto e rosto no gancho
         if let vision, !tl.captions.isEmpty, let cy = tl.captionPos.y {

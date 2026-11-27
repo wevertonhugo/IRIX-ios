@@ -114,3 +114,35 @@ enum SeqMatch {
         return n
     }
 }
+
+/// SequenceMatcher sobre listas (palavras): blocos iguais e trechos que faltam em `a`.
+enum SeqTokens {
+    static func blocks(_ a: [String], _ b: [String]) -> [(i: Int, j: Int, size: Int)] {
+        var out: [(Int, Int, Int)] = []
+        func rec(_ alo: Int, _ ahi: Int, _ blo: Int, _ bhi: Int) {
+            guard alo < ahi, blo < bhi else { return }
+            var besti = alo, bestj = blo, best = 0
+            var j2len: [Int: Int] = [:]
+            for i in alo..<ahi {
+                var n: [Int: Int] = [:]
+                for j in blo..<bhi where a[i] == b[j] {
+                    let k = (j2len[j - 1] ?? 0) + 1
+                    n[j] = k
+                    if k > best { besti = i - k + 1; bestj = j - k + 1; best = k }
+                }
+                j2len = n
+            }
+            guard best > 0 else { return }
+            rec(alo, besti, blo, bestj)
+            out.append((besti, bestj, best))
+            rec(besti + best, ahi, bestj + best, bhi)
+        }
+        rec(0, a.count, 0, b.count)
+        return out.map { (i: $0.0, j: $0.1, size: $0.2) }
+    }
+    static func missing(_ a: [String], _ b: [String]) -> [String] {
+        var covered = [Bool](repeating: false, count: a.count)
+        for bl in blocks(a, b) { for k in 0..<bl.size { covered[bl.i + k] = true } }
+        return a.indices.filter { !covered[$0] }.map { a[$0] }
+    }
+}

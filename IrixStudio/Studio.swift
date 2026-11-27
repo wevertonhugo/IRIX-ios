@@ -80,6 +80,7 @@ final class Studio: ObservableObject {
     @Published var savedToPhotos = false
     @Published var hooks: [HookCandidate] = []
     @Published var analysisNote = ""
+    @Published var burnedText = false
     @Published var chat: [ChatMessage] = []
     @Published var changes: [PendingChange] = []
     @Published var pendingBranch = false
@@ -150,6 +151,11 @@ final class Studio: ObservableObject {
             setProgress("Analisando conteúdo e ritmo", 0.62)
             let sem = await Task.detached { Semantic.analyze(transcript) }.value
             var analysis = Analysis(sentences: sem.sentences, pauses: sem.pauses, visual: VisualInfo(), topic: sem.topic, mainMessage: sem.main, keywords: sem.keywords)
+            var engine = "heurística"
+            if let llm = settings.llm {
+                setProgress("IA externa refinando a análise", 0.63)
+                (analysis, engine) = await LLMRefine.refine(analysis, llm: llm)
+            }
             setProgress("Analisando rostos, nitidez e enquadramento", 0.65)
             let (vd, vi) = try await VisionAnalyzer.analyze(url: src) { p in Task { @MainActor in self.setProgress("Analisando rostos, nitidez e enquadramento", 0.65 + 0.3 * p) } }
             analysis.visual = vi
@@ -161,9 +167,12 @@ final class Studio: ObservableObject {
                 a.hooks = Hooks.rank(transcript, a, samples: samples, sr: 16000, vision: vd)
                 return a
             }.value
+            setProgress("Verificando se o vídeo já tem legendas gravadas", 0.98)
+            let bt = await BurnedText.detect(src, transcript)
+            burnedText = bt.detected
             tr = transcript; an = finished; vision = vd; hooks = finished.hooks
             let faces = vd.frames.filter { $0.face != nil }.count
-            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic)."
+            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do IRIX ficam desligadas (peça \"com legenda\" para forçar)." : "")"
             prepared = true
             setProgress("Análise concluída", 1)
         } catch {
@@ -172,16 +181,20 @@ final class Studio: ObservableObject {
     }
 
     // MARK: versões
-    func createVersion(label: String = "", with given: EditParams? = nil, inPlace: String? = nil, chatLabel: String = "") async {
+    func createVersion(label: String = "", with given: EditParams? = nil, inPlace: String? = nil, chatLabel: String = "", depth: Int = 0, carryFixes: [String] = []) async {
         guard let src = sourceURL, let tr, let an else { return }
         busy = true; errorMessage = nil; savedToPhotos = false
         player?.pause()
         UIApplication.shared.isIdleTimerDisabled = true
         defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false }
         let vid = inPlace ?? "v\((versions.map { Int($0.id.dropFirst()) ?? 0 }.max() ?? 0) + 1)"
-        let p = given ?? params
+        var p = given ?? params
         let vision = self.vision
         var notes: [String] = []
+        if burnedText && p.captions && !p.captionsForce {
+            p.captions = false
+            notes.append("Legendas do IRIX desligadas: o vídeo original já tem legendas gravadas na imagem.")
+        }
         do {
             setProgress("\(vid): Diretor criativo planejando a edição", 0.02)
             let samples = samples16k
@@ -256,10 +269,11 @@ final class Studio: ObservableObject {
             }
             try? FileManager.default.removeItem(at: audioURL)
             setProgress("\(vid): Revisor verificando a edição", 0.92)
-            let review = await QA.review(tr, an, plan, finalTl, videoURL: out, vision: vision)
+            let stats = AudioEngine.lastStats
+            let review = await QA.review(tr, an, plan, finalTl, videoURL: out, vision: vision, retranscribe: settings.qaAuto, audioStats: stats)
             let styleName = Styles.all[p.style]?.name ?? p.style
             var v = VersionInfo(id: vid, label: label.isEmpty ? "\(p.style) — \(styleName)" : label, url: out, summary: plan.summary, decisions: plan.decisions,
-                                timeline: finalTl, plan: plan, params: p, duration: finalTl.duration, notes: notes, autoFixes: preFixes.map { "(antes do render) \($0)" }, qa: review)
+                                timeline: finalTl, plan: plan, params: p, duration: finalTl.duration, notes: notes, autoFixes: carryFixes + preFixes.map { "(antes do render) \($0)" }, qa: review)
             if let i = versions.firstIndex(where: { $0.id == vid }) {
                 var old = versions[i]
                 let hist = old.history
@@ -272,6 +286,23 @@ final class Studio: ObservableObject {
                 versions.append(v)
             }
             params = p
+            // correções que dependem do vídeo pronto: refaz uma vez, na mesma versão
+            var p2 = p
+            var done: [String] = []
+            for c in review where !c.passed {
+                switch c.fix {
+                case .gamma(let f): p2.qaGamma = (p2.qaGamma * f * 1000).rounded() / 1000; done.append(String(format: "Gama ajustada (×%.2f) para a exposição", f))
+                case .shiftCaptions(let sh): p2.captionShift = ((p2.captionShift + sh) * 1000).rounded() / 1000; done.append(String(format: "Legendas deslocadas %+.0f ms", sh * 1000))
+                case .musicDb(let d): p2.musicLevelDb = ((p2.musicLevelDb + d) * 10).rounded() / 10; done.append(String(format: "Trilha reduzida para %.1f dB", p2.musicLevelDb))
+                case nil: break
+                }
+            }
+            if !done.isEmpty && depth == 0 && settings.qaAuto {
+                chat.append(ChatMessage(fromUser: false, text: "Revisor: " + done.joined(separator: "; ") + ". Refazendo \(vid)…"))
+                busy = false
+                await createVersion(label: label, with: p2, inPlace: vid, chatLabel: chatLabel, depth: 1, carryFixes: done.map { "(revisão automática) \($0)" })
+                return
+            }
             select(vid)
             if !chatLabel.isEmpty {
                 chat.append(ChatMessage(fromUser: false, text: "\(vid) pronta" + (v.revision > 0 ? " (ajuste \(v.revision))" : "") + String(format: ": %.1f s.", v.duration)))
@@ -310,6 +341,44 @@ final class Studio: ObservableObject {
     }
 
     func useHook(_ sid: Int) { params.hookSid = sid }
+
+    // MARK: prévias sem renderizar
+    private var previewPlayer: AVAudioPlayer?
+
+    /// tempo do original no cursor do player (ou o começo)
+    var cursorSrc: Double {
+        guard let v = current, let t = player?.currentTime().seconds else { return 0 }
+        return v.timeline.outToSrc(t) ?? 0
+    }
+
+    func previewEQ() async {
+        guard let src = sourceURL else { return }
+        if source48k == nil { source48k = try? await AudioEngine.readSource(src) }
+        guard let s = source48k else { return }
+        player?.pause()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ouvir.caf")
+        let p = params, t0 = cursorSrc
+        do {
+            try await Task.detached { try AudioEngine.preview(s, from: t0, eq: p.eqBands, denoise: p.denoise, gain: p.voiceGainDb, to: url) }.value
+            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            previewPlayer = try AVAudioPlayer(contentsOf: url)
+            previewPlayer?.play()
+        } catch { errorMessage = "Não consegui tocar a prévia: \(error.localizedDescription)" }
+    }
+
+    /// quadro do original com a cor escolhida, sem renderizar
+    func previewColor() async -> UIImage? {
+        guard let src = sourceURL, let an else { return nil }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: src))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 540, height: 960)
+        guard let (cg, _) = try? await gen.image(at: CMTime(seconds: cursorSrc, preferredTimescale: 600)) else { return nil }
+        let g = TimelineBuilder.computeGrade(an, params, Styles.resolve(params))
+        let img = CIImage(cgImage: cg)
+        let out = FrameRenderer.applyGrade(img, g, W: img.extent.width, H: img.extent.height)
+        guard let res = CIContext().createCGImage(out, from: img.extent) else { return nil }
+        return UIImage(cgImage: res)
+    }
 
     // MARK: chat com fila de alterações
     var context: ChatContext { ChatContext(sentences: an?.sentences ?? [], timeline: current?.timeline, words: tr?.words ?? []) }
