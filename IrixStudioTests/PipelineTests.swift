@@ -64,43 +64,48 @@ final class PipelineTests: XCTestCase {
         let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000])
         writer.add(vIn); writer.add(aIn)
         writer.startWriting(); writer.startSession(atSourceTime: .zero)
-        let frames = Int(duration * 30)
-        for i in 0..<frames {
-            while !vIn.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.005) }
-            var pb: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
-            CVPixelBufferLockBaseAddress(pb!, [])
-            let base = CVPixelBufferGetBaseAddress(pb!)!.assumingMemoryBound(to: UInt8.self)
-            let bpr = CVPixelBufferGetBytesPerRow(pb!)
-            for y in 0..<720 { for x in 0..<1280 {
-                let o = y * bpr + x * 4
-                let stripe = ((x + i * 8) / 80) % 2 == 0
-                base[o] = stripe ? 200 : 60; base[o + 1] = UInt8((y * 255) / 720); base[o + 2] = UInt8((x * 255) / 1280); base[o + 3] = 255
-            } }
-            CVPixelBufferUnlockBaseAddress(pb!, [])
-            adaptor.append(pb!, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30))
-        }
-        vIn.markAsFinished()
-        // áudio: tom de 220 Hz com pausas a cada segundo
+        // áudio: tom de 220 Hz com pausas a cada segundo; vídeo e áudio intercalados a cada segundo (o gravador exige)
         let sr = 48000.0
         var fmtDesc: CMAudioFormatDescription?
         var asbd = AudioStreamBasicDescription(mSampleRate: sr, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
+        let frames = Int(duration * 30)
         let total = Int(duration * sr)
-        var pos = 0
-        while pos < total {
-            let n = min(4800, total - pos)
-            var samples = [Float](repeating: 0, count: n)
-            for k in 0..<n { let t = Double(pos + k) / sr; samples[k] = t.truncatingRemainder(dividingBy: 1) < 0.7 ? Float(0.3 * sin(2 * .pi * 220 * t)) : 0 }
-            var block: CMBlockBuffer?
-            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: n * 4, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: n * 4, flags: 0, blockBufferOut: &block)
-            samples.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: n * 4) }
-            var sb: CMSampleBuffer?
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: fmtDesc!, sampleCount: n, presentationTimeStamp: CMTime(value: CMTimeValue(pos), timescale: CMTimeScale(sr)), packetDescriptions: nil, sampleBufferOut: &sb)
-            while !aIn.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.005) }
-            aIn.append(sb!)
-            pos += n
+        var frame = 0, pos = 0
+        var spins = 0
+        while frame < frames || pos < total {
+            let tNow = Double(frame) / 30
+            if frame < frames && (Double(pos) / sr >= tNow || pos >= total) {
+                if !vIn.isReadyForMoreMediaData { spins += 1; if spins > 20000 { break }; Thread.sleep(forTimeInterval: 0.002); continue }
+                var pb: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
+                CVPixelBufferLockBaseAddress(pb!, [])
+                let base = CVPixelBufferGetBaseAddress(pb!)!.assumingMemoryBound(to: UInt8.self)
+                let bpr = CVPixelBufferGetBytesPerRow(pb!)
+                for y in 0..<720 { for x in 0..<1280 {
+                    let o = y * bpr + x * 4
+                    let stripe = ((x + frame * 8) / 80) % 2 == 0
+                    base[o] = stripe ? 200 : 60; base[o + 1] = UInt8((y * 255) / 720); base[o + 2] = UInt8((x * 255) / 1280); base[o + 3] = 255
+                } }
+                CVPixelBufferUnlockBaseAddress(pb!, [])
+                adaptor.append(pb!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+                frame += 1
+            } else if pos < total {
+                if !aIn.isReadyForMoreMediaData { spins += 1; if spins > 20000 { break }; Thread.sleep(forTimeInterval: 0.002); continue }
+                let n = min(4800, total - pos)
+                var samples = [Float](repeating: 0, count: n)
+                for k in 0..<n { let t = Double(pos + k) / sr; samples[k] = t.truncatingRemainder(dividingBy: 1) < 0.7 ? Float(0.3 * sin(2 * .pi * 220 * t)) : 0 }
+                var block: CMBlockBuffer?
+                CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: n * 4, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: n * 4, flags: 0, blockBufferOut: &block)
+                samples.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: n * 4) }
+                var sb: CMSampleBuffer?
+                CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: fmtDesc!, sampleCount: n, presentationTimeStamp: CMTime(value: CMTimeValue(pos), timescale: CMTimeScale(sr)), packetDescriptions: nil, sampleBufferOut: &sb)
+                aIn.append(sb!)
+                pos += n
+            } else { break }
         }
+        XCTAssertLessThan(spins, 20000, "gravador travou")
+        vIn.markAsFinished()
         aIn.markAsFinished()
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed, writer.error?.localizedDescription ?? "")
