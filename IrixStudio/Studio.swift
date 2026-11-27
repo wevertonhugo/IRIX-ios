@@ -292,6 +292,8 @@ final class Studio: ObservableObject {
         chat.append(ChatMessage(fromUser: false, text: "Desfeito: \(prev.id) voltou ao ajuste \(prev.revision)."))
     }
 
+    func useHook(_ sid: Int) { params.hookSid = sid }
+
     // MARK: chat com fila de alterações
     var context: ChatContext { ChatContext(sentences: an?.sentences ?? [], timeline: current?.timeline, words: tr?.words ?? []) }
 

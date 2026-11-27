@@ -99,7 +99,7 @@ struct ContentView: View {
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration)) · \(v.sfxCount) efeito(s)").font(.subheadline.weight(.semibold))
+            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration)) · \(v.timeline.sfx.count) efeito(s)").font(.subheadline.weight(.semibold))
             Text(v.summary).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button {
