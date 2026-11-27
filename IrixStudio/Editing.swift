@@ -349,7 +349,7 @@ struct CaptionEditor: View {
         gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
         let t = CMTime(seconds: (caps[i].outStart + caps[i].outEnd) / 2, preferredTimescale: 600)
         if let (img, _) = try? await gen.image(at: t) { frame = UIImage(cgImage: img) }
-        studio.player?.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+        await studio.player?.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func finish() {
