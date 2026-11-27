@@ -54,62 +54,65 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(HookTitle.headline("Então, você sabia que três hábitos mudaram minha vida e a vida de muita gente?"), "VOCÊ SABIA QUE TRÊS HÁBITOS MUDARAM MINHA VIDA…")
     }
 
-    /// vídeo sintético 720x1280 em retrato (rotação 90°) com tom de áudio
+    /// vídeo sintético 360x640 em retrato (gravado deitado com rotação de 90°, como o iPhone) com tom de áudio
     func makeVideo(duration: Double) async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("teste_\(UUID().uuidString).mov")
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1280, AVVideoHeightKey: 720])
-        vIn.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 720, ty: 0)
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1280, kCVPixelBufferHeightKey as String: 720])
-        let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000])
-        writer.add(vIn); writer.add(aIn)
+        let dir = FileManager.default.temporaryDirectory
+        let vURL = dir.appendingPathComponent("v_\(UUID().uuidString).mov")
+        let writer = try AVAssetWriter(outputURL: vURL, fileType: .mov)
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360])
+        vIn.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 360, ty: 0)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 640, kCVPixelBufferHeightKey as String: 360])
+        writer.add(vIn)
         writer.startWriting(); writer.startSession(atSourceTime: .zero)
-        // áudio: tom de 220 Hz com pausas a cada segundo; vídeo e áudio intercalados a cada segundo (o gravador exige)
-        let sr = 48000.0
-        var fmtDesc: CMAudioFormatDescription?
-        var asbd = AudioStreamBasicDescription(mSampleRate: sr, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
-        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
         let frames = Int(duration * 30)
-        let total = Int(duration * sr)
-        var frame = 0, pos = 0
         var spins = 0
-        while frame < frames || pos < total {
-            let tNow = Double(frame) / 30
-            if frame < frames && (Double(pos) / sr >= tNow || pos >= total) {
-                if !vIn.isReadyForMoreMediaData { spins += 1; if spins > 20000 { break }; Thread.sleep(forTimeInterval: 0.002); continue }
-                var pb: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
-                CVPixelBufferLockBaseAddress(pb!, [])
-                let base = CVPixelBufferGetBaseAddress(pb!)!.assumingMemoryBound(to: UInt8.self)
-                let bpr = CVPixelBufferGetBytesPerRow(pb!)
-                for y in 0..<720 { for x in 0..<1280 {
-                    let o = y * bpr + x * 4
-                    let stripe = ((x + frame * 8) / 80) % 2 == 0
-                    base[o] = stripe ? 200 : 60; base[o + 1] = UInt8((y * 255) / 720); base[o + 2] = UInt8((x * 255) / 1280); base[o + 3] = 255
-                } }
-                CVPixelBufferUnlockBaseAddress(pb!, [])
-                adaptor.append(pb!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
-                frame += 1
-            } else if pos < total {
-                if !aIn.isReadyForMoreMediaData { spins += 1; if spins > 20000 { break }; Thread.sleep(forTimeInterval: 0.002); continue }
-                let n = min(4800, total - pos)
-                var samples = [Float](repeating: 0, count: n)
-                for k in 0..<n { let t = Double(pos + k) / sr; samples[k] = t.truncatingRemainder(dividingBy: 1) < 0.7 ? Float(0.3 * sin(2 * .pi * 220 * t)) : 0 }
-                var block: CMBlockBuffer?
-                CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: n * 4, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: n * 4, flags: 0, blockBufferOut: &block)
-                samples.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: n * 4) }
-                var sb: CMSampleBuffer?
-                CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: fmtDesc!, sampleCount: n, presentationTimeStamp: CMTime(value: CMTimeValue(pos), timescale: CMTimeScale(sr)), packetDescriptions: nil, sampleBufferOut: &sb)
-                aIn.append(sb!)
-                pos += n
-            } else { break }
+        var frame = 0
+        while frame < frames {
+            if !vIn.isReadyForMoreMediaData { spins += 1; if spins > 30000 { break }; try await Task.sleep(nanoseconds: 2_000_000); continue }
+            var pb: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
+            CVPixelBufferLockBaseAddress(pb!, [])
+            let base = CVPixelBufferGetBaseAddress(pb!)!.assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb!)
+            for y in 0..<360 { for x in 0..<640 {
+                let o = y * bpr + x * 4
+                let stripe = ((x + frame * 4) / 40) % 2 == 0
+                base[o] = stripe ? 200 : 60; base[o + 1] = UInt8((y * 255) / 360); base[o + 2] = UInt8((x * 255) / 640); base[o + 3] = 255
+            } }
+            CVPixelBufferUnlockBaseAddress(pb!, [])
+            adaptor.append(pb!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+            frame += 1
         }
-        XCTAssertLessThan(spins, 20000, "gravador travou")
+        XCTAssertLessThan(spins, 30000, "gravador travou")
         vIn.markAsFinished()
-        aIn.markAsFinished()
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed, writer.error?.localizedDescription ?? "")
-        return url
+        // áudio: tom de 220 Hz com pausas a cada segundo
+        let aURL = dir.appendingPathComponent("a_\(UUID().uuidString).caf")
+        let sr = 48000.0
+        let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 1, interleaved: false)!
+        let n = Int(duration * sr)
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        buf.frameLength = AVAudioFrameCount(n)
+        for k in 0..<n { let t = Double(k) / sr; buf.floatChannelData![0][k] = t.truncatingRemainder(dividingBy: 1) < 0.7 ? Float(0.3 * sin(2 * .pi * 220 * t)) : 0 }
+        do { let f = try AVAudioFile(forWriting: aURL, settings: fmt.settings, commonFormat: .pcmFormatFloat32, interleaved: false); try f.write(from: buf) }
+        // junta vídeo + áudio num .mov
+        let comp = AVMutableComposition()
+        let va = AVURLAsset(url: vURL), aa = AVURLAsset(url: aURL)
+        let vt = try await va.loadTracks(withMediaType: .video).first!
+        let at = try await aa.loadTracks(withMediaType: .audio).first!
+        let vd = try await va.load(.duration)
+        let ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        try ct.insertTimeRange(CMTimeRange(start: .zero, duration: vd), of: vt, at: .zero)
+        ct.preferredTransform = try await vt.load(.preferredTransform)
+        let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        try ca.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(vd, try await aa.load(.duration))), of: at, at: .zero)
+        let out = dir.appendingPathComponent("teste_\(UUID().uuidString).mov")
+        let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality)!
+        exp.outputURL = out; exp.outputFileType = .mov
+        await exp.export()
+        XCTAssertEqual(exp.status, .completed, exp.error?.localizedDescription ?? "")
+        return out
     }
 
     func testFullRender() async throws {
@@ -117,7 +120,8 @@ final class PipelineTests: XCTestCase {
         let src = try await makeVideo(duration: tr.duration)
         var an = analysis(tr)
         let (vd, vi) = try await VisionAnalyzer.analyze(url: src) { _ in }
-        XCTAssertEqual(vi.width, 720); XCTAssertEqual(vi.height, 1280)
+        XCTAssertEqual(vi.width, 360); XCTAssertEqual(vi.height, 640)
+        print("VISION frames=\(vd.frames.count) luma=\(vi.lumaAvg) cenas=\(vi.sceneChanges.count)")
         an.visual = vi
         // rosto falso no centro para testar recorte, zoom e posição da legenda
         var vision = vd

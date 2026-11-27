@@ -153,6 +153,14 @@ final class IrixCompositor: NSObject, AVVideoCompositing {
     func cancelAllPendingVideoCompositionRequests() {}
 }
 
+final class CompositionChecker: NSObject, AVVideoCompositionValidationHandling {
+    var problems: [String] = []
+    func videoComposition(_ videoComposition: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidValueForKey key: String) -> Bool { problems.append("valor inválido \(key)"); return true }
+    func videoComposition(_ videoComposition: AVVideoComposition, shouldContinueValidatingAfterFindingEmptyTimeRange timeRange: CMTimeRange) -> Bool { problems.append(String(format: "trecho vazio %.3f-%.3f", timeRange.start.seconds, timeRange.end.seconds)); return true }
+    func videoComposition(_ videoComposition: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidTimeRangeIn videoCompositionInstruction: any AVVideoCompositionInstructionProtocol) -> Bool { problems.append(String(format: "instrução com tempo inválido %.3f-%.3f", videoCompositionInstruction.timeRange.start.seconds, videoCompositionInstruction.timeRange.end.seconds)); return true }
+    func videoComposition(_ videoComposition: AVVideoComposition, shouldContinueValidatingAfterFindingInvalidTrackIDIn videoCompositionInstruction: any AVVideoCompositionInstructionProtocol, layerInstruction: AVVideoCompositionLayerInstruction, asset: AVAsset) -> Bool { problems.append("faixa inválida"); return true }
+}
+
 enum VideoRenderer {
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
         if t.a == 0 && t.b == 1 && t.c == -1 && t.d == 0 { return .right }
@@ -209,6 +217,7 @@ enum VideoRenderer {
             try aT.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(ad, total)), of: aSrc, at: .zero)
         }
 
+        for t in tracks where t.segments.isEmpty { comp.removeTrack(t) }
         let compEnd = comp.tracks(withMediaType: .video).map { $0.timeRange.end }.max() ?? total
         let renderer = FrameRenderer(tl, orientation: orientation(transform))
         var instructions: [IrixInstruction] = []
@@ -240,6 +249,12 @@ enum VideoRenderer {
         vc.renderSize = CGSize(width: tl.width, height: tl.height)
         vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(min(60, max(24, tl.fps.rounded()))))
         vc.instructions = instructions
+        let checker = CompositionChecker()
+        let ok = try await vc.isValid(for: comp, timeRange: CMTimeRange(start: .zero, duration: compEnd), validationDelegate: checker)
+        if !ok {
+            let desc = instructions.map { String(format: "[%.3f-%.3f %@]", $0.timeRange.start.seconds, $0.timeRange.end.seconds, $0.layers.map { "\($0.clip)@\($0.track)" }.joined(separator: ",")) }.joined()
+            throw IrixError.export("composição inválida: \(checker.problems.joined(separator: "; ")) \(desc)")
+        }
 
         try? FileManager.default.removeItem(at: out)
         guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else { throw IrixError.export("exportador indisponível") }
