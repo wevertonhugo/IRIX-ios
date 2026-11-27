@@ -223,7 +223,8 @@ struct SettingsView: View {
                     }
                     Toggle("Usar fotos e vídeos do iPhone como B-roll", isOn: Binding(get: { photosOn }, set: { on in
                         Task {
-                            if on && !(await PhotoLibrarySource.requestAccess()) { photoMsg = "Sem acesso às Fotos. Libere em Ajustes do iPhone → Apps → IRIX → Fotos → Acesso total."; return }
+                            let ok = on ? await PhotoLibrarySource.requestAccess() : true
+                            if !ok { photoMsg = "Sem acesso às Fotos. Libere em Ajustes do iPhone → Apps → IRIX → Fotos → Acesso total."; return }
                             photosOn = on; UserDefaults.standard.set(on, forKey: PhotoLibrarySource.enabledKey)
                             if on { albums = PhotoLibrarySource.albums(); await indexNow() }
                         }
