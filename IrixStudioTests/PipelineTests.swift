@@ -54,6 +54,26 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(HookTitle.headline("Então, você sabia que três hábitos mudaram minha vida e a vida de muita gente?"), "VOCÊ SABIA QUE TRÊS HÁBITOS MUDARAM MINHA VIDA…")
     }
 
+    func testChat() {
+        let tr = transcript()
+        let an = analysis(tr)
+        var r = Chat.interpret("deixe mais impactante e legendas maiores, 30 segundos para reels", base: EditParams(), context: ChatContext(sentences: an.sentences))
+        XCTAssertTrue(r.understood)
+        XCTAssertEqual(r.params.intensity, 1)
+        XCTAssertEqual(r.params.captionScale, 1.15, accuracy: 0.001)
+        XCTAssertEqual(r.params.targetDuration, 30)
+        r = Chat.interpret("corte a frase \"o segundo é beber água\" e destaque verde", base: EditParams(), context: ChatContext(sentences: an.sentences))
+        XCTAssertEqual(r.params.forceDrop.count, 1)
+        XCTAssertEqual(r.params.captionHighlight, "verde")
+        r = Chat.interpret("sem teaser, com trilha discreta, voz mais clara", base: EditParams())
+        XCTAssertEqual(r.params.hookMode, "off"); XCTAssertTrue(r.params.music); XCTAssertEqual(r.params.musicLevelDb, -21); XCTAssertEqual(r.params.eqBands, [-2, -2, 0, 3, 2])
+        r = Chat.interpret("escolha a melhor parte quando eu errar a gravação", base: EditParams())
+        XCTAssertTrue(r.params.retakesStrict)
+        print("CHAT:", r.reply)
+        XCTAssertEqual(BrollConcepts.conceptFor("eu parei de fumar há dois anos")?.name, "parar de fumar")
+        XCTAssertNil(BrollConcepts.conceptFor("comenta aqui embaixo"))
+    }
+
     /// vídeo sintético 360x640 em retrato (gravado deitado com rotação de 90°, como o iPhone) com tom de áudio
     func makeVideo(duration: Double) async throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -131,6 +151,22 @@ final class PipelineTests: XCTestCase {
         var tl = TimelineBuilder.build(tr, an, plan, vision: vision, version: "v1")
         tl.sfx = SFXPlanner.plan(tr, an, plan, tl)
         tl.title = HookTitle.place(tl, plan, an, vision: vision)
+        _ = QA.prefix(tr, an, plan, &tl, samples: [], sr: 16000, vision: vision)
+        // B-roll: uma foto e um vídeo; logo com fundo liso (removido); trilha gerada
+        let dir = FileManager.default.temporaryDirectory
+        let photo = dir.appendingPathComponent("foto.png")
+        try UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).image { c in UIColor.systemTeal.setFill(); c.fill(CGRect(x: 0, y: 0, width: 800, height: 600)); UIColor.white.setFill(); c.fill(CGRect(x: 200, y: 150, width: 400, height: 300)) }.pngData()!.write(to: photo)
+        let logoFile = dir.appendingPathComponent("logo.png")
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = true
+        try UIGraphicsImageRenderer(size: CGSize(width: 300, height: 120), format: fmt).image { c in UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 300, height: 120)); UIColor.red.setFill(); c.fill(CGRect(x: 40, y: 30, width: 220, height: 60)) }.pngData()!.write(to: logoFile)
+        let lg = try Logo.prepare(logoFile.path)
+        XCTAssertTrue(lg.removed, "fundo liso da logo deveria sair")
+        tl.logo = Logo.place(tl, aspect: .vertical, logo: lg, vision: vision, pos: "auto", scale: 1, opacity: 1)
+        let mid = tl.duration / 2
+        tl.broll = [BrollItem(file: Broll.prepareImage(photo.path), kind: "image", outStart: 3.2, outEnd: 5.2, query: "foto", provider: "teste", credit: "", page: "", manual: true),
+                    BrollItem(file: src.path, srcIn: 1, kind: "video", outStart: mid + 0.5, outEnd: mid + 2.5, query: "video", provider: "teste", credit: "", page: "", manual: true)]
+        tl.audio.music = "auto:A"
+        print("LOGO", tl.logo!.pos, tl.logo!.reason)
         print("TIMELINE clips=\(tl.clips.count) dur=\(tl.duration) dissolves=\(tl.clips.filter { $0.transitionIn == "dissolve" }.count) sfx=\(tl.sfx.map(\.kind)) title=\(tl.title?.text ?? "-") capY=\(tl.captionPos.y ?? -1)")
         let source = try await AudioEngine.readSource(src)
         let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("a_\(UUID().uuidString).caf")
@@ -153,8 +189,8 @@ final class PipelineTests: XCTestCase {
         let gen = AVAssetImageGenerator(asset: outAsset)
         gen.maximumSize = CGSize(width: 270, height: 480)
         gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
-        let ev = finalTl.captions.count > 2 ? finalTl.captions[2] : finalTl.captions[0]
-        for (name, t) in [("inicio", 0.5), ("legenda", (ev.outStart + ev.outEnd) / 2)] {
+        let ev = finalTl.captions.first { $0.outStart > (finalTl.title?.end ?? 0) + 0.3 } ?? finalTl.captions[0]
+        for (name, t) in [("inicio", 0.5), ("legenda", (ev.outStart + ev.outEnd) / 2), ("broll", 4.0), ("fim", finalTl.duration - 1.0)] {
             let (img, _) = try await gen.image(at: CMTime(seconds: t, preferredTimescale: 600))
             let data = UIImage(cgImage: img).jpegData(compressionQuality: 0.6)!
             print("FRAME_\(name)_BEGIN" + data.base64EncodedString() + "FRAME_END")
