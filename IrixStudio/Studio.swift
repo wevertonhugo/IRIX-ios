@@ -218,7 +218,6 @@ final class Studio: ObservableObject {
                 }
                 tl.broll = await Broll.plan(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
                 Broll.recordUsage(tl.broll, projectKey: projectKey)
-                Broll.recordUsage(tl.broll, projectKey: projectKey)
             } else if p.broll == "on" {
                 notes.append("B-roll automático pedido, mas não há fonte: coloque a chave do Pixabay em Ajustes ou ligue o Openverse.")
             }

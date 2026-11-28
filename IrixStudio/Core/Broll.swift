@@ -72,9 +72,9 @@ struct PixabaySource: BrollSource {
     var name: String { "Pixabay" }
     var photos: Bool { false }
     func search(_ query: String, lang: String = "en") async throws -> [BrollCandidate] {
-        let data = try await BrollNet.cachedJSON("pixabay2|\(lang)|\(query)") {
+        let data = try await BrollNet.cachedJSON("pixabay3|\(lang)|\(query)") {
             let (code, d) = try await BrollNet.get("https://pixabay.com/api/videos/", params: ["key": key, "q": String(query.prefix(100)), "lang": lang,
-                                                                                               "safesearch": "true", "per_page": "30", "video_type": "film"])
+                                                                                               "safesearch": "true", "per_page": "80", "video_type": "film"])
             guard code == 200 else { throw IrixError.export("Pixabay respondeu \(code)") }
             return d
         }
@@ -102,8 +102,8 @@ struct PexelsSource: BrollSource {
     var name: String { "Pexels" }
     var photos: Bool { false }
     func search(_ query: String, lang: String = "en") async throws -> [BrollCandidate] {
-        let data = try await BrollNet.cachedJSON("pexels2|\(lang)|\(query)") {
-            let (code, d) = try await BrollNet.get("https://api.pexels.com/v1/videos/search", params: ["query": query, "per_page": "30",
+        let data = try await BrollNet.cachedJSON("pexels3|\(lang)|\(query)") {
+            let (code, d) = try await BrollNet.get("https://api.pexels.com/v1/videos/search", params: ["query": query, "per_page": "80",
                                                    "locale": lang == "pt" ? "pt-BR" : "en-US", "orientation": "portrait"], headers: ["Authorization": key])
             guard code == 200 else { throw IrixError.export("Pexels respondeu \(code)") }
             return d
@@ -315,7 +315,9 @@ enum Broll {
                 let isLocal = src is LocalLibrarySource, isPhotos = src is PhotoLibrarySource
                 let sentWords = Set(TextUtil.contentTokens(S[sid]!.text).map { TextUtil.stripAccents($0) })
                 // na segunda vez do mesmo conceito, começa pelas outras buscas
-                let rotated = reuse > 0 && con.queries.count > 1 ? Array(con.queries.dropFirst(reuse)) + Array(con.queries.prefix(reuse)) : con.queries
+                // cada vídeo começa por uma busca diferente do conceito (e, na segunda vez no mesmo vídeo, pela seguinte)
+                let shift = con.queries.isEmpty ? 0 : (Int(hashFrac("\(projectKey)|\(con.name)") * 1000) + reuse) % con.queries.count
+                let rotated = Array(con.queries.dropFirst(shift)) + Array(con.queries.prefix(shift))
                 let qs = isLocal ? [([con.name] + con.stems.sorted() + con.queries + TextUtil.contentTokens(S[sid]!.text)).joined(separator: " ")]
                        : isPhotos ? [(con.queries + con.tags.sorted()).joined(separator: " ")] : Array(rotated.prefix(3))
                 for q in qs {
@@ -336,6 +338,11 @@ enum Broll {
                 if isLocal, let mx = pool.map({ $0.1 }).max(), mx >= 0.75 { break }
             }
             if pool.isEmpty { log.append("B-roll: nada relevante para \"\(S[sid]!.text.prefix(50))\" (conceito: \(con.name)); não inserido"); continue }
+            // como no Windows, o histórico pesa na nota; além disso, o que já saiu em outro vídeo nos últimos 90 dias
+            // só volta se não existir nenhum clipe novo e relevante para a frase
+            let fresh = pool.filter { noveltyPenalty("\($0.2.provider):\($0.2.id)", history, projectKey) < 0.2 }
+            if !fresh.isEmpty && fresh.count < pool.count { log.append("B-roll: \(pool.count - fresh.count) clipe(s) já usados em outros vídeos foram evitados para \"\(S[sid]!.text.prefix(40))\"") }
+            if !fresh.isEmpty { pool = fresh }
             var seen = Set<String>(), uniq: [(Double, Double, BrollCandidate, BrollSource, String)] = []
             for x in pool.sorted(by: { $0.0 > $1.0 }) where !seen.contains("\(x.2.provider):\(x.2.id)") { seen.insert("\(x.2.provider):\(x.2.id)"); uniq.append(x) }
             let pick = uniq[p.brollSeed % min(uniq.count, 6)]
