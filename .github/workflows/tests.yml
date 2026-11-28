@@ -1,8 +1,6 @@
 name: Testes no simulador
+# só manual: no macOS cada minuto conta 10x na cota grátis do GitHub
 on:
-  push:
-    branches: [main]
-    paths: ["IrixStudio/**", "IrixStudioTests/**", "project.yml", ".github/workflows/tests.yml"]
   workflow_dispatch: {}
 jobs:
   testar:
