@@ -161,6 +161,11 @@ struct TimelineEditor: View {
                 if selected?.kind == "cap" { Button("Editar texto da legenda") { if let s = selected { capText = tl.captions[s.i].text; editingCaption = s.i } } }
             } label: { Label("Mais", systemImage: "ellipsis.circle") }
             .disabled(selected == nil)
+            Menu {
+                ForEach(SFXPlanner.menu, id: \.self) { k in
+                    Button(SFXPlanner.kinds[k] ?? k) { studio.previewSfx(k); studio.addSfx(k, atOut: playhead) }
+                }
+            } label: { Label("Efeito", systemImage: "speaker.wave.2") }
         }
         .font(.callout)
     }

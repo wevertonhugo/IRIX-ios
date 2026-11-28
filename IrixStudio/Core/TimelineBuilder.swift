@@ -386,7 +386,11 @@ enum TimelineBuilder {
         var clips = rngs.map { Clip(srcIn: ($0.a * 1000).rounded() / 1000, srcOut: ($0.b * 1000).rounded() / 1000, sentenceId: $0.sid) }
         var teaser: Clip? = nil
         if let tsid = plan.teaserSid, let snt = an.sentences.first(where: { $0.id == tsid }) {
-            let idx = snt.wordIdx.filter { !removed.contains($0) }
+            var idx = snt.wordIdx.filter { !removed.contains($0) }
+            if let r = params.hookRange, r.count == 2, r[0] >= 0, r[1] < tr.words.count, r[0] <= r[1] {
+                let sub = Array(r[0]...r[1]).filter { !removed.contains($0) }
+                if !sub.isEmpty { idx = sub }
+            }
             if let f = idx.first, let l = idx.last {
                 let W = tr.words
                 let a = max(W[f].start - st.padPre, f > 0 ? W[f - 1].end + 0.02 : 0, 0)
@@ -404,7 +408,8 @@ enum TimelineBuilder {
                           clips: clips, captionStyle: st.captions, version: version)
         tl.crop = computeCrop(srcW: an.visual.width, srcH: an.visual.height, aspect: params.aspect, cropX: params.cropX)
         tl.grade = computeGrade(an, params, st)
-        tl.audio = AudioSettings(lufs: params.loudnessLufs, truePeak: -1.5, voiceGain: params.voiceGainDb, eq: params.eqBands, denoise: params.denoise,
+        // volume da voz: mais alto/baixo de verdade (o volume final acompanha) e em relação à trilha e aos efeitos
+        tl.audio = AudioSettings(lufs: min(-8, params.loudnessLufs + params.voiceGainDb), truePeak: -1.5, voiceGain: params.voiceGainDb, eq: params.eqBands, denoise: params.denoise,
                                  music: params.musicPath ?? (params.music ? "auto:\(params.style)" : nil), musicDb: params.musicLevelDb)
         if let vision, params.faceTracking {
             for i in tl.clips.indices {

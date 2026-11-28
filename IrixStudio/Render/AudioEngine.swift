@@ -245,6 +245,76 @@ enum AudioEngine {
                 let y = (nz[i] + sin(ph) * 0.35) * pow(t, 2.2) * (1 - min(1, max(0, (t - 0.97) / 0.03)))
                 L.append(y); R.append(y)
             }
+        case "vineboom":   // "boom" de meme: grave fundo com queda de tom e corpo distorcido
+            let n = Int(sr * 1.1); let e = env(n, attack: 0.003, release: 0.38); var ph = 0.0
+            for i in 0..<n {
+                let t = Double(i) / sr; ph += 2 * .pi * (48 + 140 * exp(-t * 9)) / sr
+                let y = tanh(2.6 * (sin(ph) + 0.35 * sin(2 * ph))) * e[i]; L.append(y); R.append(y)
+            }
+        case "impact":     // pancada seca (abertura, virada)
+            let n = Int(sr * 0.5); let e = env(n, attack: 0.001, release: 0.09); let e2 = env(n, attack: 0.001, release: 0.02)
+            let nz = lowpassNoise(n, { _ in 0.35 }, seed: 21); var ph = 0.0
+            for i in 0..<n { let t = Double(i) / sr; ph += 2 * .pi * (60 + 160 * exp(-t * 25)) / sr; let y = sin(ph) * e[i] + 0.5 * nz[i] * e2[i]; L.append(y); R.append(y) }
+        case "camera":     // obturador: dois cliques com ruído
+            let n = Int(sr * 0.22); let nz = lowpassNoise(n, { _ in 0.7 }, seed: 31)
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let a = exp(-t / 0.008) + 0.8 * (t > 0.09 ? exp(-(t - 0.09) / 0.012) : 0)
+                let y = nz[i] * a; L.append(y); R.append(y)
+            }
+        case "glitch":     // picotado digital
+            let n = Int(sr * 0.35); var rng = RNG(state: 41); var ph = 0.0
+            var f = 600.0, on = true
+            for i in 0..<n {
+                if i % Int(sr * 0.028) == 0 { f = 200 + rng.next() * 2200; on = rng.next() > 0.3 }
+                ph += 2 * .pi * f / sr
+                let sq: Double = sin(ph) > 0 ? 1 : -1
+                let y = on ? 0.6 * sq * (1 - Double(i) / Double(n)) : 0
+                L.append(y * (i % 2 == 0 ? 1 : 0.7)); R.append(y)
+            }
+        case "typing":     // teclado: vários toques
+            let n = Int(sr * 0.75); var rng = RNG(state: 51)
+            var y = [Double](repeating: 0, count: n)
+            var t0 = 0.0
+            while t0 < 0.68 {
+                let at = Int(t0 * sr); let len = Int(sr * 0.03); let nz = lowpassNoise(len, { _ in 0.6 }, seed: UInt64(at + 3))
+                for k in 0..<len where at + k < n { y[at + k] += nz[k] * exp(-Double(k) / sr / 0.006) * (0.6 + 0.4 * rng.next()) }
+                t0 += 0.06 + 0.05 * rng.next()
+            }
+            L = y; R = y
+        case "notify":     // notificação de celular (duas notas)
+            let n = Int(sr * 0.5)
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let f = t < 0.12 ? 1568.0 : 2093.0
+                let a = t < 0.12 ? exp(-t / 0.05) : exp(-(t - 0.12) / 0.12)
+                let y = (sin(2 * .pi * f * t) + 0.2 * sin(4 * .pi * f * t)) * a * min(1, t / 0.002); L.append(y); R.append(y)
+            }
+        case "cash":       // caixa registradora: tilintar + sino
+            let n = Int(sr * 0.9); let nz = lowpassNoise(n, { _ in 0.9 }, seed: 61)
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let clink = nz[i] * exp(-t / 0.03) * 0.6
+                let bell = t > 0.08 ? (sin(2 * .pi * 2637 * (t - 0.08)) + 0.5 * sin(2 * .pi * 3520 * (t - 0.08))) * exp(-(t - 0.08) / 0.25) : 0
+                let y = clink + bell; L.append(y); R.append(y)
+            }
+        case "scratch":    // arranhão de disco (virada / "mas...")
+            let n = Int(sr * 0.45); let nz = lowpassNoise(n, { i in 0.08 + 0.5 * abs(sin(Double(i) / sr * 2 * .pi * 7)) }, seed: 71); var ph = 0.0
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let f = 300 + 900 * abs(sin(2 * .pi * 3.3 * t))
+                ph += 2 * .pi * f / sr
+                let y = (0.5 * sin(ph) + 0.6 * nz[i]) * min(1, t / 0.01) * (1 - t / 0.45); L.append(y); R.append(y)
+            }
+        case "bubble":     // bolha (aparição leve)
+            let n = Int(sr * 0.16); let e = env(n, attack: 0.002, release: 0.05); var ph = 0.0
+            for i in 0..<n { let t = Double(i) / sr; ph += 2 * .pi * (400 + 1400 * t / 0.16) / sr; let y = sin(ph) * e[i]; L.append(y); R.append(y) }
+        case "braam":      // impacto cinematográfico grave e longo
+            let n = Int(sr * 2.0); let e = env(n, attack: 0.02, release: 0.8); var ph = 0.0, ph2 = 0.0
+            for i in 0..<n {
+                let t = Double(i) / sr; ph += 2 * .pi * 55 / sr; ph2 += 2 * .pi * 82.5 / sr
+                let y = tanh(1.8 * (sin(ph) + 0.6 * sin(ph2) + 0.3 * sin(3 * ph))) * e[i]; L.append(y); R.append(y * 0.95)
+            }
         default: // ding
             let n = Int(sr * 1.2); let e = env(n, attack: 0.003, release: 0.35)
             for i in 0..<n {

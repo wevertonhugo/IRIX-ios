@@ -3,7 +3,10 @@ import Foundation
 /// Porte de nexora/hook_title.py: texto do gancho na tela.
 enum HookTitle {
     static let leads = #"^(e|ent[aã]o|olha|ó|bom|gente|galera|pessoal|tipo|assim|n[eé]|a[ií]|cara|mano)[,.!]?\s+"#
-    static let styles: [(String, String)] = [("amarelo", "Caixa amarela"), ("branco", "Caixa branca"), ("contorno", "Letras com contorno"), ("roxo", "Caixa roxa")]
+    static let styles: [(String, String)] = [("amarelo", "Caixa amarela"), ("branco", "Caixa branca"), ("preto", "Caixa preta"), ("vermelho", "Caixa vermelha"),
+                                             ("rosa", "Caixa rosa"), ("roxo", "Caixa roxa"), ("azul", "Caixa azul"), ("ciano", "Caixa ciano"), ("verde", "Caixa verde neon"),
+                                             ("laranja", "Caixa laranja"), ("contorno", "Letras brancas com contorno"), ("contorno_amarelo", "Letras amarelas com contorno"),
+                                             ("contorno_rosa", "Letras rosa com contorno"), ("contorno_verde", "Letras verdes com contorno")]
     /// zonas dos botões das redes (x0, y0, x1, y1)
     static let uiZones: [Aspect: [(Double, Double, Double, Double)]] = [
         .vertical: [(0, 0, 1, 0.09), (0.82, 0.40, 1, 0.88), (0, 0.78, 1, 1)], .horizontal: [(0, 0.85, 1, 1)], .portrait: [], .square: []]
@@ -44,6 +47,7 @@ enum HookTitle {
     static func place(_ tl: Timeline, _ plan: EditPlan, _ an: Analysis, vision: VisionData?) -> TitleOverlay? {
         let p = plan.params
         var src = p.hookTitleText.trimmingCharacters(in: .whitespaces)
+        if src.isEmpty, p.hookRange != nil, !p.hookRangeText.isEmpty, plan.teaserSid != nil { src = p.hookRangeText }
         if src.isEmpty, let h = plan.hookId { src = an.sentences.first { $0.id == h }?.text ?? "" }
         let text = p.hookTitleText.isEmpty ? headline(src) : src.uppercased()
         guard !text.isEmpty else { return nil }
@@ -81,7 +85,9 @@ enum HookTitle {
             let score = 3 * face + 2 * ui + 2 * co + 0.04 * Double(i)
             if best == nil || score < best!.0 { best = (score, y) }
         }
-        return TitleOverlay(text: text, start: ((a + 0.1) * 1000).rounded() / 1000, end: (end * 1000).rounded() / 1000, y: best!.1, h: h, style: p.hookTitleStyle)
+        var tt = TitleOverlay(text: text, start: ((a + 0.1) * 1000).rounded() / 1000, end: (end * 1000).rounded() / 1000, y: best!.1, h: h, style: p.hookTitleStyle)
+        tt.bg = p.hookTitleBg; tt.fg = p.hookTitleFg
+        return tt
     }
 }
 
@@ -89,55 +95,106 @@ enum HookTitle {
 enum SFXPlanner {
     static let kinds: [String: String] = ["whoosh": "transição (sopro)", "swoosh": "entrada de imagem (sopro curto)", "pop": "pop (item / destaque)",
                                           "tick": "tique (número / lista)", "boom": "impacto grave (ênfase)", "riser": "subida (antes do final)",
-                                          "ding": "sino suave (chamada final)"]
+                                          "ding": "sino suave (chamada final)", "vineboom": "boom de meme (ênfase forte)", "impact": "pancada (abertura / virada)",
+                                          "camera": "obturador (foto)", "glitch": "glitch digital (corte rápido)", "typing": "teclado (texto na tela)",
+                                          "notify": "notificação (pergunta / \"sabia que\")", "cash": "caixa registradora (dinheiro)",
+                                          "scratch": "arranhão de disco (\"mas...\" / virada)", "bubble": "bolha (aparição leve)", "braam": "impacto de cinema (final)"]
+    /// ordem de exibição para escolher à mão
+    static let menu = ["whoosh", "swoosh", "pop", "bubble", "tick", "boom", "vineboom", "impact", "braam", "riser", "ding", "notify", "cash", "camera", "glitch", "typing", "scratch"]
     static let density: [String: (Int, Double)] = ["A": (5, 2.5), "B": (14, 1.2), "C": (5, 2.0)]
-    static let baseGain: [String: Double] = ["whoosh": -2, "swoosh": -4, "pop": -6, "tick": -8, "boom": -3, "riser": -6, "ding": -8]
+    static let baseGain: [String: Double] = ["whoosh": -2, "swoosh": -4, "pop": -6, "tick": -8, "boom": -3, "riser": -6, "ding": -8,
+                                             "vineboom": -3, "impact": -3, "camera": -6, "glitch": -9, "typing": -9, "notify": -7, "cash": -6, "scratch": -6, "bubble": -6, "braam": -4]
+
+    static let moneyWords = ["dinheiro", "reais", "real", "grana", "lucro", "faturar", "faturamento", "vender", "venda", "vendas", "salário", "milhão", "milhões", "mil reais", "r$", "pix", "renda"]
+    static let turnWords = ["mas", "só que", "porém", "entretanto", "acontece que", "o problema", "só tem um"]
+    static let curiosity = ["sabia que", "você sabia", "imagina", "olha só", "presta atenção", "segredo", "ninguém te conta", "o que ninguém"]
+
+    /// pacote: suave (discreto, como antes) ou viral (mais efeitos, estilo Reels/TikTok)
+    static func pack(_ p: EditParams) -> String { p.sfxPack == "auto" ? (p.style == "B" ? "viral" : "suave") : p.sfxPack }
+
+    static func limits(_ p: EditParams) -> (perMin: Double, spacing: Double) {
+        var (perMin, spacing) = density[p.style] ?? (6, 2.0)
+        if pack(p) == "viral" { perMin = max(perMin, 14); spacing = min(spacing, 1.2) }
+        var pm = max(1, Int(Double(perMin) * (1 + 0.5 * Double(max(-1, min(1, p.sfxAmount))))))
+        if p.sfx == "on" && p.style != "B" { pm = max(pm, 8) }
+        return (Double(pm), spacing)
+    }
 
     static func plan(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline) -> [SfxEvent] {
         let p = plan.params
-        if p.sfx == "off" || (p.sfx == "auto" && p.sfxAmount <= -2) { return [] }
+        var chosen: [SfxEvent] = []
+        // os que você colocou entram sempre
+        for m in p.sfxManual {
+            if let t = tl.mapTime(m.srcT), let g = baseGain[m.kind] {
+                chosen.append(SfxEvent(t: (t * 1000).rounded() / 1000, kind: m.kind, gainDb: ((p.sfxLevelDb + g) * 10).rounded() / 10, reason: "colocado por você"))
+            }
+        }
+        if p.sfx == "off" || (p.sfx == "auto" && p.sfxAmount <= -2) { return chosen.sorted { $0.t < $1.t } }
         let style = p.style
-        var (perMin, spacing) = density[style] ?? (6, 2.0)
-        perMin = max(1, Int(Double(perMin) * (1 + 0.5 * Double(max(-1, min(1, p.sfxAmount))))))
-        if p.sfx == "on" && style != "B" { perMin = max(perMin, 8) }
+        let viral = pack(p) == "viral"
+        let (pmD, spacing) = limits(p)
+        let perMin = Int(pmD)
         let sidOf = TimelineBuilder.wordSentenceMap(an)
         let S = Dictionary(uniqueKeysWithValues: an.sentences.map { ($0.id, $0) })
         let starts = tl.clipOutStarts()
         var firstOut: [Int: Double] = [:]
+        var wordOut: [(Int, Double)] = []
         for (c, o) in zip(tl.clips, starts) {
             for (i, w) in tr.words.enumerated() where c.srcIn <= w.start && w.end <= c.srcOut + 1e-3 {
-                if let sid = sidOf[i] {
-                    let t = o + w.start - c.srcIn
-                    if firstOut[sid] == nil || t < firstOut[sid]! { firstOut[sid] = t }
-                }
+                let t = o + w.start - c.srcIn
+                wordOut.append((i, t))
+                if let sid = sidOf[i] { if firstOut[sid] == nil || t < firstOut[sid]! { firstOut[sid] = t } }
             }
         }
         var cands: [(Int, Double, String, String)] = []
-        if let first = tl.clips.first, first.label == "teaser" { cands.append((0, max(0.8, first.duration - 0.18), "whoosh", "virada do teaser para o vídeo")) }
+        if let first = tl.clips.first, first.label == "teaser" {
+            cands.append((0, max(0.8, first.duration - 0.18), "whoosh", "virada do teaser para o vídeo"))
+            if viral { cands.append((0, 0.03, "impact", "pancada na abertura do gancho")) }
+        }
+        if let tt = tl.title { cands.append((1, tt.start, viral ? "typing" : "pop", "texto do gancho aparece")) }
         if let c0 = plan.structure["conclusao"]?.first, let tf = firstOut[c0], tf > 4 {
             cands.append((1, max(0.2, tf - 1.25), "riser", "subida antes da conclusão"))
-            if style == "B" { cands.append((3, tf, "boom", "impacto na virada para a conclusão")) }
+            if style == "B" || viral { cands.append((3, tf, viral ? "vineboom" : "boom", "impacto na virada para a conclusão")) }
+            else if style == "A" { cands.append((3, tf, "braam", "impacto de cinema na conclusão")) }
         }
-        if let last = plan.order.last, let t = firstOut[last], style != "A" {
+        if let last = plan.order.last, let t = firstOut[last], style != "A" || viral {
             let txt = S[last]!.text.lowercased()
             if ["comenta", "segue", "compartilha", "salva", "manda", "link"].contains(where: { txt.contains($0) }) {
-                cands.append((2, t + 0.05, "ding", "chamada para ação no final"))
+                cands.append((2, t + 0.05, viral ? "notify" : "ding", "chamada para ação no final"))
             }
         }
         for sid in plan.order where S[sid]!.has("list_item") {
-            if let t = firstOut[sid] { cands.append((2, max(0, t - 0.04), style == "B" ? "pop" : "tick", "início de item da lista")) }
+            if let t = firstOut[sid] { cands.append((2, max(0, t - 0.04), style == "B" || viral ? "pop" : "tick", "início de item da lista")) }
+        }
+        // B-roll: sopro na entrada do vídeo, obturador na foto
+        for b in tl.broll { cands.append((3, max(0, b.outStart - 0.12), b.kind == "image" ? "camera" : "swoosh", "entrada do B-roll")) }
+        // palavras que pedem efeito (pacote viral)
+        if viral {
+            for sid in plan.order {
+                guard let s = S[sid], let t = firstOut[sid] else { continue }
+                let low = " " + TextUtil.norm(s.text) + " "
+                if curiosity.contains(where: { low.contains(" \($0) ") }) || s.text.trimmingCharacters(in: .whitespaces).hasSuffix("?") { cands.append((3, max(0, t - 0.05), "notify", "pergunta / curiosidade")) }
+                if let tw = turnWords.first(where: { low.hasPrefix(" \($0) ") }), s.wordIdx.count >= 4 { cands.append((3, max(0, t - 0.08), "scratch", "virada (\"\(tw)\")")) }
+                if s.has("emphasis") || s.has("key_message") { cands.append((4, t, "vineboom", "frase de impacto")) }
+            }
+            for (i, t) in wordOut {
+                let w = TextUtil.norm(tr.words[i].text)
+                if moneyWords.contains(w) || w.hasPrefix("r$") { cands.append((4, max(0, t - 0.02), "cash", "fala de dinheiro (\"\(tr.words[i].text)\")")) }
+            }
         }
         for (k, (c, o)) in zip(tl.clips, starts).enumerated() where k > 0 {
             if c.transitionIn == "dissolve" { cands.append((2, max(0, o - 0.2), "whoosh", "transição entre seções")) }
-            else if style == "B" && c.zoomStart > 1.1 && c.label != "split" { cands.append((4, o, "swoosh", "corte com zoom")) }
+            else if (style == "B" || viral) && c.zoomStart > 1.1 && c.label != "split" { cands.append((5, o, k % 3 == 0 && viral ? "glitch" : "swoosh", "corte com zoom")) }
         }
-        let limit = max(1, Int(Double(perMin) * max(tl.duration, 1) / 60 + 0.5))
-        var chosen: [SfxEvent] = []
+        let limit = max(1, Int(Double(perMin) * max(tl.duration, 1) / 60 + 0.5)) + chosen.count
+        var used: [String: Int] = [:]
         for (_, t, kind, why) in cands.sorted(by: { ($0.0, $0.1) < ($1.0, $1.1) }) {
-            if t < 0.8 || t > tl.duration - 0.3 { continue }
+            if (t < 0.8 && kind != "impact") || t > tl.duration - 0.3 { continue }
             if p.sfxSkip.contains(where: { abs($0 - t) < 0.3 }) { continue }
-            if chosen.contains(where: { abs(t - $0.t) < spacing }) { continue }
+            if chosen.contains(where: { abs(t - $0.t) < ($0.reason == "colocado por você" ? 0.4 : spacing) }) { continue }
+            if ["vineboom", "cash", "scratch", "notify", "glitch"].contains(kind) && used[kind, default: 0] >= 3 { continue }   // não cansar
             if chosen.count >= limit { break }
+            used[kind, default: 0] += 1
             chosen.append(SfxEvent(t: (t * 1000).rounded() / 1000, kind: kind, gainDb: ((p.sfxLevelDb + baseGain[kind]!) * 10).rounded() / 10, reason: why))
         }
         return chosen.sorted { $0.t < $1.t }

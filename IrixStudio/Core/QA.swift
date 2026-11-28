@@ -298,13 +298,13 @@ enum QA {
                                   measured: String(format: "%@: rosto %.0f%%, botões %.0f%%, legenda %.0f%%", lg.pos, lg.faceOverlap * 100, lg.uiOverlap * 100, lg.captionOverlap * 100),
                                   passed: lg.uiOverlap <= 0.01 && lg.faceOverlap <= 0.05 && lg.captionOverlap <= 0.05, detail: lg.reason))
         }
-        if !tl.sfx.isEmpty {
-            let (pm0, spacing) = SFXPlanner.density[plan.params.style] ?? (6, 2.0)
-            let pm = Double(pm0) * (1 + 0.5 * Double(max(-1, min(1, plan.params.sfxAmount))))
-            let rate = Double(tl.sfx.count) / max(tl.duration, 1) * 60
-            let minGap = zip(tl.sfx, tl.sfx.dropFirst()).map { $1.t - $0.t }.min() ?? 99
+        let autoSfx = tl.sfx.filter { $0.reason != "colocado por você" }
+        if !autoSfx.isEmpty {
+            let (pm, spacing) = SFXPlanner.limits(plan.params)
+            let rate = Double(autoSfx.count) / max(tl.duration, 1) * 60
+            let minGap = zip(autoSfx, autoSfx.dropFirst()).map { $1.t - $0.t }.min() ?? 99
             checks.append(QACheck(name: "efeitos_sonoros", criterion: String(format: "No máximo %.0f efeitos por minuto, separados por >= %.1f s", pm, spacing),
-                                  measured: String(format: "%d efeitos, %.1f/min, menor intervalo %.2f s", tl.sfx.count, rate, minGap), passed: rate <= pm + 0.5 && minGap >= spacing - 0.01))
+                                  measured: String(format: "%d efeitos automáticos, %.1f/min, menor intervalo %.2f s", autoSfx.count, rate, minGap), passed: rate <= pm + 0.5 && minGap >= spacing - 0.01))
         }
         return checks
     }

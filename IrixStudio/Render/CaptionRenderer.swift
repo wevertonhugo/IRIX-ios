@@ -213,17 +213,31 @@ final class CaptionRenderer {
         return place(img, top: alignTop, margin: marginV, scale: 1, alpha: CGFloat(max(0, a)))
     }
 
+    static func rgb(_ h: Int) -> UIColor { UIColor(red: CGFloat((h >> 16) & 255) / 255, green: CGFloat((h >> 8) & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
+    /// (letras, caixa ou nil para contorno, tem caixa)
     static let titleLooks: [String: (UIColor, UIColor?, Bool)] = [
-        "amarelo": (UIColor(white: 0.063, alpha: 1), UIColor(red: 1, green: 0xD5 / 255.0, blue: 0, alpha: 1), true),
+        "amarelo": (UIColor(white: 0.063, alpha: 1), rgb(0xFFD500), true),
         "branco": (UIColor(white: 0.063, alpha: 1), .white, true),
-        "roxo": (.white, UIColor(red: 0x7C / 255.0, green: 0x56 / 255.0, blue: 0xF2 / 255.0, alpha: 1), true),
-        "contorno": (.white, nil, false)]
+        "preto": (.white, UIColor(white: 0.05, alpha: 1), true),
+        "vermelho": (.white, rgb(0xE5202E), true),
+        "rosa": (.white, rgb(0xFF2D87), true),
+        "roxo": (.white, rgb(0x7C56F2), true),
+        "azul": (.white, rgb(0x1F6BFF), true),
+        "ciano": (UIColor(white: 0.063, alpha: 1), rgb(0x22E1F0), true),
+        "verde": (UIColor(white: 0.063, alpha: 1), rgb(0x39FF6A), true),
+        "laranja": (UIColor(white: 0.063, alpha: 1), rgb(0xFF8A00), true),
+        "contorno": (.white, nil, false),
+        "contorno_amarelo": (rgb(0xFFD500), nil, false),
+        "contorno_rosa": (rgb(0xFF2D87), nil, false),
+        "contorno_verde": (rgb(0x39FF6A), nil, false)]
 
     private func titleImage(_ tt: TitleOverlay, _ t: Double) -> CIImage? {
-        let look = Self.titleLooks[tt.style] ?? Self.titleLooks["amarelo"]!
+        var look = Self.titleLooks[tt.style] ?? Self.titleLooks["amarelo"]!
+        if let bg = Self.color(hex: tt.bg) { look.1 = bg; look.2 = true }
+        if let fg = Self.color(hex: tt.fg) { look.0 = fg }
         let fsize = H * (H >= W ? 0.058 : 0.085)
         let font = Self.uiFont("Anton", size: fsize)
-        guard let img = cached("title-\(tt.text)-\(tt.style)", {
+        guard let img = cached("title-\(tt.text)-\(tt.style)-\(tt.bg)-\(tt.fg)", {
             image([(tt.text, look.0)], font: font, outline: .black, border: look.2 ? 0 : 6, shadow: 0, box: look.1, boxPad: look.2 ? 14 : 0, spacing: 1)
         }) else { return nil }
         let since = t - tt.start

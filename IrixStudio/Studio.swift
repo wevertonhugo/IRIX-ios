@@ -344,7 +344,42 @@ final class Studio: ObservableObject {
         chat.append(ChatMessage(fromUser: false, text: "Desfeito: \(prev.id) voltou ao ajuste \(prev.revision)."))
     }
 
-    func useHook(_ sid: Int) { params.hookSid = sid }
+    func useHook(_ sid: Int) { params.hookSid = sid; params.hookRange = nil; params.hookRangeText = "" }
+
+    struct HookMatch: Identifiable { var id: Int { first }; var first: Int; var last: Int; var sid: Int; var text: String; var start: Double; var score: Double }
+
+    /// acha na fala o trecho mais parecido com o que você digitou (aceita erro de digitação e palavras faltando)
+    func findHook(_ query: String) -> [HookMatch] {
+        guard let tr, let an else { return [] }
+        let qt = QA.toks([query]).filter { !$0.isEmpty }
+        guard !qt.isEmpty else { return [] }
+        let wt = tr.words.map { QA.toks([$0.text]).joined(separator: " ") }
+        let sidOf = TimelineBuilder.wordSentenceMap(an)
+        var res: [HookMatch] = []
+        let n = qt.count
+        for i in wt.indices {
+            for len in Swift.max(1, n - 2)...(n + 2) where i + len <= wt.count {
+                let win = Array(wt[i..<(i + len)])
+                let m = SeqTokens.blocks(win, qt).reduce(0) { $0 + $1.size }
+                // nota: quanto da frase digitada aparece, menos as palavras sobrando
+                let sc = Double(m) / Double(n) - 0.08 * Double(Swift.max(0, len - m))
+                guard sc >= 0.5, win.first.map({ qt.contains($0) }) == true, win.last.map({ qt.contains($0) }) == true else { continue }
+                res.append(HookMatch(first: i, last: i + len - 1, sid: sidOf[i] ?? -1, text: tr.words[i..<(i + len)].map(\.text).joined(separator: " "), start: tr.words[i].start, score: sc))
+            }
+        }
+        var out: [HookMatch] = []
+        for m in res.sorted(by: { $0.score > $1.score }) where !out.contains(where: { $0.first <= m.last && m.first <= $0.last }) {
+            out.append(m); if out.count >= 3 { break }
+        }
+        return out
+    }
+
+    func useHookRange(_ m: HookMatch) {
+        params.hookSid = m.sid >= 0 ? m.sid : nil
+        params.hookRange = [m.first, m.last]
+        params.hookRangeText = m.text
+        if params.hookMode == "off" { params.hookMode = "teaser" }
+    }
 
     // MARK: prévias sem renderizar
     private var previewPlayer: AVAudioPlayer?
@@ -505,9 +540,38 @@ final class Studio: ObservableObject {
         screenEdit(new.isEmpty ? "remover legenda \"\(ev.text)\"" : "legenda \"\(ev.text)\" → \"\(new)\"") { $0.captionEdits[String(ev.wi)] = new }
     }
 
+    /// efeito escolhido por você no ponto do cursor
+    func addSfx(_ kind: String, atOut t: Double) {
+        guard let st = current?.timeline.outToSrc(t) else { return }
+        let s = (st * 1000).rounded() / 1000
+        screenEdit(String(format: "efeito \"%@\" em %.1fs", SFXPlanner.kinds[kind] ?? kind, t)) { p in
+            p.sfxManual.append(ManualSfx(srcT: s, kind: kind))
+            p.sfxSkip.removeAll { abs($0 - s) < 0.35 }
+        }
+    }
+
+    private var sfxPlayer: AVAudioPlayer?
+    /// toca o efeito para você ouvir antes
+    func previewSfx(_ kind: String) {
+        let snd = AudioEngine.synth(kind)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sfx_\(kind).caf")
+        guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioEngine.sr, channels: 2, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(snd[0].count)) else { return }
+        buf.frameLength = AVAudioFrameCount(snd[0].count)
+        for c in 0..<2 { snd[c].withUnsafeBufferPointer { buf.floatChannelData![c].update(from: $0.baseAddress!, count: snd[c].count) } }
+        try? FileManager.default.removeItem(at: url)
+        guard let f = try? AVAudioFile(forWriting: url, settings: fmt.settings, commonFormat: .pcmFormatFloat32, interleaved: false), (try? f.write(from: buf)) != nil else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        sfxPlayer = try? AVAudioPlayer(contentsOf: url)
+        sfxPlayer?.play()
+    }
+
     func removeSfx(_ e: SfxEvent) {
         guard let st = current?.timeline.outToSrc(e.t) else { return }
-        screenEdit(String(format: "remover efeito \"%@\" em %.1fs", e.kind, e.t)) { p in if !p.sfxSkip.contains(st) { p.sfxSkip.append(st) } }
+        screenEdit(String(format: "remover efeito \"%@\" em %.1fs", e.kind, e.t)) { p in
+            if e.reason == "colocado por você" { p.sfxManual.removeAll { abs($0.srcT - st) < 0.35 && $0.kind == e.kind } }
+            else if !p.sfxSkip.contains(st) { p.sfxSkip.append(st) }
+        }
     }
 
     // MARK: mídias, logo, trilha

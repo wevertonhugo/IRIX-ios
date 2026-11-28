@@ -54,6 +54,65 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(HookTitle.headline("Então, você sabia que três hábitos mudaram minha vida e a vida de muita gente?"), "VOCÊ SABIA QUE TRÊS HÁBITOS MUDARAM MINHA VIDA…")
     }
 
+    func testNewOptions() {
+        let tr = transcript()
+        let an = analysis(tr)
+        // tamanho da legenda em todos os estilos
+        for style in ["karaoke", "moderna", "classica", "elegante", "auto"] {
+            var heights: [CGFloat] = []
+            for sc in [0.7, 1.5] {
+                var p = EditParams(); p.captionStyle = style; p.captionScale = sc
+                let plan = Director.buildPlan(tr, an, p, vision: nil)
+                let tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+                let ev = tl.captions[1]
+                let img = CaptionRenderer(tl).overlay(at: ev.outStart + 0.2)
+                heights.append(img?.extent.height ?? 0)
+                print("LEGENDA_TAMANHO", style, tl.captionStyle, sc, img?.extent.width ?? 0, img?.extent.height ?? 0)
+            }
+            XCTAssertGreaterThan(heights[1], heights[0] * 1.3, "tamanho da legenda não mudou no estilo \(style)")
+        }
+        // vídeo inteiro: nenhuma frase sai
+        var pw = EditParams(); pw.cutMode = "inteiro"; pw.hookMode = "off"
+        let planW = Director.buildPlan(tr, an, pw, vision: nil)
+        XCTAssertEqual(planW.order.count, an.sentences.count)
+        XCTAssertTrue(planW.decisions.filter { $0.action == "drop" || $0.action == "remove_filler" }.isEmpty)
+        // melhor tentativa: fica a frase completa ("... cedo todos os dias")
+        var ps = EditParams(); ps.retakesStrict = true
+        let planS = Director.buildPlan(tr, an, ps, vision: nil)
+        let keptText = planS.order.map { sid in an.sentences.first { $0.id == sid }!.text }
+        print("TAKES", keptText)
+        XCTAssertTrue(keptText.contains { $0.contains("todos os dias") })
+        XCTAssertFalse(keptText.contains { $0.hasSuffix("acordar cedo.") })
+        // recomeço no meio da frase
+        var ws: [Word] = []; var t = 0.2
+        for w in ["eu", "fui", "no", "eu", "fui", "no", "mercado", "ontem.", "Não", "é", "sobre", "dinheiro.", "Não", "é", "sobre", "fama."] { ws.append(Word(text: w, start: t, end: t + 0.25)); t += 0.32 }
+        let rs = Director.restarts(Transcript(words: ws, duration: t + 0.5), protected: [])
+        print("RECOMECOS", rs)
+        XCTAssertEqual(rs.count, 1); XCTAssertEqual(rs.first?.0, 0); XCTAssertEqual(rs.first?.1, 2)
+        // gancho digitado: só o trecho abre o vídeo
+        let sid = an.sentences.first { $0.text.contains("sabia") }!.id
+        let wi = tr.words.firstIndex { $0.text == "três" }!
+        var ph = EditParams(); ph.hookSid = sid; ph.hookRange = [wi, wi + 2]; ph.hookRangeText = "três hábitos mudaram"; ph.hookMode = "teaser"
+        let planH = Director.buildPlan(tr, an, ph, vision: nil)
+        let tlH = TimelineBuilder.build(tr, an, planH, vision: nil, version: "v1")
+        print("TEASER", planH.teaserSid as Any, tlH.clips.first as Any)
+        XCTAssertEqual(tlH.clips.first?.label, "teaser")
+        XCTAssertLessThan(tlH.clips.first!.duration, 2.5)
+        // efeitos virais
+        var pv = EditParams(); pv.sfxPack = "viral"; pv.sfx = "on"
+        let planV = Director.buildPlan(tr, an, pv, vision: nil)
+        var tlV = TimelineBuilder.build(tr, an, planV, vision: nil, version: "v1")
+        pv.sfxManual = [ManualSfx(srcT: tr.words[10].start, kind: "cash")]
+        let planV2 = Director.buildPlan(tr, an, pv, vision: nil)
+        tlV.sfx = SFXPlanner.plan(tr, an, planV2, tlV)
+        print("SFX", tlV.sfx.map { "\($0.t) \($0.kind) \($0.reason)" })
+        XCTAssertTrue(tlV.sfx.contains { $0.kind == "cash" })
+        for k in SFXPlanner.menu { XCTAssertGreaterThan(AudioEngine.synth(k)[0].count, 1000, k) }
+        // volume da voz muda o volume final
+        var pg = EditParams(); pg.voiceGainDb = 4
+        XCTAssertEqual(TimelineBuilder.build(tr, an, Director.buildPlan(tr, an, pg, vision: nil), vision: nil, version: "v1").audio.lufs, -10, accuracy: 0.01)
+    }
+
     func testChat() {
         let tr = transcript()
         let an = analysis(tr)

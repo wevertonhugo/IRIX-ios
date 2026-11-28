@@ -200,6 +200,9 @@ struct EditorOptions: View {
     @ObservedObject var studio: Studio
     @State private var colorPreview: UIImage?
     @State private var eqPreset = "natural"
+    @State private var hookQuery = ""
+    @State private var hookMatches: [Studio.HookMatch] = []
+    @State private var hookSearched = false
 
     private var p: Binding<EditParams> { $studio.params }
 
@@ -222,6 +225,28 @@ struct EditorOptions: View {
             }
             group("Gancho") {
                 Picker("Modo", selection: p.hookMode) { Text("Teaser").tag("teaser"); Text("Mover").tag("move"); Text("Sem gancho").tag("off") }.pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Escolher o gancho digitando").font(.caption.weight(.semibold))
+                    HStack {
+                        TextField("Digite parte da frase que você falou", text: $hookQuery).textFieldStyle(.roundedBorder).submitLabel(.search)
+                            .onSubmit { hookMatches = studio.findHook(hookQuery); hookSearched = true }
+                        Button("Buscar") { hookMatches = studio.findHook(hookQuery); hookSearched = true }.disabled(hookQuery.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if hookSearched && hookMatches.isEmpty { Text("Não achei esse trecho na fala. Tente com outras palavras que você disse.").font(.caption2).foregroundStyle(.orange) }
+                    ForEach(hookMatches) { m in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\"\(m.text)\"").font(.caption)
+                                Text(String(format: "em %@ · %.0f%% parecido", Director.fmtTime(m.start), min(1, m.score) * 100)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(studio.params.hookRange == [m.first, m.last] ? "✓" : "Usar") { studio.useHookRange(m) }.font(.caption.weight(.semibold))
+                        }
+                    }
+                    if !studio.params.hookRangeText.isEmpty {
+                        Text("Gancho escolhido: \"\(studio.params.hookRangeText)\". Só esse trecho abre o vídeo (modo Teaser).").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 if !studio.hooks.isEmpty {
                     Text("Ranking de ganchos").font(.caption.weight(.semibold))
                     ForEach(studio.hooks, id: \.sid) { h in
@@ -234,11 +259,19 @@ struct EditorOptions: View {
                             Button(studio.params.hookSid == h.sid ? "✓" : "Usar") { studio.useHook(h.sid) }.font(.caption.weight(.semibold))
                         }
                     }
-                    if studio.params.hookSid != nil { Button("Voltar ao gancho automático") { studio.params.hookSid = nil }.font(.caption) }
+                    if studio.params.hookSid != nil { Button("Voltar ao gancho automático") { studio.params.hookSid = nil; studio.params.hookRange = nil; studio.params.hookRangeText = "" }.font(.caption) }
                 }
                 Toggle("Texto do gancho na tela", isOn: p.hookTitle)
                 if studio.params.hookTitle {
                     Picker("Visual", selection: p.hookTitleStyle) { ForEach(HookTitle.styles, id: \.0) { Text($0.1).tag($0.0) } }
+                    HStack {
+                        ColorPicker("Cor da caixa (livre)", selection: hexBinding(p.hookTitleBg, fallback: .yellow), supportsOpacity: false)
+                        if !studio.params.hookTitleBg.isEmpty { Button("Do visual") { studio.params.hookTitleBg = "" }.font(.caption) }
+                    }
+                    HStack {
+                        ColorPicker("Cor das letras (livre)", selection: hexBinding(p.hookTitleFg, fallback: .black), supportsOpacity: false)
+                        if !studio.params.hookTitleFg.isEmpty { Button("Do visual") { studio.params.hookTitleFg = "" }.font(.caption) }
+                    }
                     Picker("Duração", selection: p.hookTitleDur) { Text("Durante o gancho").tag("gancho"); Text("3 s").tag("3s"); Text("5 s").tag("5s"); Text("Vídeo todo").tag("video") }
                     TextField("Texto (vazio = gerado da frase do gancho)", text: p.hookTitleText).textFieldStyle(.roundedBorder)
                 }
@@ -265,12 +298,18 @@ struct EditorOptions: View {
                 }
             }
             group("Cortes") {
+                Picker("O que cortar", selection: p.cutMode) { Text("Edição completa").tag("auto"); Text("Vídeo inteiro (só silêncios)").tag("inteiro") }.pickerStyle(.segmented)
+                if studio.params.cutMode == "inteiro" {
+                    Text("Toda a fala fica, na ordem em que você gravou. Saem só os silêncios.").font(.caption2).foregroundStyle(.secondary)
+                    Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
+                } else {
                 Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: p.retakesStrict)
                 Toggle("Remover vícios de linguagem (tipo, né, então)", isOn: Binding(get: { studio.params.removeFillers == true }, set: { studio.params.removeFillers = $0 ? true : nil }))
                 Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 Toggle("Preservar a pausa antes da frase final", isOn: p.keepPauseBeforeFinal)
                 Toggle("Destacar a frase final", isOn: p.highlightFinal)
                 Text("Tudo o que você falou fica no vídeo. Saem só regravações, comentários de gravação e hesitações (\"ãh\", \"hum\").").font(.caption2).foregroundStyle(.secondary)
+                }
             }
             group("Imagem e cor") {
                 Toggle("Seguir o rosto (recorte, zoom e legenda)", isOn: p.faceTracking)
@@ -299,7 +338,10 @@ struct EditorOptions: View {
             group("B-roll, mídias, logo e trilha") { MediaOptions(studio: studio) }
             group("Efeitos sonoros") {
                 Picker("Efeitos", selection: p.sfx) { Text("Automático").tag("auto"); Text("Ligados").tag("on"); Text("Desligados").tag("off") }.pickerStyle(.segmented)
+                Picker("Pacote", selection: p.sfxPack) { Text("Do estilo").tag("auto"); Text("Suave").tag("suave"); Text("Viral").tag("viral") }.pickerStyle(.segmented)
+                Text(SFXPlanner.pack(studio.params) == "viral" ? "Viral: boom de meme nas frases de impacto, caixa registradora quando fala de dinheiro, notificação em perguntas, arranhão de disco no \"mas...\", obturador nas fotos, teclado no texto do gancho, glitch nos cortes." : "Suave: sopros nas transições, pop nos itens de lista, subida antes do final.").font(.caption2).foregroundStyle(.secondary)
                 Stepper("Quantidade: \(["menos", "normal", "mais"][studio.params.sfxAmount + 1])", value: p.sfxAmount, in: -1...1)
+                Text("Para pôr um efeito num ponto exato: na timeline, mova o cursor e toque em Efeito.").font(.caption2).foregroundStyle(.secondary)
                 slider("Volume dos efeitos", p.sfxLevelDb, -30...(-6), fmt: "%.0f dB")
             }
         }

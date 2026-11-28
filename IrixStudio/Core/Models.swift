@@ -126,6 +126,14 @@ struct EditParams: Codable {
     var coldOpen = "auto"
     var hookMode = "teaser"                 // teaser | move | off
     var hookSid: Int? = nil
+    var hookRange: [Int]? = nil             // [primeira, última] palavra do gancho digitado (só esse trecho abre o vídeo)
+    var hookRangeText = ""                  // texto do trecho escolhido
+    var cutMode = "auto"                    // auto | inteiro (mantém toda a fala; só tira silêncios)
+    var hookTitleBg = ""                    // cor livre da caixa do texto do gancho (#RRGGBB)
+    var hookTitleFg = ""                    // cor livre das letras do texto do gancho
+    var sfxPack = "auto"                    // auto | suave | viral
+    var sfxManual: [ManualSfx] = []         // efeitos colocados por você (tempo no original)
+    var musicCredit = ""                    // crédito da trilha baixada (Openverse)
     var captionHighlight = "amarelo"
     var hookTitle = false
     var hookTitleText = ""
@@ -281,6 +289,8 @@ struct CaptionPos: Codable {
     var textCase = "auto"
 }
 
+struct ManualSfx: Codable, Equatable { var srcT: Double; var kind: String }
+
 struct SfxEvent: Codable {
     var t: Double
     var kind: String
@@ -289,6 +299,8 @@ struct SfxEvent: Codable {
 }
 
 struct TitleOverlay: Codable {
+    var bg: String = ""
+    var fg: String = ""
     var text: String
     var start: Double
     var end: Double

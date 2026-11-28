@@ -25,28 +25,95 @@ enum Director {
         return deps
     }
 
-    /// "escolha a melhor parte quando eu errar": regravações parecidas, não só idênticas
-    static func strictRetakes(_ an: Analysis, vision: VisionData?) -> [Int: String] {
+    /// nota de uma tentativa: completa, fluida (sem "ãh", sem travadas) e com boa imagem; a mais recente ganha no empate
+    static func takeScore(_ tr: Transcript, _ s: Sentence, maxWords: Int, order: Int, vision: VisionData?) -> Double {
+        let idx = s.wordIdx
+        var gaps = 0
+        for (x, y) in zip(idx, idx.dropFirst()) where tr.words[y].start - tr.words[x].end > 0.6 { gaps += 1 }
+        var sc = 0.6 * min(1, Double(idx.count) / Double(max(1, maxWords)))
+        sc -= 0.07 * Double(s.fillerWordIdx.count) + 0.08 * Double(gaps)
+        if s.has("false_start") { sc -= 0.3 }
+        if let vision { sc += 0.25 * vision.takeQuality(s.start, s.end).score }
+        return sc + 0.04 * Double(order)
+    }
+
+    /// "escolha a melhor parte quando eu errar": junta todas as tentativas da mesma fala (parecidas, não só idênticas,
+    /// inclusive quando uma ficou pela metade) e fica só com a melhor
+    static func strictRetakes(_ tr: Transcript, _ an: Analysis, vision: VisionData?) -> ([Int: String], Set<Int>) {
         var out: [Int: String] = [:]
-        let S = an.sentences.filter { !$0.has("false_start") }
-        for (i, a) in S.enumerated() {
-            if out[a.id] != nil { continue }
-            let wa = TextUtil.norm(a.text).split(separator: " ").map(String.init)
-            if wa.count < 3 { continue }
-            for b in S.dropFirst(i + 1).prefix(3) {
-                if out[b.id] != nil { continue }
-                let wb = TextUtil.norm(b.text).split(separator: " ").map(String.init)
-                let ratio = SeqMatch.ratio(wa.joined(separator: " "), wb.joined(separator: " "))
-                let sameOpen = wb.count >= 3 && Array(wa.prefix(3)) == Array(wb.prefix(3)) && ratio >= 0.5
-                if (ratio < 0.72 && !sameOpen) || !TextUtil.sameContent(a.text, b.text) { continue }
-                var drop = a, keep = b
-                if let vision, ratio >= 0.6, Double(wa.count) >= Double(wb.count) * 0.9 {
-                    let qa = vision.takeQuality(a.start, a.end), qb = vision.takeQuality(b.start, b.end)
-                    if qa.score > qb.score + 0.15 { drop = b; keep = a }
-                }
-                out[drop.id] = "Gravação repetida: escolhida a melhor tentativa (frase \(keep.id)); semelhança \(Int((ratio * 100).rounded()))%"
-                break
+        var bests = Set<Int>()
+        let S = an.sentences
+        func words(_ t: String) -> [String] { TextUtil.norm(t).split(separator: " ").map(String.init) }
+        func content(_ t: String) -> Set<String> { Set(words(t).filter { !TextUtil.stopwords.contains($0) && $0.count > 2 }) }
+        func similar(_ a: Sentence, _ b: Sentence) -> (Bool, Double) {
+            let wa = words(a.text), wb = words(b.text)
+            guard wa.count >= 2, wb.count >= 2 else { return (false, 0) }
+            let ratio = SeqMatch.ratio(wa.joined(separator: " "), wb.joined(separator: " "))
+            let ca = content(a.text), cb = content(b.text)
+            let small = min(ca.count, cb.count)
+            let cover = small == 0 ? 0 : Double(ca.intersection(cb).count) / Double(small)
+            let open = min(3, min(wa.count, wb.count))
+            let sameOpen = open >= 2 && Array(wa.prefix(open)) == Array(wb.prefix(open))
+            // a menor tentativa está contida na maior (parou no meio e recomeçou)?
+            let (sh, lg) = wa.count <= wb.count ? (wa, wb) : (wb, wa)
+            let contained = Double(SeqTokens.blocks(sh, lg).reduce(0) { $0 + $1.size }) / Double(sh.count)
+            let ok = ratio >= 0.7 || (sameOpen && (ratio >= 0.45 || contained >= 0.7)) || (cover >= 0.8 && small >= 2 && ratio >= 0.5) || (contained >= 0.85 && sh.count >= 3)
+            return (ok, ratio)
+        }
+        var used = Set<Int>()
+        for (i, a) in S.enumerated() where !used.contains(a.id) {
+            var group = [a]
+            var simMax = 0.0
+            for b in S.dropFirst(i + 1).prefix(6) where !used.contains(b.id) {
+                if b.start - a.end > 45 { break }
+                let (ok, r) = similar(group.last!, b)
+                let (ok2, r2) = similar(a, b)
+                if ok || ok2 { group.append(b); simMax = max(simMax, r, r2) }
             }
+            guard group.count > 1 else { continue }
+            let maxW = group.map(\.wordIdx.count).max() ?? 1
+            let scored = group.enumerated().map { (k, s) in (s, takeScore(tr, s, maxWords: maxW, order: k, vision: vision)) }
+            let best = scored.max { $0.1 < $1.1 }!.0
+            for (s, sc) in scored where s.id != best.id {
+                out[s.id] = String(format: "Gravação repetida: ficou a melhor tentativa (frase %d, a %@ de %d); esta teve nota %.2f", best.id,
+                                   best.id == group.last!.id ? "última" : "\((group.firstIndex { $0.id == best.id } ?? 0) + 1)ª", group.count, sc)
+            }
+            for s in group { used.insert(s.id) }
+            bests.insert(best.id)
+            _ = simMax
+        }
+        return (out, bests)
+    }
+
+    /// recomeços dentro da mesma frase ("eu fui no... eu fui no mercado"): sai a tentativa interrompida
+    static func restarts(_ tr: Transcript, protected: Set<Int>) -> [(Int, Int)] {
+        let W = tr.words.map { TextUtil.stripAccents(TextUtil.norm($0.text)) }
+        var out: [(Int, Int)] = []
+        var i = 0
+        while i < W.count - 2 {
+            var hit: (Int, Int)? = nil
+            var j = i + 1
+            while j < W.count && tr.words[j].start - tr.words[i].start <= 10 && j - i <= 25 {
+                var k = 0
+                while j + k < W.count && i + k < j && W[i + k] == W[j + k] { k += 1 }
+                let contentHits = (0..<k).filter { !TextUtil.stopwords.contains(W[i + $0]) && W[i + $0].count > 2 }.count
+                let enough = k >= 3 || (k >= 2 && contentHits >= 1)
+                if enough && W[i].count > 0 {
+                    // recomeço x repetição de propósito ("não é sobre X. não é sobre Y."): a 1ª tentativa parou logo,
+                    // ou o que ela dizia depois do começo comum é dito de novo na 2ª
+                    let tail = Array(W[(i + k)..<j]).filter { !$0.isEmpty }
+                    let later = Set(W[min(W.count, j + k)..<min(W.count, j + k + tail.count + 6)])
+                    let tailContent = tail.filter { !TextUtil.stopwords.contains($0) && !TextUtil.fillersAlways.contains($0) && $0.count > 2 }
+                    let repeated = !tailContent.isEmpty && Double(tailContent.filter { later.contains($0) }.count) / Double(tailContent.count) >= 0.7
+                    let nextWord = j + k < W.count ? W[j + k] : ""
+                    let aborted = tail.isEmpty || tail.allSatisfy { TextUtil.fillersAlways.contains($0) }
+                        || (tail.count == 1 && tail[0].count >= 2 && nextWord.hasPrefix(tail[0]) && nextWord != tail[0])   // palavra cortada no meio
+                    if aborted || repeated { hit = (i, j - 1) }
+                    break
+                }
+                j += 1
+            }
+            if let h = hit, !(h.0...h.1).contains(where: { protected.contains($0) }) { out.append(h); i = h.1 + 1 } else { i += 1 }
         }
         return out
     }
@@ -78,19 +145,24 @@ enum Director {
         var preserved = Set<Int>()
         let swaps = chooseTakes(an, vision: vision)
         let keptBySwap = Set(swaps.values.map(\.0))
-        let strict = params.retakesStrict ? strictRetakes(an, vision: vision) : [:]
+        let whole = params.cutMode == "inteiro"
+        let (strict, bestTakes) = params.retakesStrict && !whole ? strictRetakes(tr, an, vision: vision) : ([:], Set<Int>())
 
         for s in an.sentences {
             let pres = params.preservePhrases.contains { containsPhrase(s.text, $0) } || params.forceKeep.contains(s.id)
             if pres { preserved.insert(s.id) }
             if params.forceDrop.contains(s.id) {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Removida manualmente na timeline", ref: s.id))
-            } else if !pres && s.has("false_start") {
-                dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Falso começo / comentário de gravação: \"\(s.text)\"", ref: s.id))
-            } else if !pres, let sw = swaps[s.id] {
-                dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: sw.1 + "; mantida a frase \(sw.0)", ref: s.id))
+            } else if whole {
+                kept.append(s.id)
             } else if !pres, let why = strict[s.id] {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: why, ref: s.id))
+            } else if !pres && s.has("false_start") {
+                dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Falso começo / comentário de gravação: \"\(s.text)\"", ref: s.id))
+            } else if bestTakes.contains(s.id) {
+                kept.append(s.id)                                   // a melhor tentativa do grupo fica, mesmo marcada como repetição
+            } else if !pres, let sw = swaps[s.id] {
+                dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: sw.1 + "; mantida a frase \(sw.0)", ref: s.id))
             } else if keptBySwap.contains(s.id) {
                 kept.append(s.id)
             } else if !pres && s.has("off_topic") && params.removeFillers == true && !params.preserveSpeech {
@@ -128,6 +200,16 @@ enum Director {
                 order.removeAll { $0 == hook }; order.insert(hook, at: 0)
                 dec.append(Decision(action: "cold_open", start: S[hook]!.start, end: S[hook]!.end, reason: "Gancho movido para o início (\(hookWhy))", ref: hook))
             }
+        } else if mode == "teaser", params.hookSid == hook, let r = params.hookRange, r.count == 2, r[0] >= 0, r[1] < tr.words.count, hook != order[0] || tr.words[r[0]].start > S[hook]!.start + 0.3 {
+            // trecho digitado por você: só ele abre o vídeo
+            let len = tr.words[r[1]].end - tr.words[r[0]].start
+            if len >= 0.4 && len <= 12 {
+                teaserSid = hook
+                dec.append(Decision(action: "teaser", start: tr.words[r[0]].start, end: tr.words[r[1]].end,
+                                    reason: "Teaser: o trecho que você escolheu abre o vídeo (\"\(tr.words[r[0]...r[1]].map(\.text).joined(separator: " "))\")", ref: hook))
+            } else {
+                dec.append(Decision(action: "keep", start: tr.words[r[0]].start, end: tr.words[r[1]].end, reason: "Trecho escolhido para gancho longo demais (> 12 s): mantido no lugar", ref: hook))
+            }
         } else if mode == "teaser" && hook != order[0] {
             let topScore = ranking.first?.score ?? 0
             let cands = [hook] + ranking.filter { $0.sid != hook && $0.score >= 0.8 * topScore }.map(\.sid)
@@ -144,8 +226,22 @@ enum Director {
             }
         }
 
+        // recomeços no meio da frase
+        if params.retakesStrict && !whole {
+            let prot = Set(an.sentences.filter { preserved.contains($0.id) }.flatMap(\.wordIdx))
+            let keptSet = Set(order)
+            let sidOfW = TimelineBuilder.wordSentenceMap(an)
+            for (a, b) in restarts(tr, protected: prot) {
+                guard let sid = sidOfW[a], keptSet.contains(sid) else { continue }
+                let txt = tr.words[a...b].map(\.text).joined(separator: " ")
+                for wi in a...b {
+                    dec.append(Decision(action: "remove_range", start: tr.words[wi].start, end: tr.words[wi].end, reason: "Recomeço: tentativa interrompida \"\(txt)\" (ficou a que você completou)", ref: sidOfW[wi] ?? sid, wordIndex: wi))
+                }
+            }
+        }
+
         // muletas: "ãh/hum" saem pelo estilo; "tipo/né/então" só se você pedir
-        if st.removeFillers {
+        if st.removeFillers && !whole {
             for sid in order {
                 for wi in S[sid]!.fillerWordIdx {
                     let w = tr.words[wi]
@@ -173,11 +269,12 @@ enum Director {
         if params.highlightFinal { highlights.append(final) }
 
         let removed = Set(dec.filter { $0.action == "remove_filler" || $0.action == "remove_range" }.compactMap(\.wordIndex))
-        let teaserLen = teaserSid.map { S[$0]!.end - S[$0]!.start + 0.3 } ?? 0
+        var teaserLen = teaserSid.map { S[$0]!.end - S[$0]!.start + 0.3 } ?? 0
+        if teaserSid != nil, let r = params.hookRange, r.count == 2, r[1] < tr.words.count { teaserLen = tr.words[r[1]].end - tr.words[r[0]].start + 0.3 }
         func est() -> Double { TimelineBuilder.estimateDuration(TimelineBuilder.computeRanges(tr, an, order, removed, st, params)) + teaserLen }
         var duration = est()
 
-        if let target = params.targetDuration, duration > target * 1.03 {
+        if let target = params.targetDuration, duration > target * 1.03, !whole {
             if st.gap > 0.06 || st.dramaticMax > 0.5 {
                 st.gap = min(st.gap, 0.06)
                 if !params.keepPauseBeforeFinal { st.dramaticMax = min(st.dramaticMax, 0.5) }

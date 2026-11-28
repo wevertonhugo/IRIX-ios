@@ -95,7 +95,7 @@ struct BrollPanel: View {
                 Button("Sem B-roll") { studio.queue("sem B-roll") { $0.broll = "off" } }
             }.font(.callout)
             if !v.timeline.broll.isEmpty {
-                DisclosureGroup("Créditos das imagens") { Text(Broll.creditsText(v.timeline)).font(.caption2).textSelection(.enabled) }.font(.caption)
+                DisclosureGroup("Créditos das imagens e da trilha") { Text(Broll.creditsText(v.timeline) + (v.params.musicCredit.isEmpty || !v.params.music ? "" : "\n" + v.params.musicCredit)).font(.caption2).textSelection(.enabled) }.font(.caption)
             }
         }
         .padding()
@@ -131,6 +131,7 @@ struct ReviewPanel: View {
 /// Mídias extras, logo e trilha (antes de criar ou como ajuste).
 struct MediaOptions: View {
     @ObservedObject var studio: Studio
+    @State private var showFree = false
     @State private var extra: [PhotosPickerItem] = []
     @State private var logo: PhotosPickerItem?
     @State private var showMusic = false
@@ -170,8 +171,10 @@ struct MediaOptions: View {
                     Text(studio.params.musicPath.map { ($0 as NSString).lastPathComponent } ?? "Base ambiente gerada no iPhone").font(.caption)
                     Spacer()
                     Button("Escolher arquivo") { showMusic = true }.font(.caption)
-                    if studio.params.musicPath != nil { Button("Gerada") { studio.params.musicPath = nil }.font(.caption) }
+                    if studio.params.musicPath != nil { Button("Gerada") { studio.params.musicPath = nil; studio.params.musicCredit = "" }.font(.caption) }
                 }
+                Button { showFree = true } label: { Label("Buscar trilha grátis (Openverse)", systemImage: "music.note.list") }.font(.callout)
+                if !studio.params.musicCredit.isEmpty { Text(studio.params.musicCredit).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(format: "Volume da trilha: %.0f dB (com ducking sob a voz)", studio.params.musicLevelDb)).font(.subheadline)
                     Slider(value: $studio.params.musicLevelDb, in: -36...(-12))
@@ -179,8 +182,84 @@ struct MediaOptions: View {
             }
         }
         .fileImporter(isPresented: $showMusic, allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav]) { r in
-            if case .success(let url) = r { studio.setMusic(url) }
+            if case .success(let url) = r { studio.setMusic(url); studio.params.musicCredit = "" }
         }
+        .sheet(isPresented: $showFree) { FreeMusicSheet(studio: studio) }
+    }
+}
+
+/// trilhas grátis (Openverse): busca, ouve antes e usa
+struct FreeMusicSheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [FreeTrack] = []
+    @State private var loading = false
+    @State private var message = ""
+    @State private var playing: String?
+    @State private var player: AVPlayer?
+    @State private var saving: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("Buscar (em inglês funciona melhor: lofi, piano...)", text: $query).submitLabel(.search).onSubmit { Task { await run(query) } }
+                        Button("Buscar") { Task { await run(query) } }.disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || loading)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack { ForEach(FreeMusic.moods, id: \.0) { m in Button(m.1) { query = m.0; Task { await run(m.0) } }.buttonStyle(.bordered).font(.caption) } }
+                    }
+                } footer: { Text("Músicas com licença Creative Commons ou domínio público que permitem postar. Quando a licença pede (CC BY), coloque o crédito na legenda do post: ele aparece aqui depois que você escolher.") }
+                if loading { HStack { ProgressView(); Text("Buscando…") } }
+                if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
+                ForEach(results) { t in
+                    HStack(spacing: 10) {
+                        Button { toggle(t) } label: { Image(systemName: playing == t.id ? "stop.circle.fill" : "play.circle.fill").font(.title2) }.buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.subheadline).lineLimit(1)
+                            Text("\(t.creator) · \(t.duration > 0 ? String(format: "%d:%02d", Int(t.duration) / 60, Int(t.duration) % 60) : "?") · \(t.license)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        if saving == t.id { ProgressView() } else { Button("Usar") { Task { await use(t) } }.buttonStyle(.borderedProminent).font(.caption) }
+                    }
+                }
+            }
+            .navigationTitle("Trilha grátis")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { player?.pause(); dismiss() } } }
+            .task { if results.isEmpty { query = FreeMusic.moodFor(style: studio.params.style); await run(query) } }
+            .onDisappear { player?.pause() }
+        }
+    }
+
+    private func run(_ q: String) async {
+        loading = true; message = ""
+        do {
+            results = try await FreeMusic.search(q)
+            if results.isEmpty { message = "Nada encontrado. Tente outra palavra (em inglês costuma achar mais)." }
+        } catch { message = "Não consegui buscar: \(error.localizedDescription)" }
+        loading = false
+    }
+
+    private func toggle(_ t: FreeTrack) {
+        if playing == t.id { player?.pause(); playing = nil; return }
+        guard let u = URL(string: t.url) else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        player = AVPlayer(url: u); player?.play(); playing = t.id
+    }
+
+    private func use(_ t: FreeTrack) async {
+        saving = t.id
+        do {
+            let path = try await FreeMusic.download(t)
+            player?.pause(); playing = nil
+            studio.params.musicPath = path; studio.params.music = true
+            studio.params.musicCredit = t.credit
+            dismiss()
+        } catch { message = "Não consegui baixar esta trilha: \(error.localizedDescription)" }
+        saving = nil
     }
 }
 
