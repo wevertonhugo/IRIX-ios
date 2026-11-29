@@ -15,6 +15,7 @@ final class CaptionRenderer {
     static let defs: [String: StyleDef] = [
         "moderna": StyleDef(font: "Anton", rel: 0.074, prim: .white, outline: .black, shadow: 1.5, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
         "karaoke": StyleDef(font: "Inter Black", rel: 0.062, prim: .white, outline: .black, shadow: 1.2, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
+        "minima": StyleDef(font: "Inter SemiBold", rel: 0.034, prim: .white, outline: UIColor.black.withAlphaComponent(0.55), shadow: 2.2, border: 3, box: false, accent: .white, vpos: 0.30),
         "classica": StyleDef(font: "Inter SemiBold", rel: 0.036, prim: .white, outline: UIColor.black.withAlphaComponent(0.5), shadow: 0, border: 10, box: true, accent: highlights["amarelo"]!, vpos: 0.12),
         "elegante": StyleDef(font: "Inter Display Light", rel: 0.040, prim: UIColor(white: 0.96, alpha: 1), outline: UIColor.black.withAlphaComponent(0.6), shadow: 1.2, border: 0, box: false, accent: UIColor(red: 1, green: 0xD7 / 255.0, blue: 0x91 / 255.0, alpha: 1), vpos: 0.16),
     ]
@@ -41,14 +42,15 @@ final class CaptionRenderer {
     static func applyCase(_ t: String, _ c: String) -> String { c == "upper" ? t.uppercased() : c == "lower" ? t.lowercased() : t }
     static func clean(_ text: String, _ style: String) -> String {
         var t = text.trimmingCharacters(in: .whitespaces)
-        if ["moderna", "karaoke", "elegante"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…")) }
+        if ["moderna", "karaoke", "elegante", "minima"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…!?")) }
         if style == "moderna" || style == "karaoke" { t = t.uppercased() }
+        if style == "minima" { t = t.lowercased() }
         return t
     }
     static func cased(_ text: String, _ style: String, _ c: String) -> String {
         if c.isEmpty || c == "auto" { return clean(text, style) }
         var t = text.trimmingCharacters(in: .whitespaces)
-        if ["moderna", "karaoke", "elegante"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…")) }
+        if ["moderna", "karaoke", "elegante", "minima"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…")) }
         return applyCase(t, c)
     }
 

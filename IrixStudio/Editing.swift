@@ -422,7 +422,7 @@ struct CaptionLookSheet: View {
         NavigationStack {
             Form {
                 Section("Aparência de todas as legendas") {
-                    Picker("Estilo", selection: $style) { Text("Do estilo").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante") }
+                    Picker("Estilo", selection: $style) { Text("Do estilo").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima").tag("minima"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante") }
                     Picker("Fonte", selection: $font) { Text("Do estilo").tag(""); ForEach(CaptionRenderer.fontNames, id: \.self) { Text($0).font(Font(CaptionRenderer.uiFont($0, size: 16) as CTFont)).tag($0) } }
                     ColorPicker("A · cor das letras", selection: $color, supportsOpacity: false)
                     ColorPicker("★ · cor do destaque", selection: $hl, supportsOpacity: false)

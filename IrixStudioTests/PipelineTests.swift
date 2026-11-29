@@ -255,4 +255,53 @@ final class PipelineTests: XCTestCase {
             print("FRAME_\(name)_BEGIN" + data.base64EncodedString() + "FRAME_END")
         }
     }
+
+    func testTopoViral() async throws {
+        // palavras que viram imagem
+        let tr0 = transcript()
+        let an0 = analysis(tr0)
+        var pw = EditParams(); pw.brollRhythm = "palavra"; pw.brollLayout = "topo"
+        let plan0 = Director.buildPlan(tr0, an0, pw, vision: nil)
+        let tl0 = TimelineBuilder.build(tr0, an0, plan0, vision: nil, version: "v1")
+        let slots = Broll.wordSlots(tr0, an0, plan0, tl0)
+        print("PALAVRAS", slots.map { "\($0.word)@\(String(format: "%.1f", $0.t))-\(String(format: "%.1f", $0.end))" })
+        XCTAssertGreaterThanOrEqual(slots.count, 3)
+        XCTAssertNotNil(FrameRenderer.card("Café", size: CGSize(width: 1080, height: 800)))
+        // vídeo curto renderizado com faixa no topo, cartões e legenda mínima
+        var ws: [Word] = []; var t = 0.3
+        for w in ["Hoje", "eu", "vou", "falar", "de", "café", "e", "do", "planeta", "terra", "agora."] { ws.append(Word(text: w, start: t, end: t + 0.35)); t += 0.45 }
+        let tr = Transcript(words: ws, duration: t + 0.4)
+        let src = try await makeVideo(duration: tr.duration)
+        var an = analysis(tr)
+        let (vd, vi) = try await VisionAnalyzer.analyze(url: src) { _ in }
+        an.visual = vi
+        var vision = vd
+        for i in vision.frames.indices { vision.frames[i].face = [0.5, 0.45, 0.3, 0.2, 0.9] }
+        var p = EditParams(); p.style = "B"; p.brollLayout = "topo"; p.brollRhythm = "palavra"; p.brollCards = true; p.captionStyle = "minima"; p.hookMode = "off"
+        let plan = Director.buildPlan(tr, an, p, vision: vision)
+        var tl = TimelineBuilder.build(tr, an, plan, vision: vision, version: "v1")
+        let dir = FileManager.default.temporaryDirectory
+        let photo = dir.appendingPathComponent("cafe.png")
+        try UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { c in UIColor.brown.setFill(); c.fill(CGRect(x: 0, y: 0, width: 900, height: 600)); UIColor.white.setFill(); c.fill(CGRect(x: 300, y: 200, width: 300, height: 220)) }.pngData()!.write(to: photo)
+        tl.broll = [BrollItem(file: "", kind: "word", text: "café", outStart: 2.4, outEnd: 2.8, query: "CAFÉ", provider: "IRIX", credit: "", page: ""),
+                    BrollItem(file: Broll.prepareImage(photo.path), kind: "image", outStart: 2.8, outEnd: 3.6, query: "café", provider: "teste", credit: "", page: ""),
+                    BrollItem(file: "", kind: "word", text: "planeta", outStart: 3.6, outEnd: 4.0, query: "PLANETA", provider: "IRIX", credit: "", page: ""),
+                    BrollItem(file: src.path, srcIn: 0.5, kind: "video", outStart: 4.0, outEnd: 4.8, query: "terra", provider: "teste", credit: "", page: "")]
+        let pv = plan
+        tl.sfx = SFXPlanner.plan(tr, an, pv, tl)
+        print("TOPO band=\(tl.brollBand) capStyle=\(tl.captionStyle) capY=\(tl.captionPos.y ?? -1) caps=\(tl.captions.map(\.text)) sfx=\(tl.sfx.map(\.kind))")
+        XCTAssertEqual(tl.captionStyle, "minima")
+        let source = try await AudioEngine.readSource(src)
+        let audioURL = dir.appendingPathComponent("a_\(UUID().uuidString).caf")
+        _ = try AudioEngine.render(tl, source: source, to: audioURL)
+        let out = dir.appendingPathComponent("topo_\(UUID().uuidString).mp4")
+        let finalTl = try await VideoRenderer.export(tl, source: src, audio: audioURL, to: out) { _ in }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: out))
+        gen.maximumSize = CGSize(width: 270, height: 480)
+        gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+        for (name, tt) in [("cartao", 2.65), ("foto", 3.3), ("video", 4.5), ("legenda", 1.2)] where tt < finalTl.duration {
+            let (img, _) = try await gen.image(at: CMTime(seconds: tt, preferredTimescale: 600))
+            print("FRAME_topo_\(name)_BEGIN" + UIImage(cgImage: img).jpegData(compressionQuality: 0.6)!.base64EncodedString() + "FRAME_END")
+        }
+    }
 }

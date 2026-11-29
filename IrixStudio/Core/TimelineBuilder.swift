@@ -255,7 +255,7 @@ enum TimelineBuilder {
                                 outEnd: ((o + w.end - c.srcIn) * 1000).rounded() / 1000, sid: sidOf[i] ?? c.sentenceId, teaser: c.label == "teaser"))
             }
         }
-        let limits: [String: (Int, Int)] = ["moderna": (3, 16), "karaoke": (3, 18), "classica": (9, 40), "elegante": (6, 30)]
+        let limits: [String: (Int, Int)] = ["moderna": (3, 16), "karaoke": (3, 18), "classica": (9, 40), "elegante": (6, 30), "minima": (2, 14)]
         let (maxW, maxC) = limits[style] ?? (6, 30)
         var events: [[SeqW]] = []
         var cur: [SeqW] = []
@@ -266,7 +266,7 @@ enum TimelineBuilder {
                 if cur.count >= maxW || chars > maxC || gap > 0.35 || w.sid != last.sid || w.teaser != last.teaser { events.append(cur); cur = [] }
             }
             cur.append(w)
-            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || (["moderna", "karaoke", "elegante"].contains(style) && w.text.hasSuffix(",")) {
+            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || (["moderna", "karaoke", "elegante", "minima"].contains(style) && w.text.hasSuffix(",")) {
                 events.append(cur); cur = []
             }
         }
@@ -332,7 +332,7 @@ enum TimelineBuilder {
         let fh = face[3] * H0 / cr.h
         if z > 1.0005 {
             let focus = ((c.focusY ?? 0.5) * H0 - cr.y) / cr.h
-            let y0 = max(0, min(z - 1, focus * z - faceYOut))
+            let y0 = max(0, min(z - 1, focus * z - tl.faceY))
             let cy = fy * z - y0
             return (cy - fh * z / 2, cy + fh * z / 2)
         }
@@ -348,7 +348,7 @@ enum TimelineBuilder {
         if z > 1.0005 {
             let focx = ((c.focusX ?? 0.5) * W0 - cr.x) / cr.w
             let focy = ((c.focusY ?? 0.5) * H0 - cr.y) / cr.h
-            let x0 = max(0, min(z - 1, focx * z - 0.5)), y0 = max(0, min(z - 1, focy * z - faceYOut))
+            let x0 = max(0, min(z - 1, focx * z - 0.5)), y0 = max(0, min(z - 1, focy * z - tl.faceY))
             fx = fx * z - x0; fy = fy * z - y0; fw *= z; fh *= z
         }
         return (fx - fw / 2, fy - fh / 2, fx + fw / 2, fy + fh / 2)
@@ -407,6 +407,8 @@ enum TimelineBuilder {
         var tl = Timeline(sourceWidth: an.visual.width, sourceHeight: an.visual.height, width: tw, height: th, fps: an.visual.fps,
                           clips: clips, captionStyle: st.captions, version: version)
         tl.crop = computeCrop(srcW: an.visual.width, srcH: an.visual.height, aspect: params.aspect, cropX: params.cropX)
+        tl.brollLayout = params.brollLayout
+        if params.brollLayout == "topo" { tl.faceY = 0.58 }
         tl.grade = computeGrade(an, params, st)
         // volume da voz: mais alto/baixo de verdade (o volume final acompanha) e em relação à trilha e aos efeitos
         tl.audio = AudioSettings(lufs: min(-8, params.loudnessLufs + params.voiceGainDb), truePeak: -1.5, voiceGain: params.voiceGainDb, eq: params.eqBands, denoise: params.denoise,
@@ -418,10 +420,20 @@ enum TimelineBuilder {
                 }
             }
         }
+        if params.brollLayout == "topo" {
+            // a faixa desce até a testa: as imagens ficam em cima e o rosto continua visível
+            var tops: [Double] = []
+            if let vision {
+                for c in tl.clips { let z = max(c.zoomStart, c.zoomEnd); for f in vision.window(c.srcIn, c.srcOut) { if let face = f.face { tops.append(faceOutBox(tl, c, face, z: z).0) } } }
+            }
+            let top = tops.isEmpty ? 0.40 : tops.sorted()[tops.count / 5]
+            tl.brollBand = (max(0.30, min(0.46, top + 0.03)) * 1000).rounded() / 1000
+        }
         if params.captions {
             tl.captions = shiftCaptions(buildCaptions(tr, tl, plan, removed, style: st.captions, sidOf: wordSentenceMap(an)), params.captionShift)
             var pos = CaptionPos()
             if let vision, params.faceTracking, let p = captionPosition(tl, vision) { pos = p }
+            if params.brollLayout == "topo" && pos.align == "top" { pos.y = 0.80; pos.align = "bottom" }   // em cima fica a faixa de imagens
             pos.offset = params.captionOffset; pos.scale = params.captionScale; pos.highlight = params.captionHighlight
             pos.font = params.captionFont; pos.color = params.captionColor; pos.textCase = params.captionCase
             tl.captionPos = pos

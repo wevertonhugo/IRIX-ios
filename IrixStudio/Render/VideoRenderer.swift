@@ -42,20 +42,103 @@ final class FrameRenderer {
         return i.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
+    /// preenche um retângulo W×h (recorte central) com origem em (0,0)
+    func fillRect(_ img: CIImage, w: CGFloat, h: CGFloat, zoom: CGFloat = 1) -> CIImage {
+        var i = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        let s = max(w / i.extent.width, h / i.extent.height) * zoom
+        i = i.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        i = i.transformed(by: CGAffineTransform(translationX: (w - i.extent.width) / 2, y: (h - i.extent.height) / 2))
+        return i.cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+
+    /// imagem bruta do B-roll j (cartão, foto ou quadro do vídeo)
+    func brollSource(_ j: Int, _ buf: CVPixelBuffer?, w: CGFloat, h: CGFloat) -> CIImage? {
+        let b = tl.broll[j]
+        if b.kind == "word" || b.kind == "image" {
+            lock.lock(); defer { lock.unlock() }
+            if let s = stills[j] { return s }
+            var im: CIImage? = nil
+            if b.kind == "word" { im = Self.card(b.text ?? b.query, size: CGSize(width: w, height: h)).map { CIImage(cgImage: $0) } }
+            else { im = CIImage(contentsOf: URL(fileURLWithPath: b.file), options: [.applyOrientationProperty: true]) }
+            if let im { stills = [j: im] }
+            return im
+        }
+        guard let buf else { return nil }
+        return CIImage(cvPixelBuffer: buf).oriented(brollOrientation[j] ?? .up)
+    }
+
     /// quadro do B-roll: vídeo recortado para o formato, ou foto com zoom lento (Ken Burns)
     func brollImage(_ j: Int, _ buf: CVPixelBuffer?, t: Double) -> CIImage? {
         let b = tl.broll[j]
-        if b.kind == "image" {
-            lock.lock()
-            var still = stills[j]
-            if still == nil, let im = CIImage(contentsOf: URL(fileURLWithPath: b.file), options: [.applyOrientationProperty: true]) { still = im; stills = [j: im] }
-            lock.unlock()
-            guard let s = still else { return nil }
-            let p = max(0, min(1, (t - b.outStart) / max(0.1, b.outEnd - b.outStart)))
-            return fill(s, zoom: CGFloat(1 + 0.08 * p))
+        let topo = tl.brollLayout == "topo"
+        let w = W, h = topo ? (CGFloat(tl.brollBand) * H).rounded() : H
+        guard let src = brollSource(j, buf, w: w, h: h) else { return nil }
+        let since = t - b.outStart
+        let p = max(0, min(1, since / max(0.1, b.outEnd - b.outStart)))
+        var zoom: CGFloat = b.kind == "video" ? 1 : CGFloat(1 + (b.kind == "word" ? 0.05 : 0.08) * p)
+        // entrada rápida: começa ampliado e borrado e assenta (como nos vídeos virais)
+        let entry = topo || b.kind == "word" ? 0.16 : 0
+        if since < entry { zoom *= CGFloat(1 + 0.2 * (1 - since / entry)) }
+        var img = fillRect(src, w: w, h: h, zoom: zoom)
+        if since < 0.12 && (topo || b.kind == "word") {
+            img = img.clampedToExtent().applyingFilter("CIMotionBlur", parameters: ["inputRadius": 34 * (1 - since / 0.12), "inputAngle": Double.pi / 2])
+                .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        guard let buf else { return nil }
-        return fill(CIImage(cvPixelBuffer: buf).oriented(brollOrientation[j] ?? .up))
+        if topo { img = img.transformed(by: CGAffineTransform(translationX: 0, y: H - h)) }
+        return img
+    }
+
+    /// junta o B-roll com o vídeo: tela toda, ou faixa no topo que se desfaz em degradê sobre você
+    func placeBroll(_ b: CIImage, over base: CIImage) -> CIImage {
+        guard tl.brollLayout == "topo" else { return b.composited(over: base) }
+        let h = (CGFloat(tl.brollBand) * H).rounded()
+        let fade = h * 0.28
+        let mask = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: H - h), "inputColor0": CIColor(red: 0, green: 0, blue: 0),
+            "inputPoint1": CIVector(x: 0, y: H - h + fade), "inputColor1": CIColor(red: 1, green: 1, blue: 1)])!.outputImage!
+            .cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        return b.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: base, kCIInputMaskImageKey: mask])
+    }
+
+    /// cartão com a palavra em letras grandes prateadas sobre fundo escuro
+    static func card(_ text: String, size: CGSize) -> CGImage? {
+        let word = text.uppercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+        guard !word.isEmpty, size.width > 10, size.height > 10 else { return nil }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        let para = NSMutableParagraphStyle(); para.alignment = .center
+        var fs = size.height * 0.46
+        var font = CaptionRenderer.uiFont("Anton", size: fs)
+        func attrs(_ f: UIFont, _ c: UIColor) -> [NSAttributedString.Key: Any] { [.font: f, .foregroundColor: c, .paragraphStyle: para, .kern: f.pointSize * 0.02] }
+        while (word as NSString).size(withAttributes: attrs(font, .white)).width > size.width * 0.9 && fs > 20 {
+            fs *= 0.92; font = CaptionRenderer.uiFont("Anton", size: fs)
+        }
+        let ts = (word as NSString).size(withAttributes: attrs(font, .white))
+        let rect = CGRect(x: 0, y: (size.height - ts.height) / 2, width: size.width, height: ts.height)
+        // letras com degradê prateado (texto desenhado e pintado só onde há letra)
+        let letters = UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; return f }()).image { ctx in
+            (word as NSString).draw(in: rect, withAttributes: attrs(font, .white))
+            let cg = ctx.cgContext
+            cg.setBlendMode(.sourceIn)
+            let cols = [UIColor(white: 1, alpha: 1), UIColor(white: 0.78, alpha: 1), UIColor(white: 0.52, alpha: 1), UIColor(white: 0.92, alpha: 1), UIColor(white: 0.6, alpha: 1)].map(\.cgColor) as CFArray
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols, locations: [0, 0.35, 0.5, 0.7, 1])!
+            cg.drawLinearGradient(g, start: CGPoint(x: 0, y: rect.minY), end: CGPoint(x: 0, y: rect.maxY), options: [])
+        }
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let cg = ctx.cgContext
+            let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(white: 0.17, alpha: 1).cgColor, UIColor(white: 0.02, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            cg.drawRadialGradient(bg, startCenter: c, startRadius: 0, endCenter: c, endRadius: max(size.width, size.height) * 0.75, options: .drawsAfterEndLocation)
+            // relevo: sombra escura embaixo e brilho em cima
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: size.height * 0.018), blur: size.height * 0.04, color: UIColor.black.withAlphaComponent(0.95).cgColor)
+            letters.draw(at: .zero)
+            cg.restoreGState()
+            cg.saveGState()
+            cg.setShadow(offset: .zero, blur: size.height * 0.05, color: UIColor.white.withAlphaComponent(0.25).cgColor)
+            letters.draw(at: .zero)
+            cg.restoreGState()
+        }
+        return img.cgImage
     }
 
     /// quadro de um clipe no instante t (saída), já recortado/ampliado para o tamanho final
@@ -74,7 +157,7 @@ final class FrameRenderer {
         let fx = c.focusX.map { ($0 * Double(W0) - cr.x) / cr.w } ?? 0.5
         let fy = c.focusY.map { ($0 * Double(H0) - cr.y) / cr.h }
         let x0 = max(0, min(iw - Double(W), iw * fx - Double(W) / 2))
-        let y0 = fy.map { max(0, min(ih - Double(H), ih * $0 - Double(H) * TimelineBuilder.faceYOut)) } ?? (ih - Double(H)) * 0.4
+        let y0 = fy.map { max(0, min(ih - Double(H), ih * $0 - Double(H) * tl.faceY)) } ?? (ih - Double(H)) * 0.4
         let sx = iw / cr.w, sy = ih / cr.h
         // origem do Core Image é embaixo: converte o recorte (feito com origem em cima)
         let tx = -cr.x * sx - x0
@@ -132,7 +215,7 @@ final class FrameRenderer {
         } else {
             img = black
         }
-        if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = b.composited(over: img) }
+        if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
         img = grade(img.composited(over: black))
         if let lg = logoImage, t >= (tl.title?.hideLogoUntil ?? -1) { img = lg.composited(over: img) }
         if let ov = captions.overlay(at: t) { img = ov.composited(over: img) }

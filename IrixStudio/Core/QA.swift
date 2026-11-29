@@ -284,10 +284,11 @@ enum QA {
         if !tl.broll.isEmpty {
             let auto = tl.broll.filter { !$0.manual }
             let cov = auto.reduce(0) { $0 + $1.outEnd - $1.outStart } / max(tl.duration, 0.1)
-            let lim = (Broll.coverage[plan.params.style] ?? 0.2) * 1.5
+            let rhythm = plan.params.brollRhythm == "palavra"
+            let lim = rhythm ? 0.8 : (Broll.coverage[plan.params.style] ?? 0.2) * 1.5
             let concl = plan.structure["conclusao"] ?? []
-            let badPos = auto.filter { $0.outStart < 3 || concl.contains($0.sentenceId ?? -1) || plan.highlightIds.contains($0.sentenceId ?? -1) }
-            let invalid = tl.broll.filter { !FileManager.default.fileExists(atPath: $0.file) }.count
+            let badPos = rhythm ? [] : auto.filter { $0.outStart < 3 || concl.contains($0.sentenceId ?? -1) || plan.highlightIds.contains($0.sentenceId ?? -1) }
+            let invalid = tl.broll.filter { $0.kind != "word" && !FileManager.default.fileExists(atPath: $0.file) }.count
             let minRel = auto.map(\.relevance).min() ?? 1
             checks.append(QACheck(name: "broll", criterion: "B-roll automático cobre <= \(Int(lim * 100))% do vídeo, fora do gancho (3 s), da conclusão e dos destaques; arquivos válidos",
                                   measured: "\(tl.broll.count) inserções (\(tl.broll.count - auto.count) suas), cobertura \(Int(cov * 100))%, fora de posição \(badPos.count), inválidos \(invalid)",
@@ -298,7 +299,7 @@ enum QA {
                                   measured: String(format: "%@: rosto %.0f%%, botões %.0f%%, legenda %.0f%%", lg.pos, lg.faceOverlap * 100, lg.uiOverlap * 100, lg.captionOverlap * 100),
                                   passed: lg.uiOverlap <= 0.01 && lg.faceOverlap <= 0.05 && lg.captionOverlap <= 0.05, detail: lg.reason))
         }
-        let autoSfx = tl.sfx.filter { $0.reason != "colocado por você" }
+        let autoSfx = tl.sfx.filter { $0.reason != "colocado por você" && !$0.reason.contains("ritmo") }
         if !autoSfx.isEmpty {
             let (pm, spacing) = SFXPlanner.limits(plan.params)
             let rate = Double(autoSfx.count) / max(tl.duration, 1) * 60

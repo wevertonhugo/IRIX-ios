@@ -215,6 +215,15 @@ struct EditorOptions: View {
                 }.pickerStyle(.segmented)
                 Stepper("Intensidade: \(studio.params.intensity)", value: p.intensity, in: -2...2)
                 Stepper("Ritmo de cortes: \(studio.params.cutDensity)", value: p.cutDensity, in: -2...2)
+                Button {
+                    var q = studio.params
+                    q.style = "B"; q.broll = "on"; q.brollLayout = "topo"; q.brollRhythm = "palavra"; q.brollCards = true
+                    q.captions = true; q.captionStyle = "minima"; q.sfx = "on"; q.sfxPack = "viral"
+                    if q.hookMode == "off" { q.hookMode = "teaser" }
+                    studio.params = q
+                } label: { Label("Estilo viral: imagens no topo a cada palavra", systemImage: "sparkles").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent)
+                Text("Liga de uma vez: B-roll em faixa no topo com degradê, uma imagem por palavra-chave com cartões de palavra 3D, legenda mínima em minúsculas e efeitos virais. Depois toque em criar a versão.").font(.caption2).foregroundStyle(.secondary)
             }
             group("Formato e duração") {
                 Picker("Formato", selection: p.aspect) { ForEach(Aspect.allCases) { Text($0.label).tag($0) } }
@@ -280,7 +289,7 @@ struct EditorOptions: View {
                 Toggle("Legendas", isOn: p.captions)
                 if studio.params.captions {
                     Picker("Estilo", selection: p.captionStyle) {
-                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante")
+                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima (minúsculas)").tag("minima"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante")
                     }
                     Picker("Fonte", selection: p.captionFont) { Text("Do estilo").tag(""); ForEach(CaptionRenderer.fontNames, id: \.self) { Text($0).tag($0) } }
                     Picker("Destaque", selection: p.captionHighlight) {

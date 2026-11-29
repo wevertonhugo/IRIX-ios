@@ -155,6 +155,9 @@ struct EditParams: Codable {
     // B-roll e mídias
     var broll = "auto"                      // auto | on | off
     var brollAmount = 0                     // -1 menos | 0 | +1 mais
+    var brollLayout = "full"                // full (tela toda) | topo (faixa em cima com degradê; você continua aparecendo)
+    var brollRhythm = "frase"               // frase (uma cena por frase) | palavra (uma imagem por palavra-chave, troca rápida)
+    var brollCards = false                  // cartões com a palavra em letras 3D antes da imagem
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
@@ -181,7 +184,8 @@ struct ManualBroll: Codable, Equatable {
 struct BrollItem: Codable {
     var file: String
     var srcIn: Double = 0
-    var kind = "video"                      // video | image
+    var kind = "video"                      // video | image | word (cartão com a palavra)
+    var text: String? = nil                 // palavra do cartão
     var candKey: String? = nil
     var outStart: Double
     var outEnd: Double
@@ -329,6 +333,9 @@ struct Timeline: Codable {
     var clips: [Clip]
     var captions: [CaptionEvent] = []
     var captionStyle = "karaoke"
+    var brollLayout = "full"
+    var brollBand = 0.42                    // altura da faixa de B-roll no topo (fração da altura)
+    var faceY = 0.42                        // altura do rosto no quadro quando há zoom
     var grade = Grade()
     var crop = CropRect(w: 0, h: 0, x: 0, y: 0)
     var audio = AudioSettings()

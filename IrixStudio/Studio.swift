@@ -216,7 +216,9 @@ final class Studio: ObservableObject {
                     setProgress("Lendo a galeria para B-roll", 0.42)
                     await PhotoLibrarySource.updateIndex(budget: 300)
                 }
-                tl.broll = await Broll.plan(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
+                tl.broll = p.brollRhythm == "palavra"
+                    ? await Broll.planWords(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
+                    : await Broll.plan(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
                 Broll.recordUsage(tl.broll, projectKey: projectKey)
             } else if p.broll == "on" {
                 notes.append("B-roll automático pedido, mas não há fonte: coloque a chave do Pixabay em Ajustes ou ligue o Openverse.")

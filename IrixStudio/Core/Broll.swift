@@ -367,6 +367,149 @@ enum Broll {
         return out
     }
 
+    // MARK: ritmo "palavra": uma imagem por palavra-chave, trocando rápido (como os vídeos virais)
+
+    static let verbEndings = ["ando", "endo", "indo", "ava", "avam", "aram", "eram", "iram", "amos", "emos", "imos", "ei", "ou", "ia", "iam", "asse", "esse", "isse", "ar", "er", "ir", "ado", "ido", "ará", "erá", "irá"]
+    static let notVisual: Set<String> = ["coisa", "coisas", "pessoa", "pessoas", "gente", "forma", "jeito", "parte", "vezes", "tempo", "hoje", "agora", "ainda", "sempre",
+                                         "nunca", "muito", "muita", "muitos", "pouco", "tudo", "nada", "algo", "alguma", "algum", "outro", "outra", "mesmo", "mesma",
+                                         "porque", "então", "entao", "quando", "onde", "aqui", "assim", "também", "tambem", "depois", "antes", "cara", "galera", "pessoal",
+                                         "vídeo", "video", "vídeos", "videos", "conteúdo", "conteudo", "tipo", "verdade", "certo", "exemplo", "momento", "maneira", "nesse", "nessa",
+                                         "desse", "dessa", "esse", "essa", "isso", "isto", "aquele", "aquela", "sobre", "porém", "porem", "talvez", "bem", "melhor", "pior", "grande"]
+
+    struct WordSlot { var i: Int; var t: Double; var end: Double; var word: String; var concept: BrollConcept?; var score: Double }
+
+    /// escolhe as palavras que viram imagem: concretas, de conteúdo, espaçadas
+    static func wordSlots(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline) -> [WordSlot] {
+        let p = plan.params
+        let removed = TimelineBuilder.removedWordSet(plan)
+        var seq: [(i: Int, t: Double, e: Double)] = []
+        for (c, o) in zip(tl.clips, tl.clipOutStarts()) {
+            for i in TimelineBuilder.wordsInClip(tr, c, removed) { seq.append((i, o + tr.words[i].start - c.srcIn, o + tr.words[i].end - c.srcIn)) }
+        }
+        let kw = Set(an.keywords.map { TextUtil.stripAccents(TextUtil.norm($0)) })
+        var cands: [WordSlot] = []
+        for (k, s) in seq.enumerated() {
+            let raw = tr.words[s.i].text.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+            let n = TextUtil.norm(raw), sn = TextUtil.stripAccents(n)
+            guard sn.count >= 4, !TextUtil.stopwords.contains(n), !TextUtil.stopwords.contains(sn), !TextUtil.fillersAlways.contains(n), !notVisual.contains(n), !notVisual.contains(sn) else { continue }
+            let con = BrollConcepts.conceptFor(sn)
+            var sc = 0.0
+            if con != nil { sc += 3 }
+            if kw.contains(sn) { sc += 2 }
+            let verbish = verbEndings.contains { sn.hasSuffix(TextUtil.stripAccents($0)) } || sn.hasSuffix("mente")
+            if !verbish { sc += 1.2 } else if sc == 0 { continue }
+            if k > 0, raw.first?.isUppercase == true, !tr.words[seq[k - 1].i].text.hasSuffix(".") { sc += 1 }   // nome próprio
+            sc += min(0.8, Double(sn.count) / 12)
+            if s.t < 0.35 || s.t > tl.duration - 0.7 { continue }
+            cands.append(WordSlot(i: s.i, t: s.t, end: s.e, word: raw, concept: con, score: sc))
+        }
+        let gap = p.brollAmount > 0 ? 0.75 : p.brollAmount < 0 ? 1.4 : 0.95
+        var chosen: [WordSlot] = []
+        for c in cands.sorted(by: { $0.score > $1.score }) {
+            if chosen.contains(where: { abs($0.t - c.t) < gap }) { continue }
+            if chosen.contains(where: { TextUtil.stripAccents(TextUtil.norm($0.word)) == TextUtil.stripAccents(TextUtil.norm(c.word)) && abs($0.t - c.t) < 8 }) { continue }
+            chosen.append(c)
+        }
+        let maxCover = (0.6 + 0.15 * Double(max(-1, min(1, p.brollAmount)))) * tl.duration
+        var out: [WordSlot] = [], covered = 0.0
+        let sorted = chosen.sorted { $0.t < $1.t }
+        for (k, c) in sorted.enumerated() {
+            let start = max(0, c.t - 0.06)
+            let next = k + 1 < sorted.count ? sorted[k + 1].t - 0.06 : tl.duration - 0.3
+            let end = min(start + 1.7, next)
+            guard end - start >= 0.45 else { continue }
+            if covered + (end - start) > maxCover { continue }
+            covered += end - start
+            var w = c; w.t = start; w.end = end
+            out.append(w)
+        }
+        return out
+    }
+
+    static func llmWordQueries(_ slots: [WordSlot], _ tr: Transcript, llm: LLMClient) async throws -> [Int: String] {
+        let sys = "Você escolhe imagens de apoio que aparecem enquanto a pessoa fala uma palavra. Para cada palavra (com um pedaço da frase), dê uma busca curta EM INGLÊS para banco de vídeos que mostre essa palavra de forma literal e visual. Se a palavra não for visual, use null. Responda {\"q\": {\"<id>\": \"busca\" ou null}}."
+        var items: [String: String] = [:]
+        for (k, s) in slots.enumerated() {
+            let a = max(0, s.i - 5), b = min(tr.words.count - 1, s.i + 5)
+            items[String(k)] = "\(s.word) | \(tr.words[a...b].map(\.text).joined(separator: " "))"
+        }
+        let user = String(data: try JSONSerialization.data(withJSONObject: items), encoding: .utf8) ?? ""
+        let out = try await llm.completeJSON(system: sys, user: user)
+        var res: [Int: String] = [:]
+        for (k, v) in (out["q"] as? [String: Any]) ?? [:] { if let id = Int(k), let q = v as? String, !q.isEmpty { res[id] = String(q.prefix(60)) } }
+        return res
+    }
+
+    static func planWords(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, sources: [BrollSource], llm: LLMClient?, projectKey: String, log: inout [String]) async -> [BrollItem] {
+        let p = plan.params
+        if p.broll == "off" { return [] }
+        let slots = wordSlots(tr, an, plan, tl)
+        var llmQ: [Int: String] = [:]
+        if let llm, !slots.isEmpty {
+            do { llmQ = try await llmWordQueries(slots, tr, llm: llm) } catch { log.append("B-roll: IA indisponível para as palavras; usando dicionário e busca em português.") }
+        }
+        let history = loadHistory()
+        let vertical = tl.height > tl.width
+        var usedIds = Set<String>(), dead = Set<String>(), out: [BrollItem] = []
+        var found = 0, cardsOnly = 0
+        for (k, s) in slots.enumerated() {
+            let dur = s.end - s.t
+            var tries: [(String, String, Set<String>)] = []
+            if let q = llmQ[k] { tries.append((q, "en", Set(q.lowercased().split(separator: " ").map(String.init)))) }
+            if let con = s.concept { tries += con.queries.prefix(2).map { ($0, "en", con.tags) } }
+            let stem = String(TextUtil.stripAccents(TextUtil.norm(s.word)).prefix(5))
+            tries.append((TextUtil.norm(s.word), "pt", [stem]))
+            var best: (Double, BrollCandidate, BrollSource, String)? = nil
+            for (q, lang, exp) in tries {
+                for src in sources where !dead.contains(src.name) {
+                    if lang == "pt" && !(src is PixabaySource || src is LocalLibrarySource || src is PhotoLibrarySource) { continue }   // só o Pixabay entende português
+                    let res: [BrollCandidate]
+                    do { res = try await src.search(q, lang: lang).filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.3) } }
+                    catch { dead.insert(src.name); log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(80))))"); continue }
+                    for (rank, c) in res.prefix(20).enumerated() {
+                        var rel: Double
+                        if lang == "pt" {
+                            let toks = BrollConcepts.tagTokens(c.tags).map { TextUtil.stripAccents($0) }
+                            rel = toks.contains { $0.hasPrefix(stem) || stem.hasPrefix(String($0.prefix(5))) && $0.count >= 4 } ? 0.9 : (rank < 3 ? 0.55 : 0)
+                        } else { rel = BrollConcepts.relevance(c.tags, exp, q) }
+                        if rel < 0.5 { continue }
+                        let jit = hashFrac("\(projectKey)|w\(s.i)|\(c.provider)\(c.id)|\(p.brollSeed)") * 0.08
+                        var sc = candidateScore(c, rel: rel, vertical: vertical, durNeeded: dur, history: history, projectKey: projectKey, jitter: jit)
+                        if src is LocalLibrarySource { sc += 0.3 }
+                        if src is PhotoLibrarySource { sc += 0.2 }
+                        if c.kind == "video" { sc += 0.05 }
+                        if best == nil || sc > best!.0 { best = (sc, c, src, q) }
+                    }
+                    if let b = best, b.0 >= 0.8 { break }
+                }
+                if best != nil { break }
+            }
+            let cardDur = p.brollCards ? (best == nil ? min(dur, 0.9) : (dur >= 0.85 ? min(0.42, dur * 0.4) : 0)) : 0
+            if cardDur > 0.2 {
+                out.append(BrollItem(file: "", kind: "word", text: s.word, outStart: (s.t * 1000).rounded() / 1000, outEnd: ((s.t + cardDur) * 1000).rounded() / 1000,
+                                     query: s.word.uppercased(), concept: s.concept?.name, provider: "IRIX", credit: "", page: "", relevance: 1))
+                if best == nil { cardsOnly += 1 }
+            }
+            guard let (sc, c, src, q) = best else { continue }
+            let path: String
+            do {
+                var pth = c.path ?? ""
+                if pth.isEmpty { pth = try await src.fetch(c) }
+                if c.kind == "image" { pth = prepareImage(pth) }
+                path = pth
+            } catch { log.append("B-roll: falha ao baixar \"\(s.word)\""); continue }
+            usedIds.insert(c.id)
+            let a = s.t + cardDur
+            var srcIn = 0.0
+            if c.duration > dur + 1.2 { srcIn = ((0.3 + hashFrac("\(projectKey)|w\(s.i)") * max(0, c.duration - dur - 1.2)) * 100).rounded() / 100 }
+            out.append(BrollItem(file: path, srcIn: srcIn, kind: c.kind, candKey: "\(c.provider):\(c.id)", outStart: (a * 1000).rounded() / 1000, outEnd: (s.end * 1000).rounded() / 1000,
+                                 query: q, concept: s.concept?.name ?? s.word, provider: c.provider, credit: c.credit, page: c.page, relevance: 1, score: (sc * 100).rounded() / 100, tags: String(c.tags.prefix(120))))
+            found += 1
+        }
+        log.append("B-roll por palavra: \(slots.count) palavras-chave, \(found) com imagem\(cardsOnly > 0 ? ", \(cardsOnly) só com o cartão da palavra" : "").")
+        return out
+    }
+
     /// foto do celular (inclusive HEIC) → JPEG girado conforme o EXIF, no máximo 2600 px
     static func prepareImage(_ path: String) -> String {
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)

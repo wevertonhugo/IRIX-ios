@@ -140,6 +140,10 @@ struct MediaOptions: View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("B-roll automático", selection: $studio.params.broll) { Text("Automático").tag("auto"); Text("Ligado").tag("on"); Text("Desligado").tag("off") }.pickerStyle(.segmented)
             Stepper("Quantidade de B-roll: \(["menos", "normal", "mais"][studio.params.brollAmount + 1])", value: $studio.params.brollAmount, in: -1...1)
+            Picker("Onde aparece", selection: $studio.params.brollLayout) { Text("Tela toda").tag("full"); Text("Faixa no topo").tag("topo") }.pickerStyle(.segmented)
+            Picker("Ritmo", selection: $studio.params.brollRhythm) { Text("Uma por frase").tag("frase"); Text("Uma por palavra").tag("palavra") }.pickerStyle(.segmented)
+            Toggle("Cartões com a palavra (letras 3D antes da imagem)", isOn: $studio.params.brollCards)
+            Text("Faixa no topo: a imagem ocupa a parte de cima e se desfaz em degradê sobre você, que continua aparecendo. Uma por palavra: cada palavra importante que você fala vira uma imagem rápida.").font(.caption2).foregroundStyle(.secondary)
             if Broll.sources(studio.settings).isEmpty { Text("Sem banco de imagens: ligue o Openverse ou coloque a chave do Pixabay em Ajustes (⚙︎).").font(.caption2).foregroundStyle(.orange) }
             PhotosPicker(selection: $extra, maxSelectionCount: 30, matching: .any(of: [.images, .videos])) {
                 Label("＋ Mídias extras (o IRIX escolhe onde entram)", systemImage: "square.stack.3d.up")

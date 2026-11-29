@@ -167,7 +167,17 @@ enum SFXPlanner {
             if let t = firstOut[sid] { cands.append((2, max(0, t - 0.04), style == "B" || viral ? "pop" : "tick", "início de item da lista")) }
         }
         // B-roll: sopro na entrada do vídeo, obturador na foto
-        for b in tl.broll { cands.append((3, max(0, b.outStart - 0.12), b.kind == "image" ? "camera" : "swoosh", "entrada do B-roll")) }
+        if p.brollRhythm == "palavra" {
+            // ritmo rápido: um sopro curto a cada imagem que entra (fora da conta de densidade)
+            var lastT = -1.0
+            for (k, b) in tl.broll.enumerated() where b.outStart - lastT >= 0.45 && b.outStart > 0.2 && !p.sfxSkip.contains(where: { abs($0 - b.outStart) < 0.3 }) {
+                let kind = b.kind == "word" ? "impact" : (b.kind == "image" && k % 3 == 2 ? "camera" : "swoosh")
+                chosen.append(SfxEvent(t: ((max(0, b.outStart - 0.06)) * 1000).rounded() / 1000, kind: kind, gainDb: ((p.sfxLevelDb + baseGain[kind]! - 3) * 10).rounded() / 10, reason: "entrada de imagem (ritmo por palavra)"))
+                lastT = b.outStart
+            }
+        } else {
+            for b in tl.broll { cands.append((3, max(0, b.outStart - 0.12), b.kind == "image" ? "camera" : "swoosh", "entrada do B-roll")) }
+        }
         // palavras que pedem efeito (pacote viral)
         if viral {
             for sid in plan.order {
@@ -187,11 +197,12 @@ enum SFXPlanner {
             else if (style == "B" || viral) && c.zoomStart > 1.1 && c.label != "split" { cands.append((5, o, k % 3 == 0 && viral ? "glitch" : "swoosh", "corte com zoom")) }
         }
         let limit = max(1, Int(Double(perMin) * max(tl.duration, 1) / 60 + 0.5)) + chosen.count
+        let rhythm = Set(chosen.filter { $0.reason.contains("ritmo") }.map(\.t))
         var used: [String: Int] = [:]
         for (_, t, kind, why) in cands.sorted(by: { ($0.0, $0.1) < ($1.0, $1.1) }) {
             if (t < 0.8 && kind != "impact") || t > tl.duration - 0.3 { continue }
             if p.sfxSkip.contains(where: { abs($0 - t) < 0.3 }) { continue }
-            if chosen.contains(where: { abs(t - $0.t) < ($0.reason == "colocado por você" ? 0.4 : spacing) }) { continue }
+            if chosen.contains(where: { abs(t - $0.t) < ($0.reason == "colocado por você" || rhythm.contains($0.t) ? 0.4 : spacing) }) { continue }
             if ["vineboom", "cash", "scratch", "notify", "glitch"].contains(kind) && used[kind, default: 0] >= 3 { continue }   // não cansar
             if chosen.count >= limit { break }
             used[kind, default: 0] += 1
