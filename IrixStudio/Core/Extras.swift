@@ -62,7 +62,7 @@ enum LLMRefine {
         if let m = out["main_message"] as? String, !m.isEmpty { an.mainMessage = String(m.prefix(400)) }
         let hooks = an.sentences.indices.filter { an.sentences[$0].has("hook") }.sorted { an.sentences[$0].score > an.sentences[$1].score }
         for k in hooks.dropFirst() { an.sentences[k].tags.removeAll { $0 == "hook" } }
-        return (an, "heurística + IA (\(llm.model))")
+        return (an, "heurística + IA (\(LLMClient.lastUsed.components(separatedBy: " às").first ?? "IA"))")
     }
 }
 
