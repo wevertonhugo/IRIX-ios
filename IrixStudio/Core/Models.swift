@@ -158,6 +158,7 @@ struct EditParams: Codable {
     var brollLayout = "full"                // full (tela toda) | topo (faixa em cima com degradê; você continua aparecendo)
     var brollRhythm = "frase"               // frase (uma cena por frase) | palavra (uma imagem por palavra-chave, troca rápida)
     var brollCards = false                  // cartões com a palavra em letras 3D antes da imagem
+    var brollVersus = true                  // "X ou Y" vira comparação lado a lado
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
@@ -184,8 +185,9 @@ struct ManualBroll: Codable, Equatable {
 struct BrollItem: Codable {
     var file: String
     var srcIn: Double = 0
-    var kind = "video"                      // video | image | word (cartão com a palavra)
-    var text: String? = nil                 // palavra do cartão
+    var kind = "video"                      // video | image | word (cartão com a palavra) | versus (A ou B)
+    var text: String? = nil                 // palavra do cartão; no versus "A|B"
+    var file2: String? = nil                // segunda imagem do versus
     var candKey: String? = nil
     var outStart: Double
     var outEnd: Double

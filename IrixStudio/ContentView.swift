@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var showCaptions = false
     @State private var showCanvas = false
     @State private var showFull = false
+    @State private var showPost = false
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,7 @@ struct ContentView: View {
                         pickButton(title: "Escolher vídeo", primary: true)
                         Text("Grave o vídeo falando e escolha aqui. O IRIX transcreve, entende a fala, corta regravações e hesitações, encontra o gancho, segue o seu rosto, coloca legendas e trata o áudio.")
                             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        ProjectsList(studio: studio)
                     }
                     if studio.busy { processing }
                     if let v = studio.current, let player = studio.player, !studio.busy {
@@ -38,7 +40,10 @@ struct ContentView: View {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
-                        Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
+                        HStack(spacing: 10) {
+                            Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                            Button { studio.player?.pause(); showPost = true } label: { Label("Texto do post", systemImage: "text.quote").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                        }.font(.callout)
                         TimelineEditor(studio: studio, v: v)
                         ChatPanel(studio: studio)
                         BrollPanel(studio: studio, v: v)
@@ -64,6 +69,7 @@ struct ContentView: View {
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .fullScreenCover(isPresented: $showCanvas) { if let v = studio.current { PositionCanvas(studio: studio, v: v) } }
             .fullScreenCover(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
         }
@@ -84,6 +90,9 @@ struct ContentView: View {
                 Text("diretor criativo autônomo · v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if studio.sourceURL != nil && !studio.busy {
+                Button { studio.closeProject() } label: { Image(systemName: "square.grid.2x2").font(.title3) }.accessibilityLabel("Meus vídeos")
+            }
             Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3) }
         }
     }
@@ -209,6 +218,7 @@ struct EditorOptions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !studio.analysisNote.isEmpty { Text(studio.analysisNote).font(.caption).foregroundStyle(.secondary) }
+            group("Predefinições") { PresetsBar(studio: studio) }
             group("Estilo") {
                 Picker("Estilo", selection: p.style) {
                     Text("A Cinematográfica").tag("A"); Text("B Dinâmica").tag("B"); Text("C Natural").tag("C")

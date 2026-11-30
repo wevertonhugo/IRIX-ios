@@ -16,6 +16,8 @@ struct TimelineEditor: View {
     @State private var editingCaption: Int? = nil
     @State private var capText = ""
     @State private var hint = ""
+    @State private var altItem: AltItem? = nil
+    struct AltItem: Identifiable { let id = UUID(); let b: BrollItem }
     private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     var tl: Timeline { v.timeline }
@@ -64,6 +66,7 @@ struct TimelineEditor: View {
         .padding()
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
         .onReceive(timer) { _ in if let p = studio.player { playhead = max(0, p.currentTime().seconds) } }
+        .sheet(item: $altItem) { a in BrollAlternativesSheet(studio: studio, item: a.b) }
         .alert("Editar legenda", isPresented: Binding(get: { editingCaption != nil }, set: { if !$0 { editingCaption = nil } })) {
             TextField("Texto", text: $capText)
             Button("Salvar") { if let i = editingCaption { studio.editCaption(tl.captions[i], text: capText) }; editingCaption = nil }
@@ -154,6 +157,7 @@ struct TimelineEditor: View {
                 Button("Aparar início até o cursor") { trim(start: true) }
                 Button("Aparar fim a partir do cursor") { trim(start: false) }
                 if selected?.kind == "media" {
+                    Button("Trocar por outra imagem…") { if let sel = selected, tl.broll.indices.contains(sel.i) { altItem = AltItem(b: tl.broll[sel.i]) } }
                     Button("Mover mídia para o cursor") { moveMedia(toCursor: true, delta: 0) }
                     Button("Mídia 0,5 s mais longa") { moveMedia(toCursor: false, delta: 0.5) }
                     Button("Mídia 0,5 s mais curta") { moveMedia(toCursor: false, delta: -0.5) }

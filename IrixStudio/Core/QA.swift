@@ -4,7 +4,7 @@ import AVFoundation
 /// Porte de nexora/qa.py: o Revisor só usa critérios explícitos e mensuráveis.
 enum QAFix { case gamma(Double), shiftCaptions(Double), musicDb(Double) }
 
-struct QACheck: Identifiable {
+struct QACheck: Identifiable, Codable {
     var id: String { name }
     var name: String
     var criterion: String
@@ -12,6 +12,7 @@ struct QACheck: Identifiable {
     var passed: Bool
     var detail = ""
     var fix: QAFix? = nil
+    enum CodingKeys: String, CodingKey { case name, criterion, measured, passed, detail }
 }
 
 enum QA {
@@ -288,7 +289,7 @@ enum QA {
             let lim = rhythm ? 0.8 : (Broll.coverage[plan.params.style] ?? 0.2) * 1.5
             let concl = plan.structure["conclusao"] ?? []
             let badPos = rhythm ? [] : auto.filter { $0.outStart < 3 || concl.contains($0.sentenceId ?? -1) || plan.highlightIds.contains($0.sentenceId ?? -1) }
-            let invalid = tl.broll.filter { $0.kind != "word" && !FileManager.default.fileExists(atPath: $0.file) }.count
+            let invalid = tl.broll.filter { $0.kind != "word" && $0.kind != "versus" && !FileManager.default.fileExists(atPath: $0.file) }.count
             let minRel = auto.map(\.relevance).min() ?? 1
             checks.append(QACheck(name: "broll", criterion: "B-roll automático cobre <= \(Int(lim * 100))% do vídeo, fora do gancho (3 s), da conclusão e dos destaques; arquivos válidos",
                                   measured: "\(tl.broll.count) inserções (\(tl.broll.count - auto.count) suas), cobertura \(Int(cov * 100))%, fora de posição \(badPos.count), inválidos \(invalid)",

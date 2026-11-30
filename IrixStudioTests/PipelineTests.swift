@@ -304,4 +304,35 @@ final class PipelineTests: XCTestCase {
             print("FRAME_topo_\(name)_BEGIN" + UIImage(cgImage: img).jpegData(compressionQuality: 0.6)!.base64EncodedString() + "FRAME_END")
         }
     }
+
+    func testProjectsPresetsPostVersus() {
+        // opções antigas sem os campos novos continuam abrindo
+        let old = #"{"style":"B","captions":true}"#.data(using: .utf8)!
+        let p = EditParams.lenient(old)
+        XCTAssertEqual(p?.style, "B"); XCTAssertEqual(p?.brollLayout, "full")
+        var q = EditParams(); q.style = "A"; q.hookSid = 3; q.brollLayout = "topo"
+        Presets.save("teste", q)
+        XCTAssertEqual(Presets.params("teste")?.brollLayout, "topo")
+        XCTAssertNil(Presets.params("teste")?.hookSid)
+        Presets.delete("teste")
+        // projeto salvo e lido de volta
+        let tr = transcript(), an = analysis(tr)
+        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        let tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        let sp = SavedProject(id: "teste_proj", created: Date(), updated: Date(), title: "t", sourceFile: "original.mov", sourceDuration: tr.duration, transcript: tr, analysis: an,
+                              vision: nil, burnedText: false, analysisNote: "", params: try! JSONEncoder().encode(EditParams()),
+                              versions: [SavedVersion(id: "v1", label: "v1", file: "x.mp4", summary: "", decisions: plan.decisions, timeline: tl, params: try! JSONEncoder().encode(EditParams()),
+                                                      duration: tl.duration, notes: [], autoFixes: [], qa: [QACheck(name: "a", criterion: "b", measured: "c", passed: true)])])
+        ProjectStore.save(sp)
+        XCTAssertEqual(ProjectStore.load("teste_proj")?.versions.first?.timeline.clips.count, tl.clips.count)
+        XCTAssertTrue(ProjectStore.list().contains { $0.id == "teste_proj" })
+        ProjectStore.delete("teste_proj")
+        // texto do post
+        let v = VersionInfo(id: "v1", label: "", url: URL(fileURLWithPath: "/tmp/x.mp4"), summary: "", decisions: [], timeline: tl, plan: plan, params: EditParams(), duration: tl.duration, notes: [])
+        let post = PostText.heuristic(tr, an, v)
+        print("POST", post)
+        XCTAssertTrue(post.contains("#"))
+        // cartão A ou B
+        XCTAssertNotNil(FrameRenderer.versusCard("ChatGPT", "Claude", "", "", size: CGSize(width: 1080, height: 800)))
+    }
 }

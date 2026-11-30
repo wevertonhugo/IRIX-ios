@@ -61,6 +61,7 @@ struct BrollPanel: View {
     @State private var pick: PhotosPickerItem?
     @State private var query = ""
     @State private var dur = 3.0
+    @State private var swap: TimelineEditor.AltItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -68,16 +69,18 @@ struct BrollPanel: View {
             if v.timeline.broll.isEmpty { Text("Nenhum B-roll nesta versão.").font(.caption).foregroundStyle(.secondary) }
             ForEach(Array(v.timeline.broll.enumerated()), id: \.offset) { _, b in
                 HStack(alignment: .top) {
-                    Image(systemName: b.kind == "image" ? "photo" : "film").foregroundStyle(b.manual ? .yellow : irixAccent)
+                    Image(systemName: b.kind == "image" ? "photo" : b.kind == "word" ? "textformat" : b.kind == "versus" ? "rectangle.split.2x1" : "film").foregroundStyle(b.manual ? .yellow : irixAccent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(format: "%.1f–%.1fs · %@", b.outStart, b.outEnd, b.query)).font(.caption.weight(.semibold))
                         Text(b.manual ? (b.reason.isEmpty ? "sua mídia" : b.reason) : String(format: "%@ · %@ · relevância %.2f", b.concept ?? "", b.provider, b.relevance))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button { studio.removeBroll(b) } label: { Image(systemName: "trash") }.font(.caption)
+                    Button { swap = TimelineEditor.AltItem(b: b) } label: { Image(systemName: "arrow.triangle.2.circlepath") }.font(.caption).buttonStyle(.borderless)
+                    Button { studio.removeBroll(b) } label: { Image(systemName: "trash") }.font(.caption).buttonStyle(.borderless)
                 }
             }
+            .sheet(item: $swap) { a in BrollAlternativesSheet(studio: studio, item: a.b) }
             Divider()
             Text("Inserir no ponto pausado do vídeo").font(.caption.weight(.semibold))
             Stepper(String(format: "Duração: %.1f s", dur), value: $dur, in: 1...8, step: 0.5).font(.callout)
@@ -143,6 +146,7 @@ struct MediaOptions: View {
             Picker("Onde aparece", selection: $studio.params.brollLayout) { Text("Tela toda").tag("full"); Text("Faixa no topo").tag("topo") }.pickerStyle(.segmented)
             Picker("Ritmo", selection: $studio.params.brollRhythm) { Text("Uma por frase").tag("frase"); Text("Uma por palavra").tag("palavra") }.pickerStyle(.segmented)
             Toggle("Cartões com a palavra (letras 3D antes da imagem)", isOn: $studio.params.brollCards)
+            Toggle("Comparação \"A ou B\" quando você fala \"isso ou aquilo\"", isOn: $studio.params.brollVersus)
             Text("Faixa no topo: a imagem ocupa a parte de cima e se desfaz em degradê sobre você, que continua aparecendo. Uma por palavra: cada palavra importante que você fala vira uma imagem rápida.").font(.caption2).foregroundStyle(.secondary)
             if Broll.sources(studio.settings).isEmpty { Text("Sem banco de imagens: ligue o Openverse ou coloque a chave do Pixabay em Ajustes (⚙︎).").font(.caption2).foregroundStyle(.orange) }
             PhotosPicker(selection: $extra, maxSelectionCount: 30, matching: .any(of: [.images, .videos])) {

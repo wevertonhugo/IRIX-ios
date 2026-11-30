@@ -1,0 +1,163 @@
+import SwiftUI
+import AVKit
+
+/// "Meus vídeos": projetos guardados no iPhone
+struct ProjectsList: View {
+    @ObservedObject var studio: Studio
+    @State private var confirmDelete: String?
+    var body: some View {
+        if !studio.projects.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Meus vídeos").font(.headline)
+                ForEach(studio.projects) { p in
+                    HStack(spacing: 12) {
+                        Group {
+                            if let ui = UIImage(contentsOfFile: p.thumb.path) { Image(uiImage: ui).resizable().scaledToFill() }
+                            else { Color.white.opacity(0.08).overlay(Image(systemName: "film").foregroundStyle(.secondary)) }
+                        }
+                        .frame(width: 54, height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(p.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text("\(p.versions) versão(ões) · \(String(format: "%.0f s", p.duration)) · \(p.updated.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) { confirmDelete = p.id } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { Task { await studio.openProject(p.id) } }
+                    .padding(8)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                }
+                Text("Os vídeos ficam guardados no iPhone, com todas as versões. Toque para continuar editando.").font(.caption2).foregroundStyle(.secondary)
+            }
+            .confirmationDialog("Apagar este projeto e todas as versões dele?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
+                Button("Apagar", role: .destructive) { if let id = confirmDelete { studio.deleteProject(id) }; confirmDelete = nil }
+            } message: { Text("O que você já salvou nas Fotos continua lá.") }
+        }
+    }
+}
+
+/// predefinições: aplicar, salvar as opções atuais, apagar
+struct PresetsBar: View {
+    @ObservedObject var studio: Studio
+    @State private var naming = false
+    @State private var name = ""
+    @State private var applied = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(studio.presets) { pr in
+                        Button { studio.applyPreset(pr.name); applied = pr.name } label: {
+                            Text(pr.name).font(.callout.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(applied == pr.name ? irixAccent : Color.white.opacity(0.1), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { Button("Apagar \"\(pr.name)\"", role: .destructive) { studio.deletePreset(pr.name) } }
+                    }
+                    Button { name = ""; naming = true } label: { Label("Salvar atuais", systemImage: "plus").font(.callout) }.buttonStyle(.bordered)
+                }
+            }
+            Text(studio.presets.isEmpty ? "Ajuste as opções e toque em Salvar atuais para criar uma predefinição (ex.: \"Reels pessoal\", \"Reels gestão\"). As últimas escolhas já ficam lembradas." :
+                    "Toque para aplicar. Segure para apagar. As últimas escolhas ficam lembradas quando você abre o app.").font(.caption2).foregroundStyle(.secondary)
+        }
+        .alert("Nome da predefinição", isPresented: $naming) {
+            TextField("Ex.: Reels pessoal", text: $name)
+            Button("Salvar") { studio.savePreset(name); applied = name.trimmingCharacters(in: .whitespaces) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { Text("Guarda estilo, legendas, cortes, cor, áudio, B-roll, logo, trilha e efeitos.") }
+    }
+}
+
+/// texto pronto para o post
+struct PostTextSheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var loading = false
+    @State private var copied = false
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                if loading { ProgressView("Escrevendo…").padding() }
+                TextEditor(text: $text).font(.callout).scrollContentBackground(.hidden).padding(8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                HStack {
+                    Button { UIPasteboard.general.string = text; copied = true } label: { Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                    ShareLink(item: text) { Label("Enviar", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                }
+                if studio.settings.llm != nil {
+                    Button("Escrever de novo com IA") { Task { await make(ai: true) } }.font(.callout).disabled(loading)
+                }
+                Text("Você pode editar o texto acima antes de copiar. Os créditos das imagens e da trilha já vão no final.").font(.caption2).foregroundStyle(.secondary)
+            }
+            .padding()
+            .navigationTitle("Texto do post")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .task { if text.isEmpty { await make(ai: studio.settings.llm != nil) } }
+        }
+    }
+    private func make(ai: Bool) async { loading = true; copied = false; text = await studio.postText(useAI: ai); loading = false }
+}
+
+/// opções para trocar um B-roll
+struct BrollAlternativesSheet: View {
+    @ObservedObject var studio: Studio
+    let item: BrollItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var options: [(BrollCandidate, BrollSource)] = []
+    @State private var loading = true
+    @State private var applying: String?
+    @State private var previewing: AVPlayer?
+    let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Trecho de \(String(format: "%.1f", item.outStart)) s: \"\(item.text ?? item.query)\"").font(.callout)
+                    if loading { HStack { ProgressView(); Text("Buscando opções…") } }
+                    if !loading && options.isEmpty { Text("Não achei outras opções para esse trecho. Tente pelo B-roll → Inserir com uma busca sua.").font(.caption).foregroundStyle(.orange) }
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        ForEach(options.indices, id: \.self) { k in
+                            let c = options[k].0
+                            Button { Task { await pick(k) } } label: {
+                                ZStack(alignment: .bottomLeading) {
+                                    AsyncImage(url: URL(string: c.thumb)) { img in img.resizable().scaledToFill() } placeholder: {
+                                        Color.white.opacity(0.08).overlay(Image(systemName: c.kind == "image" ? "photo" : "film").foregroundStyle(.secondary))
+                                    }
+                                    .frame(height: 150).frame(maxWidth: .infinity).clipped()
+                                    Text("\(c.provider)\(c.kind == "video" ? " · vídeo" : "")").font(.caption2.weight(.semibold)).padding(4).background(.black.opacity(0.55))
+                                    if applying == "\(c.provider):\(c.id)" { Color.black.opacity(0.5); ProgressView() }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(applying != nil)
+                        }
+                    }
+                    Text("Toque numa opção para usar. A troca é aplicada sozinha em seguida.").font(.caption2).foregroundStyle(.secondary)
+                }
+                .padding()
+            }
+            .navigationTitle("Trocar imagem")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .task {
+                var ex = Set<String>()
+                if let k = item.candKey { ex.insert(k) }
+                options = await Broll.alternatives(item, sources: Broll.sources(studio.settings), exclude: ex)
+                loading = false
+            }
+        }
+    }
+    private func pick(_ k: Int) async {
+        let (c, src) = options[k]
+        applying = "\(c.provider):\(c.id)"
+        let ok = await studio.replaceBroll(item, with: c, from: src)
+        applying = nil
+        if ok { dismiss() }
+    }
+}

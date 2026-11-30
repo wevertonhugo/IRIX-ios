@@ -54,11 +54,15 @@ final class FrameRenderer {
     /// imagem bruta do B-roll j (cartão, foto ou quadro do vídeo)
     func brollSource(_ j: Int, _ buf: CVPixelBuffer?, w: CGFloat, h: CGFloat) -> CIImage? {
         let b = tl.broll[j]
-        if b.kind == "word" || b.kind == "image" {
+        if b.kind == "word" || b.kind == "image" || b.kind == "versus" {
             lock.lock(); defer { lock.unlock() }
             if let s = stills[j] { return s }
             var im: CIImage? = nil
             if b.kind == "word" { im = Self.card(b.text ?? b.query, size: CGSize(width: w, height: h)).map { CIImage(cgImage: $0) } }
+            else if b.kind == "versus" {
+                let parts = (b.text ?? "A|B").components(separatedBy: "|")
+                im = Self.versusCard(parts.first ?? "", parts.count > 1 ? parts[1] : "", b.file, b.file2 ?? "", size: CGSize(width: w, height: h)).map { CIImage(cgImage: $0) }
+            }
             else { im = CIImage(contentsOf: URL(fileURLWithPath: b.file), options: [.applyOrientationProperty: true]) }
             if let im { stills = [j: im] }
             return im
@@ -75,12 +79,12 @@ final class FrameRenderer {
         guard let src = brollSource(j, buf, w: w, h: h) else { return nil }
         let since = t - b.outStart
         let p = max(0, min(1, since / max(0.1, b.outEnd - b.outStart)))
-        var zoom: CGFloat = b.kind == "video" ? 1 : CGFloat(1 + (b.kind == "word" ? 0.05 : 0.08) * p)
+        var zoom: CGFloat = b.kind == "video" ? 1 : CGFloat(1 + (b.kind == "word" || b.kind == "versus" ? 0.04 : 0.08) * p)
         // entrada rápida: começa ampliado e borrado e assenta (como nos vídeos virais)
-        let entry = topo || b.kind == "word" ? 0.16 : 0
+        let entry = topo || b.kind == "word" || b.kind == "versus" ? 0.16 : 0
         if since < entry { zoom *= CGFloat(1 + 0.2 * (1 - since / entry)) }
         var img = fillRect(src, w: w, h: h, zoom: zoom)
-        if since < 0.12 && (topo || b.kind == "word") {
+        if since < 0.12 && (topo || b.kind == "word" || b.kind == "versus") {
             img = img.clampedToExtent().applyingFilter("CIMotionBlur", parameters: ["inputRadius": 34 * (1 - since / 0.12), "inputAngle": Double.pi / 2])
                 .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
         }
@@ -98,6 +102,59 @@ final class FrameRenderer {
             "inputPoint1": CIVector(x: 0, y: H - h + fade), "inputColor1": CIColor(red: 1, green: 1, blue: 1)])!.outputImage!
             .cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         return b.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: base, kCIInputMaskImageKey: mask])
+    }
+
+    /// "A ou B": duas imagens lado a lado em painéis com borda de luz, nomes embaixo e "ou" no meio
+    static func versusCard(_ a: String, _ b: String, _ fa: String, _ fb: String, size: CGSize) -> CGImage? {
+        guard size.width > 10, size.height > 10 else { return nil }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let cg = ctx.cgContext
+            let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(white: 0.14, alpha: 1).cgColor, UIColor(white: 0.02, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            cg.drawRadialGradient(bg, startCenter: c, startRadius: 0, endCenter: c, endRadius: max(size.width, size.height) * 0.75, options: .drawsAfterEndLocation)
+            let pad = size.width * 0.05, gap = size.width * 0.16
+            let pw = (size.width - 2 * pad - gap) / 2, ph = min(size.height * 0.78, pw * 1.35)
+            let py = (size.height - ph) / 2
+            let glow = [UIColor(red: 0.2, green: 1, blue: 0.7, alpha: 1), UIColor(red: 1, green: 0.35, blue: 0.2, alpha: 1)]
+            for (k, (word, file)) in [(a, fa), (b, fb)].enumerated() {
+                let r = CGRect(x: pad + CGFloat(k) * (pw + gap), y: py, width: pw, height: ph)
+                let path = UIBezierPath(roundedRect: r, cornerRadius: pw * 0.08)
+                cg.saveGState()
+                cg.setShadow(offset: .zero, blur: pw * 0.12, color: glow[k].withAlphaComponent(0.8).cgColor)
+                UIColor(white: 0.08, alpha: 1).setFill(); path.fill()
+                cg.restoreGState()
+                cg.saveGState(); path.addClip()
+                if !file.isEmpty, let ui = UIImage(contentsOfFile: file) {
+                    let s = max(r.width / ui.size.width, r.height / ui.size.height)
+                    let dw = ui.size.width * s, dh = ui.size.height * s
+                    ui.draw(in: CGRect(x: r.midX - dw / 2, y: r.midY - dh / 2, width: dw, height: dh))
+                    let shade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.75).cgColor] as CFArray, locations: [0.45, 1])!
+                    cg.drawLinearGradient(shade, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [])
+                }
+                cg.restoreGState()
+                glow[k].withAlphaComponent(0.9).setStroke(); path.lineWidth = max(2, pw * 0.012); path.stroke()
+                // nome
+                let para = NSMutableParagraphStyle(); para.alignment = .center
+                var fs = ph * 0.14
+                var font = CaptionRenderer.uiFont("Anton", size: fs)
+                let txt = word.uppercased()
+                while (txt as NSString).size(withAttributes: [.font: font]).width > pw * 0.9 && fs > 12 { fs *= 0.9; font = CaptionRenderer.uiFont("Anton", size: fs) }
+                let th = (txt as NSString).size(withAttributes: [.font: font]).height
+                let tr = CGRect(x: r.minX, y: file.isEmpty ? r.midY - th / 2 : r.maxY - th - ph * 0.05, width: pw, height: th)
+                cg.saveGState(); cg.setShadow(offset: CGSize(width: 0, height: 2), blur: 6, color: UIColor.black.cgColor)
+                (txt as NSString).draw(in: tr, withAttributes: [.font: font, .foregroundColor: UIColor.white, .paragraphStyle: para])
+                cg.restoreGState()
+            }
+            // "ou" no meio
+            let ou = "ou" as NSString
+            let of = CaptionRenderer.uiFont("Inter Black", size: gap * 0.62)
+            let os = ou.size(withAttributes: [.font: of])
+            cg.saveGState(); cg.setShadow(offset: .zero, blur: 12, color: UIColor.white.withAlphaComponent(0.5).cgColor)
+            ou.draw(at: CGPoint(x: size.width / 2 - os.width / 2, y: size.height / 2 - os.height / 2), withAttributes: [.font: of, .foregroundColor: UIColor(white: 0.85, alpha: 1)])
+            cg.restoreGState()
+        }
+        return img.cgImage
     }
 
     /// cartão com a palavra em letras grandes prateadas sobre fundo escuro

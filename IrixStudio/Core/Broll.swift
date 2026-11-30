@@ -20,6 +20,7 @@ struct BrollCandidate {
     var kind = "video"
     var popularity = 0.0
     var extra = ""
+    var thumb = ""
 }
 
 protocol BrollSource {
@@ -88,7 +89,8 @@ struct PixabaySource: BrollSource {
             out.append(BrollCandidate(provider: "Pixabay", id: "\(h["id"] ?? "")", url: v["url"] as? String, path: nil, width: v["width"] as? Int ?? 0,
                                       height: v["height"] as? Int ?? 0, duration: (h["duration"] as? NSNumber)?.doubleValue ?? 0,
                                       credit: "\(h["user"] ?? "autor") / Pixabay", page: h["pageURL"] as? String ?? "https://pixabay.com",
-                                      tags: h["tags"] as? String ?? "", popularity: min(1, log10(1 + likes + dls / 20) / 3.5)))
+                                      tags: h["tags"] as? String ?? "", popularity: min(1, log10(1 + likes + dls / 20) / 3.5),
+                                      thumb: (vids["small"]?["thumbnail"] as? String) ?? (v["thumbnail"] as? String) ?? ""))
         }
         return out
     }
@@ -117,7 +119,7 @@ struct PexelsSource: BrollSource {
             let slug = url.replacingOccurrences(of: #"^https?://[^/]+/video/|-\d+/?$"#, with: "", options: .regularExpression).replacingOccurrences(of: "-", with: " ")
             out.append(BrollCandidate(provider: "Pexels", id: "\(v["id"] ?? "")", url: f["link"] as? String, path: nil, width: f["width"] as? Int ?? 0, height: f["height"] as? Int ?? 0,
                                       duration: (v["duration"] as? NSNumber)?.doubleValue ?? 0, credit: "\(((v["user"] as? [String: Any])?["name"] as? String) ?? "autor") / Pexels",
-                                      page: url.isEmpty ? "https://www.pexels.com" : url, tags: slug))
+                                      page: url.isEmpty ? "https://www.pexels.com" : url, tags: slug, thumb: v["image"] as? String ?? ""))
         }
         return out
     }
@@ -150,7 +152,7 @@ struct UnsplashSource: BrollSource {
             let w = p["width"] as? Int ?? 1080, h = p["height"] as? Int ?? 1350
             out.append(BrollCandidate(provider: "Unsplash", id: "\(p["id"] ?? "")", url: url, path: nil, width: 1080, height: 1080 * h / max(1, w), duration: 0,
                                       credit: "Foto de \(user) no Unsplash", page: page, tags: tags.lowercased(), kind: "image",
-                                      extra: (p["links"] as? [String: Any])?["download_location"] as? String ?? ""))
+                                      extra: (p["links"] as? [String: Any])?["download_location"] as? String ?? "", thumb: (p["urls"] as? [String: Any])?["small"] as? String ?? url))
         }
         return out
     }
@@ -179,7 +181,8 @@ struct OpenverseSource: BrollSource {
             let licTxt = ["cc0": "CC0", "pdm": "domínio público", "by": "CC BY \(p["license_version"] as? String ?? "")".trimmingCharacters(in: .whitespaces)][lic]!
             let credit = "\"\(String((p["title"] as? String ?? "sem título").prefix(60)))\" de \(p["creator"] as? String ?? "autor desconhecido") (\(licTxt), via Openverse)"
             out.append(BrollCandidate(provider: "Openverse", id: "\(p["id"] ?? "")", url: url, path: nil, width: w > 0 ? w : 1080, height: h > 0 ? h : 1350, duration: 0,
-                                      credit: credit, page: p["foreign_landing_url"] as? String ?? "https://openverse.org", tags: tags.lowercased(), kind: "image"))
+                                      credit: credit, page: p["foreign_landing_url"] as? String ?? "https://openverse.org", tags: tags.lowercased(), kind: "image",
+                                      thumb: p["thumbnail"] as? String ?? url))
         }
         return out
     }
@@ -366,6 +369,84 @@ enum Broll {
                                  credit: chosen.credit, page: chosen.page, relevance: (rel * 100).rounded() / 100, score: (sc * 100).rounded() / 100, tags: String(chosen.tags.prefix(120))))
             covered += dur
             lastEnd = start + dur
+        }
+        return out
+    }
+
+    // MARK: opções para trocar um B-roll
+
+    /// até 9 alternativas para o mesmo trecho (mesmo assunto, outras imagens)
+    static func alternatives(_ b: BrollItem, sources: [BrollSource], exclude: Set<String>) async -> [(BrollCandidate, BrollSource)] {
+        let word = b.text ?? b.concept ?? b.query
+        let con = BrollConcepts.conceptFor(word) ?? BrollConcepts.conceptFor(b.query)
+        var tries: [(String, String)] = []
+        if let con { tries += con.queries.prefix(3).map { ($0, "en") } }
+        if b.query.range(of: "[a-z]", options: .regularExpression) != nil && !tries.contains(where: { $0.0 == b.query }) { tries.append((b.query, "en")) }
+        tries.append((TextUtil.norm(word), "pt"))
+        let dur = b.outEnd - b.outStart
+        var out: [(Double, BrollCandidate, BrollSource)] = []
+        var seen = exclude
+        for src in sources where !(src is LocalLibrarySource) {
+            for (q, lang) in tries {
+                if lang == "pt" && !(src is PixabaySource || src is GiphySource || src is PhotoLibrarySource) { continue }
+                guard let res = try? await src.search(q, lang: lang) else { break }
+                for (rank, c) in res.prefix(12).enumerated() where !seen.contains("\(c.provider):\(c.id)") && (c.duration == 0 || c.duration >= dur + 0.2) {
+                    seen.insert("\(c.provider):\(c.id)")
+                    let rel = con.map { BrollConcepts.relevance(c.tags, $0.tags, q) } ?? 0.6
+                    out.append((rel + (c.kind == "video" ? 0.05 : 0) - Double(rank) * 0.01, c, src))
+                }
+                if out.count >= 18 { break }
+            }
+            if out.count >= 18 { break }
+        }
+        return out.sorted { $0.0 > $1.0 }.prefix(9).map { ($0.1, $0.2) }
+    }
+
+    // MARK: cartão "A ou B"
+
+    static let notVersus: Set<String> = ["seja", "nao", "não", "melhor", "entao", "então", "mais", "menos", "talvez", "algo", "alguma", "algum", "qualquer", "outro", "outra", "sim"]
+
+    /// acha falas do tipo "ChatGPT ou Claude" e monta a comparação (duas imagens e "ou" no meio)
+    static func versus(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, sources: [BrollSource], log: inout [String]) async -> [BrollItem] {
+        let removed = TimelineBuilder.removedWordSet(plan)
+        var seq: [(i: Int, t: Double, e: Double)] = []
+        for (c, o) in zip(tl.clips, tl.clipOutStarts()) {
+            for i in TimelineBuilder.wordsInClip(tr, c, removed) { seq.append((i, o + tr.words[i].start - c.srcIn, o + tr.words[i].end - c.srcIn)) }
+        }
+        func clean(_ w: String) -> String { w.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
+        var out: [BrollItem] = []
+        var k = 1
+        while k < seq.count - 1 && out.count < 3 {
+            let w = TextUtil.norm(clean(tr.words[seq[k].i].text))
+            guard w == "ou" else { k += 1; continue }
+            let a = clean(tr.words[seq[k - 1].i].text), b = clean(tr.words[seq[k + 1].i].text)
+            let na = TextUtil.norm(a), nb = TextUtil.norm(b)
+            let ok = [na, nb].allSatisfy { $0.count >= 3 && !TextUtil.stopwords.contains($0) && !notVersus.contains($0) && !TextUtil.fillersAlways.contains($0) }
+                && !tr.words[seq[k - 1].i].text.hasSuffix(".") && seq[k + 1].t - seq[k - 1].e < 1.5 && na != nb
+            guard ok else { k += 1; continue }
+            let start = max(0, seq[k - 1].t - 0.05), end = min(tl.duration - 0.2, seq[k + 1].e + 0.9)
+            guard end - start >= 0.9 else { k += 2; continue }
+            func image(_ word: String) async -> String? {
+                let con = BrollConcepts.conceptFor(word)
+                let tries: [(String, String)] = (con?.queries.prefix(2).map { ($0, "en") } ?? []) + [(TextUtil.norm(word), "pt"), (TextUtil.norm(word), "en")]
+                for src in sources where !(src is LocalLibrarySource) {
+                    for (q, lang) in tries {
+                        if lang == "pt" && !(src is PixabaySource || src is GiphySource) { continue }
+                        guard let res = try? await src.search(q, lang: lang), let c = res.first(where: { !$0.thumb.isEmpty || $0.kind == "image" }) else { continue }
+                        let url = c.kind == "image" ? (c.url ?? c.thumb) : c.thumb
+                        guard !url.isEmpty else { continue }
+                        let dst = IrixSettings.cacheDir.appendingPathComponent("vs_\(BrollNet.sha(url)).jpg")
+                        if FileManager.default.fileExists(atPath: dst.path) { return dst.path }
+                        if let p = try? await BrollNet.download(url, to: dst, headers: ["User-Agent": "IrixStudio/iOS"]) { return prepareImage(p) }
+                    }
+                }
+                return nil
+            }
+            let fa = await image(a), fb = await image(b)
+            out.append(BrollItem(file: fa ?? "", kind: "versus", text: "\(a)|\(b)", file2: fb, outStart: (start * 1000).rounded() / 1000, outEnd: (end * 1000).rounded() / 1000,
+                                 query: "\(a.uppercased()) ou \(b.uppercased())", concept: "A ou B", provider: "IRIX", credit: "", page: "", relevance: 1))
+            log.append("Comparação \"\(a) ou \(b)\" em \(String(format: "%.1f", start))s")
+            k += 2
         }
         return out
     }
@@ -579,13 +660,13 @@ enum Broll {
                                     provider: provider, credit: credit, page: page, manual: true, srcT: m.srcT))
         }
         if !manual.isEmpty {
-            tl.broll = tl.broll.filter { b in !manual.contains { b.outStart < $0.outEnd + 0.3 && $0.outStart < b.outEnd + 0.3 } }
+            tl.broll = tl.broll.filter { b in !manual.contains { b.outStart < $0.outEnd - 0.05 && $0.outStart < b.outEnd - 0.05 } }
             tl.broll = (tl.broll + manual).sorted { $0.outStart < $1.outStart }
         }
     }
 
     static func creditsText(_ tl: Timeline) -> String {
         guard !tl.broll.isEmpty else { return "" }
-        return (["Imagens de apoio (B-roll) utilizadas:"] + tl.broll.filter { $0.kind != "word" }.map { String(format: "- %.1fs a %.1fs: \"%@\" | %@ | %@", $0.outStart, $0.outEnd, $0.query, $0.credit, $0.page) }).joined(separator: "\n") + "\n"
+        return (["Imagens de apoio (B-roll) utilizadas:"] + tl.broll.filter { $0.kind != "word" && $0.kind != "versus" }.map { String(format: "- %.1fs a %.1fs: \"%@\" | %@ | %@", $0.outStart, $0.outEnd, $0.query, $0.credit, $0.page) }).joined(separator: "\n") + "\n"
     }
 }

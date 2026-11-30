@@ -84,7 +84,16 @@ final class Studio: ObservableObject {
     @Published var chat: [ChatMessage] = []
     @Published var changes: [PendingChange] = []
     @Published var pendingBranch = false
+    @Published var projectId: String?
+    @Published var projects: [ProjectSummary] = []
+    @Published var presets: [Preset] = []
     private var autoTask: Task<Void, Never>?
+
+    init() {
+        if let last = Presets.last() { params = last }
+        presets = Presets.all()
+        refreshProjects()
+    }
 
     /// pedidos do chat e do painel (esperam o botão)
     var pending: [String] { changes.filter { !$0.screen }.map(\.label) }
@@ -106,7 +115,8 @@ final class Studio: ObservableObject {
     private var logoCache: [String: (file: String, w: Int, h: Int, removed: Bool)] = [:]
 
     var current: VersionInfo? { versions.first { $0.id == currentId } }
-    var projectKey: String { BrollNet.sha(sourceURL?.lastPathComponent ?? "") }
+    var projectKey: String { projectId ?? BrollNet.sha(sourceURL?.lastPathComponent ?? "") }
+    var projectDir: URL? { projectId.map { ProjectStore.dir($0) } }
     var sentences: [Sentence] { an?.sentences ?? [] }
 
     func load(_ item: PhotosPickerItem?) async {
@@ -116,7 +126,12 @@ final class Studio: ObservableObject {
         do {
             guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { errorMessage = "Não consegui abrir esse vídeo."; return }
             reset()
-            sourceURL = movie.url
+            let id = "p" + String(Int(Date().timeIntervalSince1970)) + "_" + String(UUID().uuidString.prefix(4))
+            let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
+            let dst = ProjectStore.dir(id).appendingPathComponent("original.\(ext)")
+            do { try FileManager.default.moveItem(at: movie.url, to: dst) } catch { try? FileManager.default.copyItem(at: movie.url, to: dst) }
+            projectId = id
+            sourceURL = FileManager.default.fileExists(atPath: dst.path) ? dst : movie.url
             await prepare()
         } catch {
             errorMessage = "Não consegui abrir esse vídeo: \(error.localizedDescription)"
@@ -125,6 +140,7 @@ final class Studio: ObservableObject {
 
     func reset() {
         player?.pause()
+        projectId = nil
         versions = []; currentId = nil; player = nil; prepared = false; hooks = []; chat = []; changes = []
         tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false
         // logo e mídias valem só para o vídeo atual
@@ -133,13 +149,15 @@ final class Studio: ObservableObject {
         params.logoPos = "auto"; params.logoScale = 1; params.sfxSkip = []
     }
 
-    func setProgress(_ s: String, _ p: Double) { stage = s; progress = p }
+    func setProgress(_ s: String, _ p: Double) { stage = s; progress = p; BackgroundWork.shared.update(p, s) }
 
     func prepare() async {
         guard let src = sourceURL else { return }
         busy = true; errorMessage = nil
         UIApplication.shared.isIdleTimerDisabled = true
-        defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false }
+        BackgroundWork.askNotifications()
+        BackgroundWork.shared.begin("Analisando o vídeo")
+        defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false; BackgroundWork.shared.end(success: prepared) }
         do {
             setProgress("Extraindo o áudio", 0.02)
             let audio = try await AudioAnalysis.load(from: src)
@@ -175,6 +193,10 @@ final class Studio: ObservableObject {
             analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do IRIX ficam desligadas (peça \"com legenda\" para forçar)." : "")"
             prepared = true
             setProgress("Análise concluída", 1)
+            saveProject()
+            if let d = projectDir { await ProjectStore.makeThumb(src, to: d.appendingPathComponent("capa.jpg")) }
+            refreshProjects()
+            BackgroundWork.notify("Análise pronta", "O IRIX entendeu o seu vídeo. Toque para escolher as opções e editar.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -186,6 +208,7 @@ final class Studio: ObservableObject {
         busy = true; errorMessage = nil; savedToPhotos = false
         player?.pause()
         UIApplication.shared.isIdleTimerDisabled = true
+        if depth == 0 { BackgroundWork.shared.begin("Editando o vídeo") }
         defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false }
         let vid = inPlace ?? "v\((versions.map { Int($0.id.dropFirst()) ?? 0 }.max() ?? 0) + 1)"
         var p = given ?? params
@@ -220,6 +243,14 @@ final class Studio: ObservableObject {
                     ? await Broll.planWords(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
                     : await Broll.plan(tr, an, plan, tl, sources: srcs, llm: settings.llm, projectKey: projectKey, log: &notes)
                 Broll.recordUsage(tl.broll, projectKey: projectKey)
+                if p.brollVersus {
+                    setProgress("\(vid): Procurando comparações (A ou B)", 0.045)
+                    let vs = await Broll.versus(tr, an, plan, tl, sources: srcs, log: &notes)
+                    if !vs.isEmpty {
+                        tl.broll = tl.broll.filter { b in !vs.contains { b.outStart < $0.outEnd && $0.outStart < b.outEnd } }
+                        tl.broll = (tl.broll + vs).sorted { $0.outStart < $1.outStart }
+                    }
+                }
             } else if p.broll == "on" {
                 notes.append("B-roll automático pedido, mas não há fonte: coloque a chave do Pixabay em Ajustes ou ligue o Openverse.")
             }
@@ -269,7 +300,7 @@ final class Studio: ObservableObject {
             let tlAudio = tl
             _ = try await Task.detached { try AudioEngine.render(tlAudio, source: srcAudio, music: music, to: audioURL) }.value
             setProgress("\(vid): Montando o vídeo (cortes, rosto, zoom, B-roll, cor, legendas)", 0.2)
-            let out = FileManager.default.temporaryDirectory.appendingPathComponent("IRIX_\(vid)_\(Int(Date().timeIntervalSince1970)).mp4")
+            let out = (projectDir ?? FileManager.default.temporaryDirectory).appendingPathComponent("IRIX_\(vid)_\(Int(Date().timeIntervalSince1970)).mp4")
             let finalTl = try await VideoRenderer.export(tl, source: src, audio: audioURL, to: out) { pr in
                 Task { @MainActor in self.setProgress("\(vid): Montando o vídeo (cortes, rosto, zoom, B-roll, cor, legendas)", 0.2 + 0.7 * pr) }
             }
@@ -310,13 +341,98 @@ final class Studio: ObservableObject {
                 return
             }
             select(vid)
+            Presets.remember(p)
+            saveProject()
+            refreshProjects()
+            BackgroundWork.shared.end(success: true)
+            BackgroundWork.notify("Vídeo pronto", String(format: "%@ ficou com %.0f s. Toque para ver.", vid, v.duration))
             if !chatLabel.isEmpty {
                 chat.append(ChatMessage(fromUser: false, text: "\(vid) pronta" + (v.revision > 0 ? " (ajuste \(v.revision))" : "") + String(format: ": %.1f s.", v.duration)))
             }
         } catch {
             errorMessage = error.localizedDescription
+            BackgroundWork.shared.end(success: false)
+            BackgroundWork.notify("Não deu certo", "A edição parou: \(error.localizedDescription)")
         }
     }
+
+    // MARK: projetos ("Meus vídeos")
+    func refreshProjects() { projects = ProjectStore.list() }
+
+    func saveProject() {
+        guard let id = projectId, let tr, let an, let src = sourceURL else { return }
+        let enc = JSONEncoder()
+        let saved = versions.map { v in
+            SavedVersion(id: v.id, label: v.label, file: v.url.lastPathComponent, summary: v.summary, decisions: v.decisions, timeline: v.timeline,
+                         params: (try? enc.encode(v.params)) ?? Data(), duration: v.duration, notes: v.notes, autoFixes: v.autoFixes, qa: v.qa)
+        }
+        let title = tr.words.prefix(7).map(\.text).joined(separator: " ")
+        let old = ProjectStore.load(id)
+        let proj = SavedProject(id: id, created: old?.created ?? Date(), updated: Date(), title: title.isEmpty ? "Vídeo" : title, sourceFile: src.lastPathComponent,
+                                sourceDuration: tr.duration, transcript: tr, analysis: an, vision: vision, burnedText: burnedText, analysisNote: analysisNote,
+                                params: (try? enc.encode(params)) ?? Data(), versions: saved, currentId: currentId)
+        ProjectStore.save(proj)
+    }
+
+    func openProject(_ id: String) async {
+        guard let pr = ProjectStore.load(id) else { errorMessage = "Não consegui abrir esse projeto."; refreshProjects(); return }
+        reset()
+        let dir = ProjectStore.dir(id)
+        let src = dir.appendingPathComponent(pr.sourceFile)
+        guard FileManager.default.fileExists(atPath: src.path) else { errorMessage = "O vídeo original desse projeto não está mais no iPhone."; return }
+        projectId = id
+        sourceURL = src
+        tr = pr.transcript; an = pr.analysis; vision = pr.vision; hooks = pr.analysis.hooks
+        burnedText = pr.burnedText; analysisNote = pr.analysisNote
+        if let p = EditParams.lenient(pr.params) { params = p }
+        var list: [VersionInfo] = []
+        for sv in pr.versions {
+            let url = dir.appendingPathComponent(sv.file)
+            guard FileManager.default.fileExists(atPath: url.path), let p = EditParams.lenient(sv.params) else { continue }
+            let plan = Director.buildPlan(pr.transcript, pr.analysis, p, vision: pr.vision)
+            list.append(VersionInfo(id: sv.id, label: sv.label, url: url, summary: sv.summary, decisions: sv.decisions, timeline: sv.timeline, plan: plan,
+                                    params: p, duration: sv.duration, notes: sv.notes, autoFixes: sv.autoFixes, qa: sv.qa))
+        }
+        versions = list
+        // limpa vídeos antigos que nenhuma versão usa
+        let keep = Set(list.map { $0.url.lastPathComponent } + [pr.sourceFile, "projeto.json", "capa.jpg"])
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(f) && f.hasPrefix("IRIX_") {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+        }
+        prepared = true
+        if let c = pr.currentId, list.contains(where: { $0.id == c }) { select(c) } else if let l = list.last { select(l.id) }
+        if let audio = try? await AudioAnalysis.load(from: src) { samples16k = audio.samples }
+    }
+
+    func deleteProject(_ id: String) {
+        if id == projectId { reset(); sourceURL = nil }
+        ProjectStore.delete(id)
+        refreshProjects()
+    }
+
+    func closeProject() {
+        saveProject()
+        reset(); sourceURL = nil
+        refreshProjects()
+    }
+
+    // MARK: predefinições
+    func savePreset(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        Presets.save(n, params); presets = Presets.all()
+    }
+    func applyPreset(_ name: String) {
+        guard let p = Presets.params(name) else { return }
+        var q = p
+        // mantém o que é deste vídeo
+        let cur = params
+        q.hookSid = cur.hookSid; q.hookRange = cur.hookRange; q.hookRangeText = cur.hookRangeText; q.captionEdits = cur.captionEdits; q.textFixes = cur.textFixes
+        q.dropRanges = cur.dropRanges; q.cutGaps = cur.cutGaps; q.forceDrop = cur.forceDrop; q.forceKeep = cur.forceKeep; q.manualBroll = cur.manualBroll
+        q.brollSkip = cur.brollSkip; q.extraMedia = cur.extraMedia; q.sfxSkip = cur.sfxSkip; q.sfxManual = cur.sfxManual; q.preservePhrases = cur.preservePhrases
+        params = q
+    }
+    func deletePreset(_ name: String) { Presets.delete(name); presets = Presets.all() }
 
     func variants(base: EditParams) async {
         for s in ["A", "B", "C"] {
@@ -330,6 +446,7 @@ final class Studio: ObservableObject {
         guard let v = versions.first(where: { $0.id == id }) else { return }
         player?.pause()
         currentId = id
+        saveProject()
         savedToPhotos = false
         player = AVPlayer(url: v.url)
         player?.play()
@@ -609,6 +726,32 @@ final class Studio: ObservableObject {
         } else if let item, let m = try? await item.loadTransferable(type: PickedMedia.self) {
             queue("sua mídia em \(String(format: "%.1f", outT))s") { $0.manualBroll.append(ManualBroll(file: m.url.path, srcT: srcT, dur: dur, kind: Broll.mediaKind(m.url.path))) }
         }
+    }
+
+    /// troca um B-roll por uma das opções escolhidas na lista
+    func replaceBroll(_ b: BrollItem, with c: BrollCandidate, from src: BrollSource) async -> Bool {
+        guard let tl = current?.timeline, let st = tl.outToSrc(b.outStart + 0.01) else { return false }
+        do {
+            var path = c.path ?? ""
+            if path.isEmpty { path = try await src.fetch(c) }
+            if c.kind == "image" { path = Broll.prepareImage(path) }
+            let item = ManualBroll(file: path, query: nil, srcT: (st * 1000).rounded() / 1000, dur: max(0.5, b.outEnd - b.outStart), kind: c.kind, srcIn: 0)
+            screenEdit(String(format: "trocar a imagem de %.1fs", b.outStart)) { p in
+                if b.manual, let s0 = b.srcT { p.manualBroll.removeAll { abs($0.srcT - s0) <= 0.05 } }
+                p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }
+                p.manualBroll.append(item)
+            }
+            return true
+        } catch {
+            errorMessage = "Não consegui baixar essa opção: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func postText(useAI: Bool) async -> String {
+        guard let tr, let an, let v = current else { return "" }
+        if useAI, let llm = settings.llm, let t = try? await PostText.withLLM(tr, an, v, llm: llm) { return t }
+        return PostText.heuristic(tr, an, v)
     }
 
     func removeBroll(_ b: BrollItem) {

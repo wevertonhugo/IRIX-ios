@@ -23,7 +23,7 @@ struct CoverrSource: BrollSource {
             let pop = Double(h["downloads"] as? Int ?? 0)
             out.append(BrollCandidate(provider: "Coverr", id: "\(h["id"] ?? "")", url: url, path: nil, width: w, height: hh,
                                       duration: (h["duration"] as? NSNumber)?.doubleValue ?? 0, credit: "Vídeo do Coverr (coverr.co)",
-                                      page: "https://coverr.co", tags: tags.lowercased(), popularity: min(1, log10(1 + pop) / 4)))
+                                      page: "https://coverr.co", tags: tags.lowercased(), popularity: min(1, log10(1 + pop) / 4), thumb: h["thumbnail"] as? String ?? ""))
         }
         return out
     }
@@ -56,7 +56,8 @@ struct GiphySource: BrollSource {
             let tags = [g["title"] as? String ?? "", slug, g["alt_text"] as? String ?? ""].joined(separator: " ").lowercased()
             let user = (g["user"] as? [String: Any])?["display_name"] as? String ?? (g["username"] as? String ?? "")
             out.append(BrollCandidate(provider: "GIPHY", id: "\(g["id"] ?? "")", url: mp4, path: nil, width: w, height: h, duration: 2.8,
-                                      credit: "GIF via GIPHY\(user.isEmpty ? "" : " (\(user))")", page: g["url"] as? String ?? "https://giphy.com", tags: tags, popularity: 0.3))
+                                      credit: "GIF via GIPHY\(user.isEmpty ? "" : " (\(user))")", page: g["url"] as? String ?? "https://giphy.com", tags: tags, popularity: 0.3,
+                                      thumb: (imgs["fixed_width_still"]?["url"] as? String) ?? (imgs["original_still"]?["url"] as? String) ?? ""))
         }
         return out
     }
@@ -81,9 +82,10 @@ struct NasaSource: BrollSource {
             guard let dd = (it["data"] as? [[String: Any]])?.first, let id = dd["nasa_id"] as? String, let mt = dd["media_type"] as? String, mt == "video" || mt == "image" else { continue }
             let tags = (((dd["keywords"] as? [String]) ?? []) + [dd["title"] as? String ?? ""]).joined(separator: ", ").lowercased()
             let center = dd["center"] as? String ?? ""
+            let prev = ((it["links"] as? [[String: Any]])?.first?["href"] as? String ?? "").replacingOccurrences(of: " ", with: "%20")
             out.append(BrollCandidate(provider: "NASA", id: id, url: nil, path: nil, width: 1920, height: 1080, duration: mt == "video" ? 20 : 0,
                                       credit: "NASA\(center.isEmpty ? "" : " / \(center)") (domínio público)", page: "https://images.nasa.gov/details/\(id)",
-                                      tags: tags, kind: mt == "video" ? "video" : "image", popularity: 0.4))
+                                      tags: tags, kind: mt == "video" ? "video" : "image", popularity: 0.4, thumb: prev))
         }
         return out
     }
