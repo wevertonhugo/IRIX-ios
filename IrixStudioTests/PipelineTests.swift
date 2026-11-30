@@ -365,4 +365,14 @@ final class PipelineTests: XCTestCase {
         XCTAssertLessThan(after, before * 0.5)
         XCTAssertEqual(CoverMaker.bestTimes(nil, duration: 20).count, 4)
     }
+
+    func testTeleprompterFilters() {
+        let img = CIImage(color: CIColor(red: 0.5, green: 0.3, blue: 0.2)).cropped(to: CGRect(x: 0, y: 0, width: 1080, height: 1920))
+        let ctx = CIContext()
+        for (f, _) in Prompter.filters {
+            let out = CameraEngine.applyFilter(img, f, img.extent)
+            XCTAssertEqual(out.extent, img.extent, f)
+            XCTAssertNotNil(ctx.createCGImage(out, from: CGRect(x: 0, y: 0, width: 108, height: 192)), f)
+        }
+    }
 }
