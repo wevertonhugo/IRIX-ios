@@ -159,6 +159,10 @@ struct EditParams: Codable {
     var brollRhythm = "frase"               // frase (uma cena por frase) | palavra (uma imagem por palavra-chave, troca rápida)
     var brollCards = false                  // cartões com a palavra em letras 3D antes da imagem
     var brollVersus = true                  // "X ou Y" vira comparação lado a lado
+    var captionEmojis = false               // emoji que combina com a fala, em cima da legenda
+    var captionKeywords = false             // palavras importantes em outra cor
+    var captionKeyColor = ""                // cor das palavras importantes (#RRGGBB; vazio = automática)
+    var wind = "auto"                       // redução de vento: auto | on | off
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
@@ -260,6 +264,7 @@ struct CaptionWord: Codable {
     var text: String
     var outStart: Double
     var outEnd: Double
+    var key = false                         // palavra-chave colorida
 }
 
 struct CaptionEvent: Codable {
@@ -269,6 +274,7 @@ struct CaptionEvent: Codable {
     var words: [CaptionWord]
     var emphasis = false
     var wi = -1
+    var emoji: String? = nil
 }
 
 struct CropRect: Codable { var w: Double; var h: Double; var x: Double; var y: Double }
@@ -293,6 +299,7 @@ struct CaptionPos: Codable {
     var font = ""
     var color = ""
     var textCase = "auto"
+    var keyColor = ""
 }
 
 struct ManualSfx: Codable, Equatable { var srcT: Double; var kind: String }
@@ -324,6 +331,7 @@ struct AudioSettings: Codable {
     var denoise = "leve"
     var music: String? = nil          // arquivo ou "auto:A|B|C"
     var musicDb: Double = -16
+    var wind = false                  // redução de vento
 }
 
 struct Timeline: Codable {
@@ -379,5 +387,52 @@ struct Timeline: Codable {
             return o + (src - c.srcIn)
         }
         return nil
+    }
+}
+
+
+// leitura tolerante: projetos salvos antes de existir um campo continuam abrindo
+extension CaptionWord {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text); outStart = try c.decode(Double.self, forKey: .outStart); outEnd = try c.decode(Double.self, forKey: .outEnd)
+        key = try c.decodeIfPresent(Bool.self, forKey: .key) ?? false
+    }
+}
+extension CaptionEvent {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        outStart = try c.decode(Double.self, forKey: .outStart); outEnd = try c.decode(Double.self, forKey: .outEnd)
+        text = try c.decode(String.self, forKey: .text); words = try c.decode([CaptionWord].self, forKey: .words)
+        emphasis = try c.decodeIfPresent(Bool.self, forKey: .emphasis) ?? false
+        wi = try c.decodeIfPresent(Int.self, forKey: .wi) ?? -1
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji)
+    }
+}
+extension AudioSettings {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        lufs = try c.decodeIfPresent(Double.self, forKey: .lufs) ?? -14
+        truePeak = try c.decodeIfPresent(Double.self, forKey: .truePeak) ?? -1.5
+        voiceGain = try c.decodeIfPresent(Double.self, forKey: .voiceGain) ?? 0
+        eq = try c.decodeIfPresent([Double].self, forKey: .eq) ?? [0, 0, 0, 0, 0]
+        denoise = try c.decodeIfPresent(String.self, forKey: .denoise) ?? "leve"
+        music = try c.decodeIfPresent(String.self, forKey: .music)
+        musicDb = try c.decodeIfPresent(Double.self, forKey: .musicDb) ?? -16
+        wind = try c.decodeIfPresent(Bool.self, forKey: .wind) ?? false
+    }
+}
+extension CaptionPos {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        y = try c.decodeIfPresent(Double.self, forKey: .y)
+        align = try c.decodeIfPresent(String.self, forKey: .align) ?? "bottom"
+        offset = try c.decodeIfPresent(Double.self, forKey: .offset) ?? 0
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1
+        highlight = try c.decodeIfPresent(String.self, forKey: .highlight) ?? "amarelo"
+        font = try c.decodeIfPresent(String.self, forKey: .font) ?? ""
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? ""
+        textCase = try c.decodeIfPresent(String.self, forKey: .textCase) ?? "auto"
+        keyColor = try c.decodeIfPresent(String.self, forKey: .keyColor) ?? ""
     }
 }

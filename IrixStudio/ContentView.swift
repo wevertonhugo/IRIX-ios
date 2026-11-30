@@ -21,6 +21,12 @@ struct ContentView: View {
     @State private var showCanvas = false
     @State private var showFull = false
     @State private var showPost = false
+    @State private var showCover = false
+    @State private var showFormats = false
+    @State private var showScript = false
+    @State private var prompter: PrompterText?
+    @State private var multi: [PhotosPickerItem] = []
+    struct PrompterText: Identifiable { let id = UUID(); let text: String }
 
     var body: some View {
         NavigationStack {
@@ -29,6 +35,11 @@ struct ContentView: View {
                     header
                     if studio.sourceURL == nil {
                         pickButton(title: "Escolher vídeo", primary: true)
+                        HStack(spacing: 10) {
+                            Button { prompter = PrompterText(text: "") } label: { tile("Gravar", "video.fill") }
+                            Button { showScript = true } label: { tile("Roteiro", "text.alignleft") }
+                            PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { tile("Juntar vídeos", "square.stack.3d.up") }
+                        }
                         Text("Grave o vídeo falando e escolha aqui. O IRIX transcreve, entende a fala, corta regravações e hesitações, encontra o gancho, segue o seu rosto, coloca legendas e trata o áudio.")
                             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         ProjectsList(studio: studio)
@@ -43,6 +54,10 @@ struct ContentView: View {
                         HStack(spacing: 10) {
                             Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showPost = true } label: { Label("Texto do post", systemImage: "text.quote").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                        }.font(.callout)
+                        HStack(spacing: 10) {
+                            Button { studio.player?.pause(); showCover = true } label: { Label("Capa", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                            Button { showFormats = true } label: { Label("Outros formatos", systemImage: "aspectratio").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
                         TimelineEditor(studio: studio, v: v)
                         ChatPanel(studio: studio)
@@ -70,11 +85,22 @@ struct ContentView: View {
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
+            .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
+            .sheet(isPresented: $showScript) { ScriptSheet(studio: studio) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
+            .fullScreenCover(item: $prompter) { pt in TeleprompterView(studio: studio, script: pt.text) }
+            .confirmationDialog("Criar o mesmo vídeo em outro formato (vira uma versão nova)", isPresented: $showFormats, titleVisibility: .visible) {
+                Button("4:5 Feed") { Task { await studio.exportFormats([.portrait]) } }
+                Button("1:1 Quadrado") { Task { await studio.exportFormats([.square]) } }
+                Button("4:5 e 1:1") { Task { await studio.exportFormats([.portrait, .square]) } }
+                Button("16:9 YouTube") { Task { await studio.exportFormats([.horizontal]) } }
+                Button("9:16 Reels") { Task { await studio.exportFormats([.vertical]) } }
+            }
             .fullScreenCover(isPresented: $showCanvas) { if let v = studio.current { PositionCanvas(studio: studio, v: v) } }
             .fullScreenCover(isPresented: $showCaptions) { if let v = studio.current { CaptionEditor(studio: studio, v: v) } }
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
+        .onChange(of: multi) { _, items in guard !items.isEmpty else { return }; let its = items; multi = []; Task { await studio.mergeAndLoad(its) } }
     }
 
     private func openFull(_ player: AVPlayer) {
@@ -97,6 +123,12 @@ struct ContentView: View {
         }
     }
 
+    private func tile(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 6) { Image(systemName: icon).font(.title2); Text(title).font(.caption.weight(.semibold)) }
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14)).foregroundStyle(.white)
+    }
+
     private func pickButton(title: String, primary: Bool) -> some View {
         PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) {
             Label(title, systemImage: "video.badge.plus").font(.headline).frame(maxWidth: .infinity).padding()
@@ -108,7 +140,7 @@ struct ContentView: View {
         VStack(spacing: 12) {
             ProgressView(value: studio.progress).tint(irixAccent)
             Text(studio.stage).font(.headline).multilineTextAlignment(.center)
-            Text("Deixe o IRIX aberto até terminar.").font(.caption).foregroundStyle(.secondary)
+            Text("Pode sair do app: o IRIX avisa quando terminar. Em vídeos longos, deixar aberto é mais seguro.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.vertical, 24)
     }
@@ -228,7 +260,7 @@ struct EditorOptions: View {
                 Button {
                     var q = studio.params
                     q.style = "B"; q.broll = "on"; q.brollLayout = "topo"; q.brollRhythm = "palavra"; q.brollCards = true
-                    q.captions = true; q.captionStyle = "minima"; q.sfx = "on"; q.sfxPack = "viral"
+                    q.captions = true; q.captionStyle = "minima"; q.sfx = "on"; q.sfxPack = "viral"; q.captionKeywords = true; q.captionEmojis = true
                     if q.hookMode == "off" { q.hookMode = "teaser" }
                     studio.params = q
                 } label: { Label("Estilo viral: imagens no topo a cada palavra", systemImage: "sparkles").frame(maxWidth: .infinity) }
@@ -314,6 +346,14 @@ struct EditorOptions: View {
                     Picker("Formato das letras", selection: p.captionCase) { Text("Do estilo").tag("auto"); Text("MAIÚSCULAS").tag("upper"); Text("Normal").tag("normal"); Text("minúsculas").tag("lower") }
                     slider("Tamanho", p.captionScale, 0.6...1.6, fmt: "%.0f%%", mult: 100)
                     slider("Posição (− sobe, + desce)", p.captionOffset, -0.25...0.25, fmt: "%+.2f")
+                    Toggle("Emojis que combinam com a fala (💪 💰 ⚠️)", isOn: p.captionEmojis)
+                    Toggle("Palavras importantes em outra cor", isOn: p.captionKeywords)
+                    if studio.params.captionKeywords {
+                        HStack {
+                            ColorPicker("Cor das palavras importantes", selection: hexBinding(p.captionKeyColor, fallback: .green), supportsOpacity: false)
+                            if !studio.params.captionKeyColor.isEmpty { Button("Automática") { studio.params.captionKeyColor = "" }.font(.caption) }
+                        }
+                    }
                 }
             }
             group("Cortes") {
@@ -343,6 +383,8 @@ struct EditorOptions: View {
             }
             group("Áudio") {
                 Picker("Redução de ruído", selection: p.denoise) { Text("Desligada").tag("off"); Text("Leve").tag("leve"); Text("Forte").tag("forte") }
+                Picker("Redução de vento", selection: p.wind) { Text("Automática").tag("auto"); Text("Ligada").tag("on"); Text("Desligada").tag("off") }.pickerStyle(.segmented)
+                Text("Automática: o IRIX liga sozinho quando percebe vento no microfone (gravação na rua, parque, praia).").font(.caption2).foregroundStyle(.secondary)
                 slider("Volume da voz", p.voiceGainDb, -6...6, fmt: "%+.1f dB")
                 Picker("Equalizador", selection: Binding(get: { eqPreset }, set: { k in eqPreset = k; if let v = AudioEngine.eqPresets.first(where: { $0.0 == k }) { studio.params.eqBands = v.2 } })) {
                     ForEach(AudioEngine.eqPresets, id: \.0) { Text($0.1).tag($0.0) }

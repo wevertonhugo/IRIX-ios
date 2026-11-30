@@ -14,8 +14,8 @@ targets:
       path: IrixStudio/Info.plist
       properties:
         CFBundleDisplayName: IRIX
-        CFBundleShortVersionString: "0.9"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "14"
         UILaunchScreen: {}
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
         UIRequiresFullScreen: true
@@ -24,6 +24,8 @@ targets:
         NSPhotoLibraryAddUsageDescription: "O IRIX salva o vídeo editado nas suas Fotos."
         BGTaskSchedulerPermittedIdentifiers: ["com.weverton.irixstudio.render.*"]
         UIBackgroundModes: [processing]
+        NSCameraUsageDescription: "O IRIX usa a câmera para você gravar com o teleprompter."
+        NSMicrophoneUsageDescription: "O IRIX grava a sua voz junto com o vídeo."
         NSSpeechRecognitionUsageDescription: "O IRIX transcreve a sua fala para cortar regravações e criar as legendas."
     settings:
       base:

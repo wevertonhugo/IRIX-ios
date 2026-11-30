@@ -43,6 +43,10 @@ enum AudioEngine {
             let w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w)
             return make((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al)
         }
+        static func lowpass(_ f: Double, q: Double = 0.7071) -> Biquad {
+            let w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w)
+            return make((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al)
+        }
         static func peak(_ f: Double, q: Double, gainDb: Double) -> Biquad {
             let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, al = sin(w) / (2 * q), c = cos(w)
             return make(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A)
@@ -411,6 +415,54 @@ enum AudioEngine {
         return out
     }
 
+    // MARK: vento
+
+    /// razão entre graves (< 300 Hz) e o resto, em janelas de 20 ms
+    static func windProfile(_ x: [Float]) -> (low: [Float], ratio: [Double], lowRms: [Double]) {
+        var low = x
+        for f in [Biquad.lowpass(300), Biquad.lowpass(300)] { f.run(&low) }
+        let win = Int(sr * 0.02)
+        var ratio: [Double] = [], lr: [Double] = []
+        var i = 0
+        while i < x.count {
+            let j = min(x.count, i + win)
+            var el = 0.0, eh = 0.0
+            for k in i..<j { let l = Double(low[k]), h = Double(x[k]) - l; el += l * l; eh += h * h }
+            let n = Double(max(1, j - i))
+            let rl = sqrt(el / n), rh = sqrt(eh / n)
+            ratio.append(rl / (rh + 1e-5)); lr.append(rl)
+            i = j
+        }
+        return (low, ratio, lr)
+    }
+
+    /// vento: muito grave e irregular por boa parte do tempo
+    static func detectWind(_ source: [[Float]]) -> Bool {
+        guard let ch = source.first, ch.count > Int(sr) else { return false }
+        let (_, ratio, lr) = windProfile(ch)
+        let windy = zip(ratio, lr).filter { $0.0 > 2.2 && $0.1 > 0.006 }.count
+        return Double(windy) / Double(max(1, ratio.count)) > 0.22
+    }
+
+    /// tira o ronco de vento: corta graves profundos e abaixa os graves só nos momentos de rajada
+    static func reduceWind(_ out: inout [[Float]]) {
+        let win = Int(sr * 0.02)
+        for c in out.indices {
+            for f in [Biquad.highpass(110), Biquad.highpass(110)] { f.run(&out[c]) }
+            let (low, ratio, _) = windProfile(out[c])
+            var g = 1.0
+            for (w, r) in ratio.enumerated() {
+                let target = r > 1.4 ? max(0.12, 1.4 / r) : 1.0
+                let a = w * win, b = min(out[c].count, a + win)
+                guard a < b else { break }
+                for k in a..<b {
+                    g += (target - g) * (target < g ? 0.02 : 0.002)      // abaixa rápido, volta devagar
+                    out[c][k] -= Float(1 - g) * low[k]
+                }
+            }
+        }
+    }
+
     /// tratamento da voz: graves de ruído, redução de ruído, presença, equalizador, compressor e volume
     static func treatVoice(_ out: inout [[Float]], eq: [Double], denoise mode: String, gain: Double) {
         for c in out.indices { Biquad.highpass(75).run(&out[c]) }
@@ -425,9 +477,10 @@ enum AudioEngine {
     }
 
     /// ▶ Ouvir: 6 s a partir de um ponto, com o tratamento e a equalização, sem renderizar o vídeo
-    static func preview(_ source: [[Float]], from t: Double, eq: [Double], denoise: String, gain: Double, to url: URL) throws {
+    static func preview(_ source: [[Float]], from t: Double, eq: [Double], denoise: String, gain: Double, wind: Bool = false, to url: URL) throws {
         let i0 = max(0, Int(t * sr)), n = min(Int(6 * sr), max(0, source[0].count - i0))
         var seg = source.map { Array($0[i0..<(i0 + n)]) }
+        if wind { reduceWind(&seg) }
         treatVoice(&seg, eq: eq, denoise: denoise, gain: gain)
         let lufs = integratedLoudness(seg)
         if lufs > -69 { let g = Float(pow(10, (-16 - lufs) / 20)); for c in seg.indices { for k in seg[c].indices { seg[c][k] *= g } } }
@@ -476,6 +529,7 @@ enum AudioEngine {
                 for c in 0..<2 { out[c].append(contentsOf: piece[c]) }
             }
         }
+        if tl.audio.wind { reduceWind(&out) }
         treatVoice(&out, eq: tl.audio.eq, denoise: tl.audio.denoise, gain: tl.audio.voiceGain)
         // trilha com ducking (arquivo seu ou base ambiente gerada)
         var bed: [[Float]]? = music

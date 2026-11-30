@@ -111,6 +111,7 @@ final class Studio: ObservableObject {
     private(set) var vision: VisionData?
     private var samples16k: [Float] = []
     private var source48k: [[Float]]?
+    private var windDetected: Bool?
     private var mediaIndex: [String: MediaInfo] = [:]
     private var logoCache: [String: (file: String, w: Int, h: Int, removed: Bool)] = [:]
 
@@ -125,24 +126,82 @@ final class Studio: ObservableObject {
         defer { loadingSource = false }
         do {
             guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { errorMessage = "Não consegui abrir esse vídeo."; return }
-            reset()
-            let id = "p" + String(Int(Date().timeIntervalSince1970)) + "_" + String(UUID().uuidString.prefix(4))
-            let ext = movie.url.pathExtension.isEmpty ? "mov" : movie.url.pathExtension
-            let dst = ProjectStore.dir(id).appendingPathComponent("original.\(ext)")
-            do { try FileManager.default.moveItem(at: movie.url, to: dst) } catch { try? FileManager.default.copyItem(at: movie.url, to: dst) }
-            projectId = id
-            sourceURL = FileManager.default.fileExists(atPath: dst.path) ? dst : movie.url
-            await prepare()
+            await loadFile(movie.url)
         } catch {
             errorMessage = "Não consegui abrir esse vídeo: \(error.localizedDescription)"
         }
+    }
+
+    /// vídeo gravado, juntado ou escolhido: vira um projeto novo e é analisado
+    func loadFile(_ url: URL) async {
+        reset()
+        let id = "p" + String(Int(Date().timeIntervalSince1970)) + "_" + String(UUID().uuidString.prefix(4))
+        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+        let dst = ProjectStore.dir(id).appendingPathComponent("original.\(ext)")
+        do { try FileManager.default.moveItem(at: url, to: dst) } catch { try? FileManager.default.copyItem(at: url, to: dst) }
+        projectId = id
+        sourceURL = FileManager.default.fileExists(atPath: dst.path) ? dst : url
+        await prepare()
+    }
+
+    /// junta vários vídeos (na ordem escolhida) e abre como um só
+    func mergeAndLoad(_ items: [PhotosPickerItem]) async {
+        guard !items.isEmpty else { return }
+        loadingSource = true; errorMessage = nil
+        defer { loadingSource = false }
+        var urls: [URL] = []
+        for it in items { if let m = try? await it.loadTransferable(type: PickedMovie.self) { urls.append(m.url) } }
+        guard !urls.isEmpty else { errorMessage = "Não consegui abrir esses vídeos."; return }
+        if urls.count == 1 { await loadFile(urls[0]); return }
+        busy = true
+        setProgress("Juntando \(urls.count) vídeos", 0.01)
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("juntos_\(UUID().uuidString.prefix(6)).mov")
+        do {
+            try await VideoMerge.merge(urls, to: out) { p in Task { @MainActor in self.setProgress("Juntando \(urls.count) vídeos", p) } }
+            for u in urls { try? FileManager.default.removeItem(at: u) }
+            busy = false
+            await loadFile(out)
+        } catch {
+            busy = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: outros formatos e capa
+    func exportFormats(_ aspects: [Aspect]) async {
+        guard let base = current?.params else { return }
+        for a in aspects where a != base.aspect {
+            var p = base; p.aspect = a
+            await createVersion(label: a.label, with: p)
+        }
+        params = base
+    }
+
+    func coverTitle() -> String {
+        if let t = current?.timeline.title?.text, !t.isEmpty { return t }
+        if let an, let h = current?.plan.hookId ?? hooks.first?.sid, let s = an.sentences.first(where: { $0.id == h }) { return HookTitle.headline(s.text) }
+        return ""
+    }
+    func coverTimes() -> [Double] { CoverMaker.bestTimes(vision, duration: tr?.duration ?? 10) }
+    func coverImage(at t: Double, title: String) async -> UIImage? {
+        guard let src = sourceURL else { return nil }
+        let p = current?.params ?? params
+        let (w, h) = p.aspect.size
+        let fx = vision?.faceFocus(t - 0.5, t + 0.5)?.0 ?? 0.5
+        return await CoverMaker.make(source: src, at: t, focusX: fx, size: CGSize(width: w, height: h), title: title, style: p.hookTitleStyle, bg: p.hookTitleBg, fg: p.hookTitleFg)
+    }
+    func saveImageToPhotos(_ img: UIImage) async -> Bool {
+        let st = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard st == .authorized || st == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return false }
+        do { try await PHPhotoLibrary.shared().performChanges { _ = PHAssetChangeRequest.creationRequestForAsset(from: img) }; return true }
+        catch { errorMessage = error.localizedDescription; return false }
     }
 
     func reset() {
         player?.pause()
         projectId = nil
         versions = []; currentId = nil; player = nil; prepared = false; hooks = []; chat = []; changes = []
-        tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false
+        tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false; windDetected = nil
         // logo e mídias valem só para o vídeo atual
         params.hookSid = nil; params.captionEdits = [:]; params.textFixes = [:]; params.dropRanges = []; params.cutGaps = []
         params.forceDrop = []; params.forceKeep = []; params.manualBroll = []; params.brollSkip = []; params.extraMedia = []; params.logoPath = nil
@@ -291,6 +350,12 @@ final class Studio: ObservableObject {
             if source48k == nil {
                 setProgress("\(vid): Lendo o áudio original", 0.08)
                 source48k = try await AudioEngine.readSource(src)
+            }
+            if p.wind == "on" { tl.audio.wind = true }
+            else if p.wind == "auto", let s48 = source48k {
+                if windDetected == nil { windDetected = await Task.detached { AudioEngine.detectWind(s48) }.value }
+                tl.audio.wind = windDetected ?? false
+                if tl.audio.wind { notes.append("Vento detectado no áudio: redução de vento ligada.") }
             }
             var music: [[Float]]? = nil
             if let mp = p.musicPath, FileManager.default.fileExists(atPath: mp) { music = try? await AudioEngine.readSource(URL(fileURLWithPath: mp)) }
@@ -517,7 +582,9 @@ final class Studio: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ouvir.caf")
         let p = params, t0 = cursorSrc
         do {
-            try await Task.detached { try AudioEngine.preview(s, from: t0, eq: p.eqBands, denoise: p.denoise, gain: p.voiceGainDb, to: url) }.value
+            if p.wind == "auto" && windDetected == nil { windDetected = await Task.detached { AudioEngine.detectWind(s) }.value }
+            let w = p.wind == "on" || (p.wind == "auto" && windDetected == true)
+            try await Task.detached { try AudioEngine.preview(s, from: t0, eq: p.eqBands, denoise: p.denoise, gain: p.voiceGainDb, wind: w, to: url) }.value
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             previewPlayer = try AVAudioPlayer(contentsOf: url)
             previewPlayer?.play()

@@ -335,4 +335,34 @@ final class PipelineTests: XCTestCase {
         // cartão A ou B
         XCTAssertNotNil(FrameRenderer.versusCard("ChatGPT", "Claude", "", "", size: CGSize(width: 1080, height: 800)))
     }
+
+    func testCreationTools() {
+        let r = ScriptBuilder.make(format: "lista", topic: "treino em jejum", points: ["beba água", "comece leve", "coma depois"], audience: "", cta: 0, seed: 1)
+        print("ROTEIRO", r)
+        XCTAssertTrue(r.contains("beba água") && r.contains("Salva"))
+        XCTAssertEqual(CaptionExtras.emoji(for: "o treino de hoje"), "💪")
+        let tr = transcript(), an = analysis(tr)
+        var p = EditParams(); p.captionEmojis = true; p.captionKeywords = true
+        let tl = TimelineBuilder.build(tr, an, Director.buildPlan(tr, an, p, vision: nil), vision: nil, version: "v1")
+        print("LEGENDAS", tl.captions.map { "\($0.text) \($0.emoji ?? "") \($0.words.filter(\.key).map(\.text))" })
+        XCTAssertTrue(tl.captions.contains { $0.words.contains(where: \.key) })
+        XCTAssertNotNil(CaptionRenderer(tl).overlay(at: tl.captions[1].outStart + 0.2))
+        // vento: ronco grave forte é detectado; voz limpa não
+        let n = 48000 * 4
+        var windy = [Float](repeating: 0, count: n), clean = windy
+        var lp: Float = 0
+        for i in 0..<n {
+            lp = 0.995 * lp + 0.05 * Float.random(in: -1...1)
+            windy[i] = 0.6 * lp + 0.05 * sinf(Float(i) * 2 * .pi * 440 / 48000)
+            clean[i] = 0.1 * sinf(Float(i) * 2 * .pi * 440 / 48000) + 0.05 * sinf(Float(i) * 2 * .pi * 1200 / 48000)
+        }
+        XCTAssertTrue(AudioEngine.detectWind([windy, windy]))
+        XCTAssertFalse(AudioEngine.detectWind([clean, clean]))
+        var w2 = [windy, windy]
+        AudioEngine.reduceWind(&w2)
+        let before = windy.map { $0 * $0 }.reduce(0, +), after = w2[0].map { $0 * $0 }.reduce(0, +)
+        print("VENTO energia", before, after)
+        XCTAssertLessThan(after, before * 0.5)
+        XCTAssertEqual(CoverMaker.bestTimes(nil, duration: 20).count, 4)
+    }
 }

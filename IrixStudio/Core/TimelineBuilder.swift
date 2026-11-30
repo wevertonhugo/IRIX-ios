@@ -431,11 +431,15 @@ enum TimelineBuilder {
         }
         if params.captions {
             tl.captions = shiftCaptions(buildCaptions(tr, tl, plan, removed, style: st.captions, sidOf: wordSentenceMap(an)), params.captionShift)
+            if params.captionEmojis || params.captionKeywords {
+                CaptionExtras.apply(&tl.captions, keywords: an.keywords, emojis: params.captionEmojis, keys: params.captionKeywords)
+            }
             var pos = CaptionPos()
             if let vision, params.faceTracking, let p = captionPosition(tl, vision) { pos = p }
             if params.brollLayout == "topo" && pos.align == "top" { pos.y = 0.80; pos.align = "bottom" }   // em cima fica a faixa de imagens
             pos.offset = params.captionOffset; pos.scale = params.captionScale; pos.highlight = params.captionHighlight
             pos.font = params.captionFont; pos.color = params.captionColor; pos.textCase = params.captionCase
+            pos.keyColor = params.captionKeyColor
             tl.captionPos = pos
         }
         return tl

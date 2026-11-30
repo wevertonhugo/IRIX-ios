@@ -62,6 +62,7 @@ final class CaptionRenderer {
     let caseMode: String
     let size: CGFloat
     let marginV: CGFloat
+    let keyCol: UIColor
     let alignTop: Bool
     let maxWidth: CGFloat
     let events: [CaptionEvent]
@@ -78,6 +79,7 @@ final class CaptionRenderer {
         var acc = def.accent
         if let h = Self.highlights[cp.highlight], ["moderna", "karaoke", "classica"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
         accent = acc
+        keyCol = Self.color(hex: cp.keyColor) ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
         prim = Self.color(hex: cp.color) ?? def.prim
         fontName = cp.font.isEmpty ? def.font : cp.font
         caseMode = cp.textCase
@@ -194,6 +196,7 @@ final class CaptionRenderer {
             let key = "\(ev.wi)-\(k)-\(emph)"
             guard let img = cached(key, {
                 let parts: [(String, UIColor)] = words.enumerated().map { j, w in
+                    if ev.words[j].key && !(style == "karaoke" && j == k) { return (w, keyCol) }
                     if style == "karaoke" { return (w, j <= k ? accent : prim) }
                     let hl = emph ? prim : accent
                     return (j == k ? w : w, j == k ? hl : (emph ? accent : prim))
@@ -202,17 +205,38 @@ final class CaptionRenderer {
             }) else { return nil }
             let since = t - ev.outStart
             let pop: CGFloat = since < (style == "karaoke" ? 0.08 : 0.09) ? CGFloat((style == "karaoke" ? 1.06 : 1.08) - (style == "karaoke" ? 0.06 : 0.08) * since / (style == "karaoke" ? 0.08 : 0.09)) : 1
-            return place(img, top: alignTop, margin: marginV, scale: pop, alpha: 1)
+            return withEmoji(place(img, top: alignTop, margin: marginV, scale: pop, alpha: 1), capHeight: img.extent.height, ev, t, fsize)
         }
         let text = Self.cased(ev.text, style, caseMode)
         let key = "\(ev.wi)-all-\(emph)"
+        let hasKey = ev.words.contains { $0.key } && ev.words.map(\.text).joined(separator: " ") == ev.text
         guard let img = cached(key, {
-            image([(text, basePrim)], font: font, outline: def.outline, border: style == "classica" ? 0 : border, shadow: shadow,
+            image(hasKey ? ev.words.map { (Self.cased($0.text, style, caseMode), $0.key ? keyCol : basePrim) } : [(text, basePrim)], font: font, outline: def.outline, border: style == "classica" ? 0 : border, shadow: shadow,
                   box: style == "classica" ? UIColor.black.withAlphaComponent(0.5) : nil, boxPad: style == "classica" ? 14 : 0, spacing: style == "elegante" ? 1 : 0)
         }) else { return nil }
         let fade = style == "elegante" ? 0.18 : 0.06
         let a = min(1, min((t - ev.outStart) / fade, (ev.outEnd - t) / fade))
-        return place(img, top: alignTop, margin: marginV, scale: 1, alpha: CGFloat(max(0, a)))
+        return withEmoji(place(img, top: alignTop, margin: marginV, scale: 1, alpha: CGFloat(max(0, a))), capHeight: img.extent.height, ev, t, fsize)
+    }
+
+    /// emoji em cima da legenda, com um pulinho na entrada
+    private func withEmoji(_ cap: CIImage, capHeight: CGFloat, _ ev: CaptionEvent, _ t: Double, _ fsize: CGFloat) -> CIImage {
+        guard let e = ev.emoji else { return cap }
+        let es = fsize * 1.25
+        guard let img = cached("emoji-\(e)-\(Int(es))", {
+            let ns = e as NSString
+            let f = UIFont.systemFont(ofSize: es)
+            let sz = ns.size(withAttributes: [.font: f])
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+            let ui = UIGraphicsImageRenderer(size: CGSize(width: ceil(sz.width) + 8, height: ceil(sz.height) + 8), format: fmt).image { _ in ns.draw(at: CGPoint(x: 4, y: 4), withAttributes: [.font: f]) }
+            return ui.cgImage.map { CIImage(cgImage: $0) }
+        }) else { return cap }
+        let since = t - ev.outStart
+        let sc: CGFloat = since < 0.12 ? CGFloat(0.4 + 0.75 * since / 0.12) : since < 0.22 ? CGFloat(1.15 - 0.15 * (since - 0.12) / 0.1) : 1
+        let gap = fsize * 0.12
+        var margin = alignTop ? marginV - img.extent.height - gap : marginV + capHeight + gap
+        if alignTop && margin < H * 0.03 { margin = marginV + capHeight + gap }
+        return place(img, top: alignTop, margin: margin, scale: sc, alpha: 1).composited(over: cap)
     }
 
     static func rgb(_ h: Int) -> UIColor { UIColor(red: CGFloat((h >> 16) & 255) / 255, green: CGFloat((h >> 8) & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
