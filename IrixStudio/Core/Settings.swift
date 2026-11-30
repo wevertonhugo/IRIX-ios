@@ -12,7 +12,9 @@ final class IrixSettings: ObservableObject {
     @Published var giphyKey: String { didSet { d.set(giphyKey, forKey: "giphy_key") } }
     @Published var nasaOn: Bool { didSet { d.set(nasaOn, forKey: "nasa_on") } }
     @Published var openverseOn: Bool { didSet { d.set(openverseOn, forKey: "openverse_on") } }
-    @Published var llmProvider: String { didSet { d.set(llmProvider, forKey: "llm_provider") } }   // none | anthropic
+    @Published var llmProvider: String { didSet { d.set(llmProvider, forKey: "llm_provider") } }   // none | auto (Gemini → Groq) | anthropic
+    @Published var geminiKey: String { didSet { d.set(geminiKey, forKey: "gemini_key") } }
+    @Published var groqKey: String { didSet { d.set(groqKey, forKey: "groq_key") } }
     @Published var llmKey: String { didSet { d.set(llmKey, forKey: "llm_api_key") } }
     @Published var llmModel: String { didSet { d.set(llmModel, forKey: "llm_model") } }
     @Published var qaAuto: Bool { didSet { d.set(qaAuto, forKey: "qa_auto") } }
@@ -25,13 +27,26 @@ final class IrixSettings: ObservableObject {
         giphyKey = d.string(forKey: "giphy_key") ?? ""
         nasaOn = d.object(forKey: "nasa_on") as? Bool ?? true
         openverseOn = d.object(forKey: "openverse_on") as? Bool ?? true
-        llmProvider = d.string(forKey: "llm_provider") ?? "none"
+        geminiKey = d.string(forKey: "gemini_key") ?? ""
+        groqKey = d.string(forKey: "groq_key") ?? ""
+        llmProvider = d.string(forKey: "llm_provider") ?? "auto"
         llmKey = d.string(forKey: "llm_api_key") ?? ""
         llmModel = d.string(forKey: "llm_model") ?? "claude-sonnet-5-5"
         qaAuto = d.object(forKey: "qa_auto") as? Bool ?? true
     }
 
-    var llm: LLMClient? { llmProvider == "anthropic" && !llmKey.isEmpty ? LLMClient(key: llmKey, model: llmModel) : nil }
+    /// IA integrada: na automática tenta o Gemini e, se falhar (limite, fora do ar, chave), troca sozinho para o Groq
+    var llm: LLMClient? {
+        var ps: [LLMClient.Provider] = []
+        switch llmProvider {
+        case "anthropic": if !llmKey.isEmpty { ps.append(.anthropic(llmKey, llmModel)) }
+        case "auto":
+            if !geminiKey.isEmpty { ps.append(.gemini(geminiKey)) }
+            if !groqKey.isEmpty { ps.append(.groq(groqKey)) }
+        default: break
+        }
+        return ps.isEmpty ? nil : LLMClient(providers: ps)
+    }
 
     static var dataDir: URL {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("IrixStudio")
@@ -50,52 +65,151 @@ final class IrixSettings: ObservableObject {
     }
 }
 
-/// IA externa (Anthropic). Mensagens de erro claras, como no Windows v0.4.3.
+/// IA integrada: Gemini (Google) com troca automática para Groq; Anthropic opcional. Mensagens de erro claras.
 struct LLMClient {
-    let key: String
-    let model: String
+    enum Provider {
+        case gemini(String), groq(String), anthropic(String, String)
+        var name: String { switch self { case .gemini: return "Gemini"; case .groq: return "Groq"; case .anthropic: return "Anthropic" } }
+    }
+    let providers: [Provider]
 
     enum LLMError: LocalizedError {
-        case http(Int, String)
+        case http(String, Int, String), empty(String), all([String])
         var errorDescription: String? {
             switch self {
-            case .http(401, _): return "chave da Anthropic recusada (confira em Ajustes; ela começa com sk-ant-)"
-            case .http(404, _): return "modelo inexistente (confira o nome do modelo em Ajustes)"
-            case .http(429, _): return "limite de uso da IA atingido; tente daqui a pouco"
-            case .http(let c, let m) where m.lowercased().contains("credit"): return "sem créditos na conta da Anthropic (\(c))"
-            case .http(let c, let m): return "a IA respondeu \(c): \(m.prefix(120))"
+            case .http(let p, 400, let m) where m.lowercased().contains("api key"): return "\(p): chave inválida (confira em Ajustes)"
+            case .http(let p, 401, _), .http(let p, 403, _): return "\(p): chave recusada (confira em Ajustes)"
+            case .http(let p, 404, _): return "\(p): modelo indisponível"
+            case .http(let p, 429, _): return "\(p): limite grátis atingido por agora"
+            case .http(let p, let c, let m) where m.lowercased().contains("credit"): return "\(p): sem créditos (\(c))"
+            case .http(let p, let c, let m): return "\(p) respondeu \(c): \(m.prefix(100))"
+            case .empty(let p): return "\(p) não devolveu texto"
+            case .all(let e): return "Nenhuma IA respondeu. " + e.joined(separator: " · ")
             }
         }
     }
 
-    func complete(system: String, user: String, maxTokens: Int = 1500) async throws -> String {
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 60
-        req.setValue(key, forHTTPHeaderField: "x-api-key")
-        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        let body: [String: Any] = ["model": model, "max_tokens": maxTokens, "system": system, "messages": [["role": "user", "content": user]]]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let txt = String(data: data, encoding: .utf8) ?? ""
-        guard code == 200 else { throw LLMError.http(code, txt) }
-        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let content = (obj?["content"] as? [[String: Any]]) ?? []
-        return content.compactMap { $0["text"] as? String }.joined()
+    /// qual IA respondeu por último (para mostrar em Ajustes)
+    static var lastUsed: String { UserDefaults.standard.string(forKey: "llm_last_used") ?? "" }
+
+    func complete(system: String, user: String, maxTokens: Int = 1500, json: Bool = false) async throws -> String {
+        var errs: [String] = []
+        for p in providers {
+            do {
+                let t: String
+                switch p {
+                case .gemini(let k): t = try await Self.gemini(k, system, user, maxTokens, json)
+                case .groq(let k): t = try await Self.groq(k, system, user, maxTokens, json)
+                case .anthropic(let k, let m): t = try await Self.anthropic(k, m, system, user, maxTokens)
+                }
+                UserDefaults.standard.set("\(p.name) às \(Date().formatted(date: .omitted, time: .shortened))", forKey: "llm_last_used")
+                return t
+            } catch { errs.append(error.localizedDescription) }
+        }
+        throw LLMError.all(errs)
     }
 
     func completeJSON(system: String, user: String) async throws -> [String: Any] {
-        let txt = try await complete(system: system + "\nResponda somente com JSON válido.", user: user)
+        let txt = try await complete(system: system + "\nResponda somente com JSON válido.", user: user, json: true)
         guard let a = txt.firstIndex(of: "{"), let b = txt.lastIndex(of: "}") else { return [:] }
-        let data = Data(txt[a...b].utf8)
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return (try? JSONSerialization.jsonObject(with: Data(txt[a...b].utf8)) as? [String: Any]) ?? [:]
     }
 
+    /// testa cada IA separadamente
     func test() async -> String {
-        do { _ = try await complete(system: "Responda apenas: ok", user: "teste", maxTokens: 5); return "Conexão funcionando." }
-        catch { return "Falhou: \(error.localizedDescription)" }
+        var lines: [String] = []
+        for p in providers {
+            do { _ = try await LLMClient(providers: [p]).complete(system: "Responda apenas: ok", user: "teste", maxTokens: 20); lines.append("\(p.name): funcionando ✓") }
+            catch { lines.append("\(p.name): \(error.localizedDescription.replacingOccurrences(of: "Nenhuma IA respondeu. ", with: ""))") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func post(_ url: String, _ headers: [String: String], _ body: [String: Any], _ name: String) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: url)!)
+        req.httpMethod = "POST"; req.timeoutInterval = 60
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw LLMError.http(name, code, String(data: data, encoding: .utf8) ?? "") }
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    // MARK: Gemini: descobre os modelos "flash" disponíveis para a chave (os nomes mudam com frequência)
+    private static var geminiModels: [String] = []
+    static func geminiModelList(_ key: String) async -> [String] {
+        if !geminiModels.isEmpty { return geminiModels }
+        var found: [(String, Double, Bool)] = []
+        if let u = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"),
+           let (d, r) = try? await URLSession.shared.data(for: { var q = URLRequest(url: u); q.setValue(key, forHTTPHeaderField: "x-goog-api-key"); return q }()),
+           (r as? HTTPURLResponse)?.statusCode == 200,
+           let js = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            for m in (js["models"] as? [[String: Any]]) ?? [] {
+                guard let name = (m["name"] as? String)?.replacingOccurrences(of: "models/", with: ""),
+                      ((m["supportedGenerationMethods"] as? [String]) ?? []).contains("generateContent"), name.contains("flash") else { continue }
+                if ["tts", "live", "image", "audio", "embedding", "thinking", "exp", "omni"].contains(where: { name.contains($0) }) { continue }
+                let ver = Double(name.replacingOccurrences(of: "gemini-", with: "").split(separator: "-").first ?? "0") ?? 0
+                found.append((name, ver, name.contains("lite")))
+            }
+        }
+        // primeiro o flash mais novo, depois o flash-lite mais novo (limite grátis maior), depois os demais
+        let full = found.filter { !$0.2 && !$0.0.contains("preview") }.sorted { $0.1 > $1.1 }.map(\.0)
+        let lite = found.filter { $0.2 && !$0.0.contains("preview") }.sorted { $0.1 > $1.1 }.map(\.0)
+        let rest = found.filter { $0.0.contains("preview") }.sorted { $0.1 > $1.1 }.map(\.0)
+        var list = Array(full.prefix(2)) + Array(lite.prefix(2)) + Array(rest.prefix(1))
+        if list.isEmpty { list = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"] }
+        geminiModels = list
+        return list
+    }
+
+    static func gemini(_ key: String, _ system: String, _ user: String, _ maxTokens: Int, _ json: Bool) async throws -> String {
+        var last: Error = LLMError.empty("Gemini")
+        for model in await geminiModelList(key) {
+            var body: [String: Any] = ["systemInstruction": ["parts": [["text": system]]], "contents": [["role": "user", "parts": [["text": user]]]]]
+            var cfg: [String: Any] = ["maxOutputTokens": max(256, maxTokens * 2)]
+            if json { cfg["responseMimeType"] = "application/json" }
+            body["generationConfig"] = cfg
+            do {
+                let js = try await post("https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent", ["x-goog-api-key": key], body, "Gemini")
+                let parts = (((js["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]]) ?? []
+                let t = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+                if t.isEmpty { throw LLMError.empty("Gemini") }
+                return t
+            } catch LLMError.http(_, let c, let m) where c == 404 || c == 429 || c >= 500 || (c == 400 && !m.lowercased().contains("api key")) {
+                last = LLMError.http("Gemini", c, m)          // tenta o próximo modelo
+            }
+        }
+        throw last
+    }
+
+    // MARK: Groq (compatível com OpenAI)
+    static func groq(_ key: String, _ system: String, _ user: String, _ maxTokens: Int, _ json: Bool) async throws -> String {
+        var last: Error = LLMError.empty("Groq")
+        for model in ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"] {
+            var body: [String: Any] = ["model": model, "max_tokens": max(512, maxTokens * 2),
+                                       "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
+            if model.hasPrefix("openai/") { body["reasoning_effort"] = "low"; body["reasoning_format"] = "hidden" }
+            if json { body["response_format"] = ["type": "json_object"] }
+            do {
+                let js = try await post("https://api.groq.com/openai/v1/chat/completions", ["Authorization": "Bearer \(key)"], body, "Groq")
+                let t = (((js["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String) ?? ""
+                if t.isEmpty { throw LLMError.empty("Groq") }
+                return t
+            } catch LLMError.http(_, let c, let m) where c == 404 || c == 429 || c >= 500 || c == 400 {
+                last = LLMError.http("Groq", c, m)
+            }
+        }
+        throw last
+    }
+
+    static func anthropic(_ key: String, _ model: String, _ system: String, _ user: String, _ maxTokens: Int) async throws -> String {
+        let js = try await post("https://api.anthropic.com/v1/messages", ["x-api-key": key, "anthropic-version": "2023-06-01"],
+                                ["model": model, "max_tokens": maxTokens, "system": system, "messages": [["role": "user", "content": user]]], "Anthropic")
+        let t = ((js["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
+        if t.isEmpty { throw LLMError.empty("Anthropic") }
+        return t
     }
 }
 

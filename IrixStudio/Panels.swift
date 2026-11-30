@@ -276,6 +276,7 @@ struct SettingsView: View {
     @ObservedObject var s = IrixSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var testResult = ""
+    @State private var testing = false
     @State private var pickFolder = false
     @State private var photosOn = PhotoLibrarySource.enabled
     @State private var albumSel = PhotoLibrarySource.albumId ?? ""
@@ -336,14 +337,27 @@ struct SettingsView: View {
                 Section("Revisor") {
                     Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
                 }
-                Section("IA externa (opcional)") {
-                    Picker("Provedor", selection: $s.llmProvider) { Text("Nenhuma").tag("none"); Text("Anthropic").tag("anthropic") }
+                Section("IA integrada (grátis)") {
+                    Picker("Usar", selection: $s.llmProvider) {
+                        Text("Gemini → Groq (automática)").tag("auto"); Text("Anthropic").tag("anthropic"); Text("Nenhuma").tag("none")
+                    }
+                    if s.llmProvider == "auto" {
+                        SecureField("Chave do Gemini (AIza…)", text: $s.geminiKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Link("Pegar a chave grátis do Gemini (aistudio.google.com/apikey)", destination: URL(string: "https://aistudio.google.com/apikey")!).font(.caption)
+                        SecureField("Chave do Groq (gsk_…)", text: $s.groqKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Link("Pegar a chave grátis do Groq (console.groq.com/keys)", destination: URL(string: "https://console.groq.com/keys")!).font(.caption)
+                        Text("O IRIX usa o Gemini primeiro. Se ele falhar (limite grátis do dia, fora do ar ou chave recusada), troca sozinho para o Groq, sem você fazer nada. Com só uma das chaves, usa só ela.").font(.caption2)
+                    }
                     if s.llmProvider == "anthropic" {
                         SecureField("Chave (sk-ant-…)", text: $s.llmKey)
                         TextField("Modelo", text: $s.llmModel).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("Testar conexão") { Task { testResult = await (s.llm?.test() ?? "Coloque a chave.") } }
+                        Text("A chave vem de console.anthropic.com (API Keys). É paga à parte.").font(.caption2)
+                    }
+                    if s.llmProvider != "none" {
+                        Button(testing ? "Testando…" : "Testar conexão") { Task { testing = true; testResult = await (s.llm?.test() ?? "Coloque pelo menos uma chave."); testing = false } }.disabled(testing)
                         if !testResult.isEmpty { Text(testResult).font(.caption) }
-                        Text("A chave vem de console.anthropic.com (API Keys). A assinatura Claude Pro/Max não inclui API.").font(.caption2)
+                        if !LLMClient.lastUsed.isEmpty { Text("Última resposta: \(LLMClient.lastUsed)").font(.caption2).foregroundStyle(.secondary) }
+                        Text("Com a IA ligada: o chat entende pedidos livres, a análise e as buscas de B-roll ficam mais certeiras e o texto do post é escrito pela IA. As chaves ficam só neste iPhone.").font(.caption2)
                     }
                 }
             }

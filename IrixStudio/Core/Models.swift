@@ -192,6 +192,7 @@ struct BrollItem: Codable {
     var kind = "video"                      // video | image | word (cartão com a palavra) | versus (A ou B)
     var text: String? = nil                 // palavra do cartão; no versus "A|B"
     var file2: String? = nil                // segunda imagem do versus
+    var push: Double? = nil                 // faixa no topo: quanto o vídeo desce (fração da altura) para o rosto ficar livre
     var candKey: String? = nil
     var outStart: Double
     var outEnd: Double

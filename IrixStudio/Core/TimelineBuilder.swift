@@ -325,6 +325,32 @@ enum TimelineBuilder {
     }
 
     /// topo e base do rosto (0..1) no quadro de saída
+    /// faixa no topo: calcula quanto o vídeo precisa descer em cada imagem para nenhuma parte da faixa (nem o degradê)
+    /// ficar na frente do rosto. Usa o ponto mais alto da cabeça (testa + margem para o cabelo) durante a imagem.
+    static func bandPush(_ tl: inout Timeline, vision: VisionData?) {
+        guard tl.brollLayout == "topo", !tl.broll.isEmpty else { return }
+        let band = tl.brollBand, gap = 0.02
+        let starts = tl.clipOutStarts()
+        for k in tl.broll.indices {
+            let b = tl.broll[k]
+            var tops: [Double] = []
+            if let vision {
+                for (c, o) in zip(tl.clips, starts) {
+                    let a = max(b.outStart, o), e = min(b.outEnd, o + c.duration)
+                    guard a < e else { continue }
+                    let z = max(c.zoomStart, c.zoomEnd)
+                    for f in vision.window(c.srcIn + (a - o), c.srcIn + (e - o)) {
+                        if let face = f.face { let (t0, t1) = faceOutBox(tl, c, face, z: z); tops.append(t0 - 0.35 * (t1 - t0)) }
+                    }
+                }
+            }
+            // sem rosto detectado: supõe a cabeça no lugar comum de selfie
+            let head = tops.isEmpty ? 0.22 : tops.min()!
+            let need = band + gap - head
+            tl.broll[k].push = need > 0.005 ? (min(0.42, need) * 1000).rounded() / 1000 : nil
+        }
+    }
+
     static func faceOutBox(_ tl: Timeline, _ c: Clip, _ face: [Double], z: Double) -> (Double, Double) {
         let cr = cropRect(tl, c)
         let H0 = Double(tl.sourceHeight)
@@ -427,7 +453,8 @@ enum TimelineBuilder {
                 for c in tl.clips { let z = max(c.zoomStart, c.zoomEnd); for f in vision.window(c.srcIn, c.srcOut) { if let face = f.face { tops.append(faceOutBox(tl, c, face, z: z).0) } } }
             }
             let top = tops.isEmpty ? 0.40 : tops.sorted()[tops.count / 5]
-            tl.brollBand = (max(0.30, min(0.46, top + 0.03)) * 1000).rounded() / 1000
+            _ = top
+            tl.brollBand = 0.40          // o vídeo desce quando a faixa aparece (bandPush), então a faixa tem altura fixa
         }
         if params.captions {
             tl.captions = shiftCaptions(buildCaptions(tr, tl, plan, removed, style: st.captions, sidOf: wordSentenceMap(an)), params.captionShift)

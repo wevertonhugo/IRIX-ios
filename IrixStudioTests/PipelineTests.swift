@@ -288,6 +288,9 @@ final class PipelineTests: XCTestCase {
                     BrollItem(file: "", kind: "word", text: "planeta", outStart: 3.6, outEnd: 4.0, query: "PLANETA", provider: "IRIX", credit: "", page: ""),
                     BrollItem(file: src.path, srcIn: 0.5, kind: "video", outStart: 4.0, outEnd: 4.8, query: "terra", provider: "teste", credit: "", page: "")]
         let pv = plan
+        TimelineBuilder.bandPush(&tl, vision: vision)
+        print("PUSH", tl.broll.map { $0.push ?? 0 })
+        XCTAssertTrue(tl.broll.allSatisfy { ($0.push ?? 0) > 0 })
         tl.sfx = SFXPlanner.plan(tr, an, pv, tl)
         print("TOPO band=\(tl.brollBand) capStyle=\(tl.captionStyle) capY=\(tl.captionPos.y ?? -1) caps=\(tl.captions.map(\.text)) sfx=\(tl.sfx.map(\.kind))")
         XCTAssertEqual(tl.captionStyle, "minima")
@@ -364,6 +367,16 @@ final class PipelineTests: XCTestCase {
         print("VENTO energia", before, after)
         XCTAssertLessThan(after, before * 0.5)
         XCTAssertEqual(CoverMaker.bestTimes(nil, duration: 20).count, 4)
+    }
+
+    func testLLMClientSetup() async {
+        let s = IrixSettings()
+        s.llmProvider = "auto"; s.geminiKey = "x"; s.groqKey = "y"
+        XCTAssertEqual(s.llm?.providers.map(\.name), ["Gemini", "Groq"])
+        s.geminiKey = ""
+        XCTAssertEqual(s.llm?.providers.map(\.name), ["Groq"])
+        s.groqKey = ""; s.llmProvider = "auto"
+        XCTAssertNil(s.llm)
     }
 
     func testTeleprompterFilters() {

@@ -327,6 +327,7 @@ final class Studio: ObservableObject {
                 }
             }
             if !p.manualBroll.isEmpty { await Broll.applyManual(&tl, p, sources: srcs, log: &notes) }
+            TimelineBuilder.bandPush(&tl, vision: vision)
             if let lp = p.logoPath, FileManager.default.fileExists(atPath: lp) {
                 do {
                     let lg = try logoCache[lp] ?? Logo.prepare(lp)

@@ -16,8 +16,21 @@ final class FrameRenderer {
     private var logoImage: CIImage?
     private let lock = NSLock()
 
+    /// trechos em que o vídeo desce por causa da faixa no topo (imagens próximas viram um trecho só, sem sobe-e-desce)
+    private(set) var pushSpans: [(a: Double, b: Double, push: Double)] = []
+
     init(_ tl: Timeline, orientation: CGImagePropertyOrientation, brollOrientation: [Int: CGImagePropertyOrientation] = [:]) {
         self.tl = tl
+        var spans: [(a: Double, b: Double, push: Double)] = []
+        if tl.brollLayout == "topo" {
+            for b in tl.broll.sorted(by: { $0.outStart < $1.outStart }) {
+                let p = b.push ?? 0
+                if let last = spans.last, b.outStart - last.b < 0.7 {
+                    spans[spans.count - 1] = (last.a, max(last.b, b.outEnd), max(last.push, p))
+                } else { spans.append((b.outStart, b.outEnd, p)) }
+            }
+        }
+        pushSpans = spans.filter { $0.push > 0 }
         self.outStarts = tl.clipOutStarts()
         self.orientation = orientation
         self.captions = CaptionRenderer(tl)
@@ -257,6 +270,20 @@ final class FrameRenderer {
         return img.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
+    /// quanto o vídeo está descido no instante t (sobe e desce suave, 0,22 s)
+    func pushAt(_ t: Double) -> CGFloat {
+        var best = 0.0
+        for s in pushSpans {
+            let r = 0.22
+            guard t > s.a - r && t < s.b + r else { continue }
+            var e = 1.0
+            if t < s.a { e = (t - (s.a - r)) / r } else if t > s.b { e = 1 - (t - s.b) / r }
+            e = e * e * (3 - 2 * e)
+            best = max(best, e * s.push)
+        }
+        return CGFloat(best) * H
+    }
+
     func compose(_ layers: [(Int, CVPixelBuffer)], t: Double, dissolve: (Int, Int, Double)?, broll: Int? = nil, brollBuffer: CVPixelBuffer? = nil) -> CIImage {
         let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         var img: CIImage
@@ -271,6 +298,14 @@ final class FrameRenderer {
             img = clipImage(l.1, clip: l.0, t: t)
         } else {
             img = black
+        }
+        let push = pushAt(t)
+        if push > 0.5 {
+            // o vídeo desce; o espaço que abre em cima é preenchido com o próprio quadro desfocado (fica sob a faixa)
+            let frame = CGRect(x: 0, y: 0, width: W, height: H)
+            let back = img.composited(over: black).clampedToExtent().applyingGaussianBlur(sigma: 30).cropped(to: frame)
+                .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12])
+            img = img.composited(over: black).transformed(by: CGAffineTransform(translationX: 0, y: -push)).cropped(to: frame).composited(over: back)
         }
         if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
         img = grade(img.composited(over: black))
