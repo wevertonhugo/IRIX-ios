@@ -14,8 +14,8 @@ targets:
       path: IrixStudio/Info.plist
       properties:
         CFBundleDisplayName: IRIX
-        CFBundleShortVersionString: "0.7"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "0.7.1"
+        CFBundleVersion: "11"
         UILaunchScreen: {}
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
         UIRequiresFullScreen: true

@@ -81,7 +81,7 @@ struct ContentView: View {
             Image(systemName: "camera.aperture").font(.title).foregroundStyle(irixAccent)
             VStack(alignment: .leading, spacing: 0) {
                 Text("IRIX STUDIO AI").font(.title2.weight(.black))
-                Text("diretor criativo autônomo").font(.caption).foregroundStyle(.secondary)
+                Text("diretor criativo autônomo · v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3) }
