@@ -200,6 +200,9 @@ enum Broll {
         if PhotoLibrarySource.enabled && PhotoLibrarySource.authorized { src.append(PhotoLibrarySource()) }
         if !s.pixabayKey.isEmpty { src.append(PixabaySource(key: s.pixabayKey)) }
         if !s.pexelsKey.isEmpty { src.append(PexelsSource(key: s.pexelsKey)) }
+        if !s.coverrKey.isEmpty { src.append(CoverrSource(key: s.coverrKey)) }
+        if s.nasaOn { src.append(NasaSource()) }
+        if !s.giphyKey.isEmpty { src.append(GiphySource(key: s.giphyKey)) }
         if !s.unsplashKey.isEmpty { src.append(UnsplashSource(key: s.unsplashKey)) }
         if s.openverseOn { src.append(OpenverseSource()) }
         return src
@@ -462,7 +465,7 @@ enum Broll {
             var best: (Double, BrollCandidate, BrollSource, String)? = nil
             for (q, lang, exp) in tries {
                 for src in sources where !dead.contains(src.name) {
-                    if lang == "pt" && !(src is PixabaySource || src is LocalLibrarySource || src is PhotoLibrarySource) { continue }   // só o Pixabay entende português
+                    if lang == "pt" && !(src is PixabaySource || src is GiphySource || src is LocalLibrarySource || src is PhotoLibrarySource) { continue }   // só o Pixabay entende português
                     let res: [BrollCandidate]
                     do { res = try await src.search(q, lang: lang).filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.3) } }
                     catch { dead.insert(src.name); log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(80))))"); continue }
@@ -583,6 +586,6 @@ enum Broll {
 
     static func creditsText(_ tl: Timeline) -> String {
         guard !tl.broll.isEmpty else { return "" }
-        return (["Imagens de apoio (B-roll) utilizadas:"] + tl.broll.map { String(format: "- %.1fs a %.1fs: \"%@\" | %@ | %@", $0.outStart, $0.outEnd, $0.query, $0.credit, $0.page) }).joined(separator: "\n") + "\n"
+        return (["Imagens de apoio (B-roll) utilizadas:"] + tl.broll.filter { $0.kind != "word" }.map { String(format: "- %.1fs a %.1fs: \"%@\" | %@ | %@", $0.outStart, $0.outEnd, $0.query, $0.credit, $0.page) }).joined(separator: "\n") + "\n"
     }
 }

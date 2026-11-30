@@ -8,6 +8,9 @@ final class IrixSettings: ObservableObject {
     @Published var pixabayKey: String { didSet { d.set(pixabayKey, forKey: "pixabay_key") } }
     @Published var pexelsKey: String { didSet { d.set(pexelsKey, forKey: "pexels_key") } }
     @Published var unsplashKey: String { didSet { d.set(unsplashKey, forKey: "unsplash_key") } }
+    @Published var coverrKey: String { didSet { d.set(coverrKey, forKey: "coverr_key") } }
+    @Published var giphyKey: String { didSet { d.set(giphyKey, forKey: "giphy_key") } }
+    @Published var nasaOn: Bool { didSet { d.set(nasaOn, forKey: "nasa_on") } }
     @Published var openverseOn: Bool { didSet { d.set(openverseOn, forKey: "openverse_on") } }
     @Published var llmProvider: String { didSet { d.set(llmProvider, forKey: "llm_provider") } }   // none | anthropic
     @Published var llmKey: String { didSet { d.set(llmKey, forKey: "llm_api_key") } }
@@ -18,6 +21,9 @@ final class IrixSettings: ObservableObject {
         pixabayKey = d.string(forKey: "pixabay_key") ?? ""
         pexelsKey = d.string(forKey: "pexels_key") ?? ""
         unsplashKey = d.string(forKey: "unsplash_key") ?? ""
+        coverrKey = d.string(forKey: "coverr_key") ?? ""
+        giphyKey = d.string(forKey: "giphy_key") ?? ""
+        nasaOn = d.object(forKey: "nasa_on") as? Bool ?? true
         openverseOn = d.object(forKey: "openverse_on") as? Bool ?? true
         llmProvider = d.string(forKey: "llm_provider") ?? "none"
         llmKey = d.string(forKey: "llm_api_key") ?? ""

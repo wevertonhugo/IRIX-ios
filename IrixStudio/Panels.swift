@@ -298,6 +298,9 @@ struct SettingsView: View {
                     TextField("Chave Pixabay (vídeos)", text: $s.pixabayKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Chave Pexels (opcional)", text: $s.pexelsKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Chave Unsplash (fotos)", text: $s.unsplashKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Chave Coverr (vídeos)", text: $s.coverrKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Chave GIPHY (GIFs e reações)", text: $s.giphyKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Toggle("NASA (espaço e planetas, sem chave)", isOn: $s.nasaOn)
                     Toggle("Usar fotos do Openverse (sem chave)", isOn: $s.openverseOn)
                     HStack {
                         Text(LocalLibrarySource.saved().map { "Sua pasta de clipes: \($0.folder.lastPathComponent)" } ?? "Sua pasta de clipes: nenhuma").font(.callout)
@@ -324,7 +327,7 @@ struct SettingsView: View {
                         }
                         Text("A leitura acontece só no iPhone (nada é enviado). O IRIX reconhece o que aparece em cada foto ou vídeo e usa quando combina com a fala. Dica: crie um álbum \"B-roll\" com as suas cenas e escolha ele acima.").font(.caption2)
                     } else if !photoMsg.isEmpty { Text(photoMsg).font(.caption).foregroundStyle(.orange) }
-                    Text("Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
+                    Text("Chaves grátis: coverr.co/developers e developers.giphy.com. Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels, Coverr, NASA, GIPHY) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
                 Section("Revisor") {
                     Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
