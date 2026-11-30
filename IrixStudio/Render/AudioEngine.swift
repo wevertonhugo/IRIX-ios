@@ -419,15 +419,16 @@ enum AudioEngine {
 
     /// razão entre graves (< 300 Hz) e o resto, em janelas de 20 ms
     static func windProfile(_ x: [Float]) -> (low: [Float], ratio: [Double], lowRms: [Double]) {
-        var low = x
+        var low = x, high = x
         for f in [Biquad.lowpass(300), Biquad.lowpass(300)] { f.run(&low) }
+        for f in [Biquad.highpass(300), Biquad.highpass(300)] { f.run(&high) }
         let win = Int(sr * 0.02)
         var ratio: [Double] = [], lr: [Double] = []
         var i = 0
         while i < x.count {
             let j = min(x.count, i + win)
             var el = 0.0, eh = 0.0
-            for k in i..<j { let l = Double(low[k]), h = Double(x[k]) - l; el += l * l; eh += h * h }
+            for k in i..<j { let l = Double(low[k]), h = Double(high[k]); el += l * l; eh += h * h }
             let n = Double(max(1, j - i))
             let rl = sqrt(el / n), rh = sqrt(eh / n)
             ratio.append(rl / (rh + 1e-5)); lr.append(rl)
@@ -440,8 +441,8 @@ enum AudioEngine {
     static func detectWind(_ source: [[Float]]) -> Bool {
         guard let ch = source.first, ch.count > Int(sr) else { return false }
         let (_, ratio, lr) = windProfile(ch)
-        let windy = zip(ratio, lr).filter { $0.0 > 2.2 && $0.1 > 0.006 }.count
-        return Double(windy) / Double(max(1, ratio.count)) > 0.22
+        let windy = zip(ratio, lr).filter { $0.0 > 2.4 && $0.1 > 0.006 }.count
+        return Double(windy) / Double(max(1, ratio.count)) > 0.25
     }
 
     /// tira o ronco de vento: corta graves profundos e abaixa os graves só nos momentos de rajada
@@ -452,7 +453,7 @@ enum AudioEngine {
             let (low, ratio, _) = windProfile(out[c])
             var g = 1.0
             for (w, r) in ratio.enumerated() {
-                let target = r > 1.4 ? max(0.12, 1.4 / r) : 1.0
+                let target = r > 2.0 ? max(0.12, 2.0 / r) : 1.0
                 let a = w * win, b = min(out[c].count, a + win)
                 guard a < b else { break }
                 for k in a..<b {
