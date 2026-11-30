@@ -47,6 +47,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var outURL: URL?
     private var pool: CVPixelBufferPool?
     private var lastMask: CIImage?
+    private var rotator: AVCaptureDevice.RotationCoordinator?
     private var frameN = 0
     private var levelTick = 0
 
@@ -71,6 +72,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         session.inputs.forEach { session.removeInput($0) }
         if let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back), let inp = try? AVCaptureDeviceInput(device: dev), session.canAddInput(inp) {
             session.addInput(inp)
+            rotator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: nil)
             try? dev.lockForConfiguration(); dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30); dev.unlockForConfiguration()
         }
         if let mic = AVCaptureDevice.default(for: .audio), let inp = try? AVCaptureDeviceInput(device: mic), session.canAddInput(inp) { session.addInput(inp) }
@@ -84,8 +86,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             audioOut.setSampleBufferDelegate(self, queue: queue)
             session.addOutput(audioOut)
         }
+        // os quadros chegam "deitados" do sensor; a rotação é feita aqui no processamento (sempre em pé, como a câmera do iPhone)
         if let c = videoOut.connection(with: .video) {
-            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            if c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
             if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
         }
         session.commitConfiguration()
@@ -93,7 +96,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         DispatchQueue.main.async { self.ready = true }
     }
 
-    func flip() { front.toggle(); queue.async { self.lastMask = nil; self.configure() } }
+    func flip() { front.toggle(); queue.async { self.lastMask = nil; self.pool = nil; self.configure() } }
     func shutdown() { stopVoice(); queue.async { if self.session.isRunning { self.session.stopRunning() } } }
 
     // MARK: gravação
@@ -183,13 +186,32 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         }
     }
 
+    /// orientação para deixar o quadro em pé (telefone na vertical)
+    private func uprightOrientation(_ pb: CVPixelBuffer) -> CGImagePropertyOrientation {
+        var angle = rotator?.videoRotationAngleForHorizonLevelCapture ?? 90
+        // o app é usado em pé: se o sensor entrega deitado e o ângulo veio 0/180 (telefone deitado na mesa), usa 90
+        let landscape = CVPixelBufferGetWidth(pb) > CVPixelBufferGetHeight(pb)
+        if landscape && (angle.truncatingRemainder(dividingBy: 180) == 0) { angle = 90 }
+        if !landscape { angle = 0 }
+        switch Int(angle.rounded()) % 360 {
+        case 90: return .right
+        case 180: return .down
+        case 270: return .left
+        default: return .up
+        }
+    }
+
     private func process(_ pb: CVPixelBuffer) -> CIImage {
         let L = look
-        var img = CIImage(cvPixelBuffer: pb)
+        let orient = uprightOrientation(pb)
+        var img = CIImage(cvPixelBuffer: pb).oriented(orient)
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
         let ext = img.extent
         if L.bg != "none" {
             frameN += 1
-            if lastMask == nil || frameN % 2 == 0, let m = segment(pb) { lastMask = m }
+            if lastMask == nil || frameN % 2 == 0, let m = segment(pb) {
+                let r = m.oriented(orient); lastMask = r.transformed(by: CGAffineTransform(translationX: -r.extent.minX, y: -r.extent.minY))
+            }
             if var mask = lastMask {
                 mask = mask.transformed(by: CGAffineTransform(scaleX: ext.width / mask.extent.width, y: ext.height / mask.extent.height))
                 let back: CIImage

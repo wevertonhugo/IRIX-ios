@@ -101,7 +101,7 @@ struct TeleprompterView: View {
         .onDisappear { cam.shutdown() }
         .onReceive(timer) { _ in
             if let s = recStart { elapsed = Date().timeIntervalSince(s) }
-            if scrolling && scrollMode == "auto" { offset = min(max(0, textHeight - 80), offset + speed / 30) }
+            if scrolling && scrollMode == "auto" { offset = min(max(0, textHeight - fontSize * 3), offset + speed / 30) }
         }
         .onChange(of: cam.heard) { _, w in if scrollMode == "voz" { follow(w) } }
         .onChange(of: cam.finished) { _, url in
@@ -137,14 +137,31 @@ struct TeleprompterView: View {
             styledText
                 .multilineTextAlignment(place == "direita" || place == "esquerda" ? .leading : .center)
                 .frame(width: w - 16, alignment: place == "direita" || place == "esquerda" ? .leading : .center)
-                .padding(.top, h * 0.25)
+                .padding(.top, h * 0.3).padding(.bottom, h * 0.6)
                 .background(GeometryReader { g in Color.clear.onAppear { textHeight = g.size.height }.onChange(of: g.size.height) { _, v in textHeight = v } })
                 .offset(y: -offset)
+                .frame(width: w, height: h, alignment: .top)
+            // linha de leitura
+            Rectangle().fill(irixAccent.opacity(0.7)).frame(width: 4, height: fontSize * 1.2).frame(maxWidth: .infinity, alignment: .leading).padding(.top, h * 0.3 - fontSize * 0.1)
         }
         .frame(width: w, height: h)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture { if scrollMode == "auto" { scrolling.toggle() } }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .overlay(alignment: .bottom) {
-            if !cam.recording { Button("Editar") { editing = true }.font(.callout.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 7).background(.ultraThinMaterial, in: Capsule()).offset(y: 22) }
+            HStack(spacing: 10) {
+                if !cam.recording { Button { editing = true } label: { Label("Editar", systemImage: "pencil") } }
+                if scrollMode == "auto" {
+                    Button { scrolling.toggle() } label: { Image(systemName: scrolling ? "pause.fill" : "play.fill") }
+                    Button { speed = max(10, speed - 8) } label: { Image(systemName: "minus") }
+                    Text("\(Int(speed))").monospacedDigit()
+                    Button { speed = min(160, speed + 8) } label: { Image(systemName: "plus") }
+                }
+                Button { offset = 0; pointer = 0 } label: { Image(systemName: "arrow.up.to.line") }
+            }
+            .font(.callout.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.55), in: Capsule()).offset(y: 24)
         }
         .position(x: x, y: y)
         .gesture(DragGesture().onChanged { g in offset = max(0, offset - g.translation.height / 10) })
@@ -152,6 +169,7 @@ struct TeleprompterView: View {
 
     @ViewBuilder private var styledText: some View {
         let t = Text(script.isEmpty ? "Toque em Editar para escrever o que vai falar." : script).font(Prompter.font(fontId, fontSize)).lineSpacing(fontSize * 0.12)
+            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
         if textGrad >= 0 && textGrad < Prompter.gradients.count {
             let g = Prompter.gradients[textGrad]
             t.foregroundStyle(LinearGradient(colors: [Prompter.color(g.0), Prompter.color(g.1)], startPoint: .leading, endPoint: .trailing)).shadow(color: .black.opacity(0.6), radius: 2)
@@ -176,7 +194,9 @@ struct TeleprompterView: View {
         guard let (k, _) = best else { return }
         pointer = k + 1
         let frac = Double(tk[k].1) / Double(max(1, script.count))
-        withAnimation(.easeOut(duration: 0.45)) { offset = max(0, frac * textHeight - fontSize * 1.5) }
+        let h = UIScreen.main.bounds.height * (place == "topo" ? 0.36 : 0.5)
+        let contentH = max(1, textHeight - h * 0.9)                        // altura só do texto (sem as margens)
+        withAnimation(.easeOut(duration: 0.45)) { offset = max(0, frac * contentH - fontSize * 0.2) }
     }
 
     // MARK: controles
