@@ -69,6 +69,19 @@ final class AudioAnalysis {
         voiceThreshold = max(floor + 12, -48)
     }
 
+    /// ponto mais silencioso (média de 60 ms) entre lo e hi: fronteira real entre duas palavras
+    func quietestPoint(_ lo: Double, _ hi: Double) -> Double {
+        let a = frameIndex(lo), b = min(levels.count, frameIndex(hi) + 1)
+        guard b - a >= 3 else { return (lo + hi) / 2 }
+        var best = a, bv = Float.greatestFiniteMagnitude
+        for i in a..<b {
+            let x = max(0, i - 1), y = min(levels.count, i + 2)
+            let m = levels[x..<y].reduce(0, +) / Float(y - x)
+            if m < bv { bv = m; best = i }
+        }
+        return (Double(best) + 0.5) * Double(frameSize) / sampleRate
+    }
+
     func frameIndex(_ t: Double) -> Int { max(0, min(levels.count, Int(t * sampleRate) / frameSize)) }
 
     /// Existe voz (pelo menos 80 ms seguidos acima do limiar) entre a e b?

@@ -76,53 +76,108 @@ enum QA {
     }
 
     /// corrige antes do render (bordas de palavras, cortes sobre som, planos longos) e recalcula zoom, rosto e legendas
-    /// nunca cortar fala: o reconhecimento costuma marcar o fim da palavra antes do fim real da sílaba (s, r, vogal átona).
-    /// Cada corte só acontece depois de um silêncio de verdade (80 ms abaixo do ruído de fundo + 8 dB), com sobra mínima
-    /// de 0,12 s depois da última palavra e 0,08 s antes da primeira, sem invadir a palavra vizinha.
+    /// nunca cortar fala: os tempos das palavras do reconhecimento são aproximados (às vezes um chute proporcional),
+    /// então cada ponto de corte é levado para a pausa real mais próxima no áudio (ou, sem pausa, para o ponto mais
+    /// baixo entre as duas palavras). Para trás conta em dobro: na dúvida, mantém fala em vez de comer.
     static func protectWords(_ tr: Transcript, _ tl: inout Timeline, samples: [Float], sr: Double) -> Int {
         let W = tr.words
         guard !tl.clips.isEmpty, !W.isEmpty else { return 0 }
+        let hop = 0.01
         let dur = max(tr.duration, Double(samples.count) / sr)
-        let hasAudio = samples.count > Int(sr)
-        var thr = -50.0
-        if hasAudio {
-            var levels: [Double] = []
-            var t = 0.0
-            while t < Double(samples.count) / sr { levels.append(rms(samples, sr: sr, t, 0.03)); t += 0.05 }
-            let sorted = levels.filter { $0 > -95 }.sorted()
-            if !sorted.isEmpty { thr = max(sorted[Int(Double(sorted.count) * 0.15)] + 8, -55) }
-        }
-        func quiet(_ t: Double, _ len: Double) -> Bool {
-            guard hasAudio else { return true }
-            var x = t
-            while x <= t + len { if rms(samples, sr: sr, x, 0.03) > thr { return false }; x += 0.02 }
-            return true
-        }
         var fixed = 0
+        guard samples.count > Int(sr) else {
+            // sem áudio: só garante sobra mínima
+            for i in tl.clips.indices {
+                let c = tl.clips[i]
+                let inside = W.indices.filter { W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
+                guard let f = inside.first, let l = inside.last else { continue }
+                let nx = l + 1 < W.count ? W[l + 1].start - 0.03 : dur
+                if W[l].end + 0.12 < nx, tl.clips[i].srcOut < W[l].end + 0.12 { tl.clips[i].srcOut = W[l].end + 0.12; fixed += 1 }
+                let pv = f > 0 ? W[f - 1].end + 0.03 : 0
+                if W[f].start - 0.08 > pv, tl.clips[i].srcIn > W[f].start - 0.08 { tl.clips[i].srcIn = W[f].start - 0.08; fixed += 1 }
+            }
+            return fixed
+        }
+        // energia a cada 10 ms (janela de 30 ms)
+        let n = Int(Double(samples.count) / sr / hop)
+        var e = [Double](repeating: -99, count: n)
+        for k in 0..<n { e[k] = rms(samples, sr: sr, Double(k) * hop, 0.03) }
+        let sorted = e.filter { $0 > -95 }.sorted()
+        let thr = sorted.isEmpty ? -50 : max(sorted[Int(Double(sorted.count) * 0.15)] + 8, -55)
+        func idx(_ t: Double) -> Int { max(0, min(n - 1, Int(t / hop))) }
+        /// pausas (>= 60 ms abaixo do limiar) dentro de [lo, hi]
+        func pauses(_ lo: Double, _ hi: Double) -> [(Double, Double)] {
+            var out: [(Double, Double)] = []
+            var k = idx(lo), start: Int? = nil
+            let end = idx(hi)
+            while k <= end {
+                if e[k] < thr { if start == nil { start = k } } else if let s0 = start { if k - s0 >= 6 { out.append((Double(s0) * hop, Double(k) * hop)) }; start = nil }
+                k += 1
+            }
+            if let s0 = start, end - s0 >= 6 { out.append((Double(s0) * hop, Double(end) * hop)) }
+            return out
+        }
+        func lowest(_ lo: Double, _ hi: Double) -> Double {
+            var best = idx(lo), bv = Double.greatestFiniteMagnitude
+            for k in idx(lo)...max(idx(lo), idx(hi)) {
+                let m = (e[max(0, k - 2)] + e[k] + e[min(n - 1, k + 2)]) / 3
+                if m < bv { bv = m; best = k }
+            }
+            return Double(best) * hop
+        }
         for i in tl.clips.indices {
             let c = tl.clips[i]
             let inside = W.indices.filter { W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
             guard let f = inside.first, let l = inside.last else { continue }
+            // fim do trecho
             let contNext = i + 1 < tl.clips.count && abs(tl.clips[i + 1].srcIn - c.srcOut) < 0.03
             if !contNext {
-                let nextStart = l + 1 < W.count ? W[l + 1].start : dur
-                let limit = min(nextStart - 0.03, W[l].end + 0.7, dur)
-                var e = W[l].end
-                while e < limit && !quiet(e, 0.08) { e += 0.01 }
-                let want = min(limit, max(W[l].end + 0.12, e + 0.05))
-                if want > c.srcOut + 0.005 { tl.clips[i].srcOut = (want * 1000).rounded() / 1000; fixed += 1 }
+                let next: Word? = l + 1 < W.count ? W[l + 1] : nil
+                let nominal = next.map { (W[l].end + $0.start) / 2 } ?? (W[l].end + 0.15)
+                let lo = max(W[l].start + 0.08, nominal - 0.3)
+                let hi = next.map { min($0.end - 0.06, nominal + 0.45) } ?? min(dur, W[l].end + 0.8)
+                if hi > lo {
+                    var cut: Double
+                    let ps = pauses(lo, hi)
+                    if let p = ps.min(by: { cost($0, nominal, back: true) < cost($1, nominal, back: true) }) {
+                        cut = p.0 + min(0.08, (p.1 - p.0) / 2)
+                    } else {
+                        cut = lowest(max(lo, nominal - 0.12), min(hi, nominal + 0.25))
+                    }
+                    cut = (cut * 1000).rounded() / 1000
+                    if abs(cut - c.srcOut) > 0.01 && cut > c.srcIn + 0.2 { tl.clips[i].srcOut = cut; fixed += 1 }
+                }
             }
+            // início do trecho
             let contPrev = i > 0 && abs(tl.clips[i - 1].srcOut - c.srcIn) < 0.03
             if !contPrev {
-                let prevEnd = f > 0 ? W[f - 1].end : 0
-                let limit = max(prevEnd + 0.03, W[f].start - 0.5, 0)
-                var a = W[f].start
-                while a > limit && !quiet(a - 0.06, 0.06) { a -= 0.01 }
-                let want = max(limit, min(W[f].start - 0.08, a - 0.04))
-                if want < c.srcIn - 0.005 { tl.clips[i].srcIn = (want * 1000).rounded() / 1000; fixed += 1 }
+                let prev: Word? = f > 0 ? W[f - 1] : nil
+                let nominal = prev.map { ($0.end + W[f].start) / 2 } ?? max(0, W[f].start - 0.12)
+                let lo = prev.map { max($0.start + 0.06, nominal - 0.45) } ?? max(0, W[f].start - 0.8)
+                let hi = min(W[f].end - 0.08, nominal + 0.3)
+                if hi > lo {
+                    var cut: Double
+                    let ps = pauses(lo, hi)
+                    if let p = ps.min(by: { cost($0, nominal, back: false) < cost($1, nominal, back: false) }) {
+                        cut = p.1 - min(0.06, (p.1 - p.0) / 2)
+                    } else {
+                        cut = lowest(max(lo, nominal - 0.25), min(hi, nominal + 0.12))
+                    }
+                    cut = max(0, (cut * 1000).rounded() / 1000)
+                    if abs(cut - c.srcIn) > 0.01 && cut < tl.clips[i].srcOut - 0.2 { tl.clips[i].srcIn = cut; fixed += 1 }
+                }
             }
         }
         return fixed
+    }
+
+    /// custo de uma pausa como ponto de corte: perto do ponto previsto, mais longa é melhor; ir para dentro da fala
+    /// que fica (para trás no fim do trecho, para frente no início) custa o dobro
+    private static func cost(_ p: (Double, Double), _ nominal: Double, back: Bool) -> Double {
+        let c = (p.0 + p.1) / 2
+        let d = c - nominal
+        let wrongSide = back ? d < 0 : d > 0
+        return abs(d) * (wrongSide ? 2 : 1) - 0.4 * min(0.4, p.1 - p.0)
     }
 
     static func prefix(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: inout Timeline, samples: [Float], sr: Double, vision: VisionData?) -> [String] {

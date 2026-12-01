@@ -46,12 +46,18 @@ enum Transcriber {
                     guard !toks.isEmpty else { continue }
                     let a = tr.start.seconds, b = max(tr.end.seconds, a + 0.05)
                     let chars = Double(toks.reduce(0) { $0 + $1.count })
-                    var t = a
-                    for tok in toks {
-                        let d = (b - a) * Double(tok.count) / max(chars, 1)
-                        out.append(Word(text: tok, start: t, end: t + d))
-                        t += d
+                    // vários tokens no mesmo trecho: a divisão proporcional é só um chute; cada fronteira
+                    // vai para o ponto mais silencioso por perto (senão o corte cai no meio da palavra)
+                    var cuts: [Double] = [a]
+                    var acc = 0.0
+                    for tok in toks.dropLast() {
+                        acc += Double(tok.count)
+                        let guess = a + (b - a) * acc / max(chars, 1)
+                        let lo = max(cuts.last! + 0.06, guess - 0.15), hi = min(b - 0.06, guess + 0.15)
+                        cuts.append(hi > lo ? audio.quietestPoint(lo, hi) : guess)
                     }
+                    cuts.append(b)
+                    for (k, tok) in toks.enumerated() { out.append(Word(text: tok, start: cuts[k], end: max(cuts[k + 1], cuts[k] + 0.05))) }
                     progress(min(0.99, b / total))
                 }
             }
