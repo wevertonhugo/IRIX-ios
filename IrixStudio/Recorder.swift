@@ -99,6 +99,11 @@ struct TeleprompterView: View {
     @State private var panel: String? = nil
     @State private var snapshot: [String: Any] = [:]
     @State private var pointer = 0
+    @State private var display = 0.0                 // palavra que está sendo lida (contínuo, para rolar suave)
+    @State private var rate = 2.3                    // palavras por segundo (aprende com a sua fala)
+    @State private var lastHit = Date.distantPast
+    @State private var topsCache: [CGFloat] = []
+    @State private var topsKey = ""
     @State private var elapsed = 0.0
     @State private var recStart: Date?
     private let timer = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect()
@@ -128,7 +133,8 @@ struct TeleprompterView: View {
         .onDisappear { cam.shutdown() }
         .onReceive(timer) { _ in
             if let s = recStart { elapsed = Date().timeIntervalSince(s) }
-            if scrolling && scrollMode == "auto" { offset = min(max(0, textHeight - fontSize * 3), offset + speed / 30) }
+            if scrolling && (scrollMode == "auto" || scrollMode == "manual") { offset = min(max(0, textHeight - fontSize * 3), offset + speed / 30) }
+            if scrollMode == "voz" { voiceTick() }
         }
         .onChange(of: cam.heard) { _, w in if scrollMode == "voz" { follow(w) } }
         .onChange(of: cam.finished) { _, url in
@@ -147,7 +153,7 @@ struct TeleprompterView: View {
             NavigationStack {
                 TextEditor(text: $script).padding()
                     .navigationTitle("Texto do teleprompter").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { editing = false; pointer = 0; offset = 0 } } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { editing = false; pointer = 0; display = 0; offset = 0; topsKey = "" } } }
             }
         }
         .statusBarHidden()
@@ -174,18 +180,18 @@ struct TeleprompterView: View {
         .frame(width: w, height: h)
         .clipped()
         .contentShape(Rectangle())
-        .onTapGesture { if scrollMode == "auto" { scrolling.toggle() } }
+        .onTapGesture { if scrollMode != "voz" { scrolling.toggle() } }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .overlay(alignment: .bottom) {
             HStack(spacing: 10) {
                 if !cam.recording { Button { editing = true } label: { Label("Editar", systemImage: "pencil") } }
-                if scrollMode == "auto" {
+                if scrollMode != "voz" {
                     Button { scrolling.toggle() } label: { Image(systemName: scrolling ? "pause.fill" : "play.fill") }
                     Button { speed = max(10, speed - 8) } label: { Image(systemName: "minus") }
                     Text("\(Int(speed))").monospacedDigit()
                     Button { speed = min(160, speed + 8) } label: { Image(systemName: "plus") }
                 }
-                Button { offset = 0; pointer = 0 } label: { Image(systemName: "arrow.up.to.line") }
+                Button { offset = 0; pointer = 0; display = 0; lastHit = .distantPast } label: { Image(systemName: "arrow.up.to.line") }
                 if scrollMode == "voz" { Text(heardCount > 0 ? "ouvindo ✓" : "ouvindo…").font(.caption).foregroundStyle(heardCount > 0 ? .green : .white) }
             }
             .font(.callout.weight(.semibold)).foregroundStyle(.white)
@@ -210,9 +216,10 @@ struct TeleprompterView: View {
     private var readAttributed: AttributedString {
         let txt = script.isEmpty ? "Toque em Editar para escrever o que vai falar." : script
         var a = AttributedString(txt)
-        guard scrollMode == "voz", pointer > 0 else { return a }
+        let read = min(Int(display), pointer + 3)
+        guard scrollMode == "voz", read > 0 else { return a }
         let ws = Prompter.words(txt)
-        guard pointer - 1 < ws.count, let r = Swift.Range(NSRange(location: 0, length: NSMaxRange(ws[pointer - 1].1)), in: txt),
+        guard read - 1 < ws.count, let r = Swift.Range(NSRange(location: 0, length: NSMaxRange(ws[read - 1].1)), in: txt),
               let ar = Swift.Range<AttributedString.Index>(r, in: a) else { return a }
         a[ar].foregroundColor = .white.opacity(0.4)
         return a
@@ -227,28 +234,70 @@ struct TeleprompterView: View {
         return out.sorted { $0.count > $1.count }
     }
 
-    /// acompanha a fala: acha no roteiro as últimas palavras ditas e põe a linha dessa palavra na linha de leitura
+    /// topo da linha de cada palavra (calculado uma vez por texto/fonte/largura)
+    private func wordTops() -> [CGFloat] {
+        let key = "\(script.hashValue)|\(fontId)|\(fontSize)|\(Int(textWidth))"
+        if key != topsKey {
+            let ws = Prompter.words(script)
+            let t = Prompter.lineTops(script, font: Prompter.uiFont(fontId, fontSize), width: textWidth, spacing: fontSize * 0.12, ranges: ws.map(\.1))
+            DispatchQueue.main.async { topsCache = t; topsKey = key }
+            return t
+        }
+        return topsCache
+    }
+
+    /// acompanha a fala: alinha as últimas palavras ouvidas com o roteiro (aceita palavra trocada, pulada ou a mais)
     private func follow(_ heard: [String]) {
         heardCount += 1
-        let hw = heard.map { Prompter.norm($0) }.filter { !$0.isEmpty }
-        guard let last = hw.last else { return }
+        let hw = Array(heard.map { Prompter.norm($0) }.filter { !$0.isEmpty }.suffix(8))
         let ws = Prompter.words(script)
-        guard !ws.isEmpty else { return }
-        var best: (k: Int, sc: Int)? = nil
-        let lo = max(0, pointer - 4), hi = min(ws.count, pointer + 60)
+        guard !hw.isEmpty, !ws.isEmpty else { return }
+        let lo = max(0, pointer - 12), hi = min(ws.count, pointer + 60)
         guard lo < hi else { return }
-        for k in lo..<hi where Prompter.same(ws[k].0, last) {
-            var sc = 1
-            for back in 1..<min(4, hw.count) where k - back >= 0 && Prompter.same(ws[k - back].0, hw[hw.count - 1 - back]) { sc += 1 }
-            let near = k - pointer <= 12
-            // palavra sozinha só vale se estiver logo à frente e não for curtinha; senão precisa de 2 palavras seguidas
-            guard sc >= 2 || (near && last.count >= 4) else { continue }
-            if best == nil || sc > best!.sc || (sc == best!.sc && abs(k - pointer) < abs(best!.k - pointer)) { best = (k, sc) }
+        var best: (k: Int, score: Double, sc: Int)? = nil
+        for drop in 0...1 where hw.count > drop {
+            let h = Array(hw.dropLast(drop))
+            guard let last = h.last else { continue }
+            for k in lo..<hi where Prompter.same(ws[k].0, last) {
+                var i = h.count - 2, j = k - 1, sc = 1, skips = 0
+                while i >= 0 && j >= 0 && skips <= 3 {
+                    if Prompter.same(ws[j].0, h[i]) { sc += 1; i -= 1; j -= 1 }
+                    else if i > 0 && Prompter.same(ws[j].0, h[i - 1]) { i -= 1; skips += 1 }     // palavra a mais na fala
+                    else { j -= 1; skips += 1 }                                                    // palavra do roteiro não ouvida
+                }
+                let dist = k - pointer
+                let ok = sc >= 2 || (dist >= -1 && dist <= 6 && last.count >= 4)
+                guard ok else { continue }
+                // voltar atrás só com bastante certeza (você releu um trecho)
+                if dist < -2 && sc < 3 { continue }
+                let score = Double(sc) - 0.04 * Double(abs(dist)) - Double(drop) * 0.5
+                if best == nil || score > best!.score { best = (k, score, sc) }
+            }
+            if best != nil { break }
         }
-        guard let k = best?.k, k + 1 >= pointer - 1 else { return }
-        pointer = max(pointer, k + 1)
-        let tops = Prompter.lineTops(script, font: Prompter.uiFont(fontId, fontSize), width: textWidth, spacing: fontSize * 0.12, ranges: [ws[k].1])
-        withAnimation(.easeOut(duration: 0.35)) { offset = max(0, tops[0]) }
+        guard let b = best else { return }
+        let newP = b.k + 1
+        let now = Date()
+        if newP > pointer {
+            let dt = now.timeIntervalSince(lastHit)
+            if dt > 0.3 && dt < 6 { rate = max(1.2, min(4.5, 0.7 * rate + 0.3 * Double(newP - pointer) / dt)) }
+            pointer = newP
+            display = max(display, Double(newP) - 0.5)
+        } else if newP < pointer - 2 {
+            pointer = newP; display = Double(newP)                                              // recomeçou um trecho
+        }
+        lastHit = now
+    }
+
+    /// 30x por segundo: enquanto você fala, segue no seu ritmo entre um reconhecimento e outro (no máximo 3 palavras à frente)
+    private func voiceTick() {
+        let speaking = cam.level > 0.3
+        if speaking && Date().timeIntervalSince(lastHit) < 3 { display = min(display + rate / 30, Double(pointer) + 3) }
+        let tops = wordTops()
+        guard !tops.isEmpty else { return }
+        let i = max(0, min(tops.count - 1, Int(display)))
+        let target = max(0, tops[i])
+        offset += (target - offset) * 0.18
     }
 
     // MARK: controles
@@ -355,10 +404,11 @@ struct TeleprompterView: View {
             default:
                 chips([("auto", "Automática"), ("voz", "Pela voz"), ("manual", "Manual")], selected: scrollMode) { m in
                     scrollMode = m
-                    if m == "voz" { cam.hints = voiceHints(); cam.startVoice() } else { cam.stopVoice() }
+                    if m == "voz" { cam.hints = voiceHints(); cam.startVoice(); pointer = 0; display = 0 } else { cam.stopVoice() }
+                    if m == "manual" { scrolling = true }
                 }
-                if scrollMode == "auto" { HStack { Image(systemName: "tortoise"); Slider(value: $speed, in: 10...120); Image(systemName: "hare") } }
-                Text(scrollMode == "voz" ? "O texto acompanha o que você fala (reconhecimento no próprio iPhone)." : scrollMode == "manual" ? "Arraste o texto com o dedo." : "Rola sozinho na velocidade escolhida quando a gravação começa.")
+                if scrollMode != "voz" { HStack { Image(systemName: "tortoise"); Slider(value: $speed, in: 10...160); Image(systemName: "hare") } }
+                Text(scrollMode == "voz" ? "O texto acompanha o que você fala (reconhecimento no próprio iPhone)." : scrollMode == "manual" ? "Rola agora mesmo na velocidade escolhida. Toque no texto para pausar e arraste para ajustar." : "Rola sozinho na velocidade escolhida quando a gravação começa.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -397,9 +447,9 @@ struct TeleprompterView: View {
     private func record() {
         if cam.recording { scrolling = false; recStart = nil; cam.stop(); return }
         panel = nil
-        countdown = 3
+        countdown = 5
         Task {
-            for k in stride(from: 3, to: 0, by: -1) { countdown = k; try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            for k in stride(from: 5, to: 0, by: -1) { countdown = k; try? await Task.sleep(nanoseconds: 1_000_000_000) }
             countdown = 0
             cam.start()
             recStart = Date(); elapsed = 0

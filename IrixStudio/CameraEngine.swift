@@ -327,7 +327,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         speechTask = rec.recognitionTask(with: req) { [weak self] res, err in
             guard let self else { return }
             if let res {
-                let words = res.bestTranscription.formattedString.split(separator: " ").suffix(5).map(String.init)
+                let words = res.bestTranscription.formattedString.split(separator: " ").suffix(8).map(String.init)
                 if !words.isEmpty { DispatchQueue.main.async { self.heard = words } }
             }
             if err != nil || (res?.isFinal ?? false) {
