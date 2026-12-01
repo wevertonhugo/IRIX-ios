@@ -79,7 +79,7 @@ enum QA {
     /// nunca cortar fala: os tempos das palavras do reconhecimento são aproximados (às vezes um chute proporcional),
     /// então cada ponto de corte é levado para a pausa real mais próxima no áudio (ou, sem pausa, para o ponto mais
     /// baixo entre as duas palavras). Para trás conta em dobro: na dúvida, mantém fala em vez de comer.
-    static func protectWords(_ tr: Transcript, _ tl: inout Timeline, samples: [Float], sr: Double) -> Int {
+    static func protectWords(_ tr: Transcript, _ tl: inout Timeline, samples: [Float], sr: Double, removed: Set<Int> = []) -> Int {
         let W = tr.words
         guard !tl.clips.isEmpty, !W.isEmpty else { return 0 }
         let hop = 0.01
@@ -89,7 +89,7 @@ enum QA {
             // sem áudio: só garante sobra mínima
             for i in tl.clips.indices {
                 let c = tl.clips[i]
-                let inside = W.indices.filter { W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
+                let inside = W.indices.filter { !removed.contains($0) && W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
                 guard let f = inside.first, let l = inside.last else { continue }
                 let nx = l + 1 < W.count ? W[l + 1].start - 0.03 : dur
                 if W[l].end + 0.12 < nx, tl.clips[i].srcOut < W[l].end + 0.12 { tl.clips[i].srcOut = W[l].end + 0.12; fixed += 1 }
@@ -127,41 +127,38 @@ enum QA {
         }
         for i in tl.clips.indices {
             let c = tl.clips[i]
-            let inside = W.indices.filter { W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
+            let inside = W.indices.filter { !removed.contains($0) && W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
             guard let f = inside.first, let l = inside.last else { continue }
-            // fim do trecho
+            // fim do trecho: a primeira pausa real logo depois da última palavra que fica
+            // (nem antes, para não comer a palavra; nem depois, para não trazer a palavra cortada / repetida)
             let contNext = i + 1 < tl.clips.count && abs(tl.clips[i + 1].srcIn - c.srcOut) < 0.03
             if !contNext {
                 let next: Word? = l + 1 < W.count ? W[l + 1] : nil
-                let nominal = next.map { (W[l].end + $0.start) / 2 } ?? (W[l].end + 0.15)
-                let lo = max(W[l].start + 0.08, nominal - 0.3)
-                let hi = next.map { min($0.end - 0.06, nominal + 0.45) } ?? min(dur, W[l].end + 0.8)
+                let lo = max(W[l].start + 0.1, W[l].end - 0.1)
+                let hi = next.map { min($0.end - 0.06, W[l].end + 0.6) } ?? min(dur, W[l].end + 0.8)
                 if hi > lo {
                     var cut: Double
-                    let ps = pauses(lo, hi)
-                    if let p = ps.min(by: { cost($0, nominal, back: true) < cost($1, nominal, back: true) }) {
+                    if let p = pauses(lo, hi).first {
                         cut = p.0 + min(0.08, (p.1 - p.0) / 2)
                     } else {
-                        cut = lowest(max(lo, nominal - 0.12), min(hi, nominal + 0.25))
+                        cut = lowest(max(lo, W[l].end - 0.05), min(hi, W[l].end + 0.25))
                     }
                     cut = (cut * 1000).rounded() / 1000
                     if abs(cut - c.srcOut) > 0.01 && cut > c.srcIn + 0.2 { tl.clips[i].srcOut = cut; fixed += 1 }
                 }
             }
-            // início do trecho
+            // início do trecho: a última pausa real logo antes da primeira palavra que fica
             let contPrev = i > 0 && abs(tl.clips[i - 1].srcOut - c.srcIn) < 0.03
             if !contPrev {
                 let prev: Word? = f > 0 ? W[f - 1] : nil
-                let nominal = prev.map { ($0.end + W[f].start) / 2 } ?? max(0, W[f].start - 0.12)
-                let lo = prev.map { max($0.start + 0.06, nominal - 0.45) } ?? max(0, W[f].start - 0.8)
-                let hi = min(W[f].end - 0.08, nominal + 0.3)
+                let lo = prev.map { max($0.start + 0.06, W[f].start - 0.6) } ?? max(0, W[f].start - 0.8)
+                let hi = min(W[f].end - 0.08, W[f].start + 0.1)
                 if hi > lo {
                     var cut: Double
-                    let ps = pauses(lo, hi)
-                    if let p = ps.min(by: { cost($0, nominal, back: false) < cost($1, nominal, back: false) }) {
+                    if let p = pauses(lo, hi).last {
                         cut = p.1 - min(0.06, (p.1 - p.0) / 2)
                     } else {
-                        cut = lowest(max(lo, nominal - 0.25), min(hi, nominal + 0.12))
+                        cut = lowest(max(lo, W[f].start - 0.25), min(hi, W[f].start + 0.05))
                     }
                     cut = max(0, (cut * 1000).rounded() / 1000)
                     if abs(cut - c.srcIn) > 0.01 && cut < tl.clips[i].srcOut - 0.2 { tl.clips[i].srcIn = cut; fixed += 1 }
@@ -171,18 +168,9 @@ enum QA {
         return fixed
     }
 
-    /// custo de uma pausa como ponto de corte: perto do ponto previsto, mais longa é melhor; ir para dentro da fala
-    /// que fica (para trás no fim do trecho, para frente no início) custa o dobro
-    private static func cost(_ p: (Double, Double), _ nominal: Double, back: Bool) -> Double {
-        let c = (p.0 + p.1) / 2
-        let d = c - nominal
-        let wrongSide = back ? d < 0 : d > 0
-        return abs(d) * (wrongSide ? 2 : 1) - 0.4 * min(0.4, p.1 - p.0)
-    }
-
     static func prefix(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: inout Timeline, samples: [Float], sr: Double, vision: VisionData?) -> [String] {
         var done: [String] = []
-        let prot = protectWords(tr, &tl, samples: samples, sr: sr)
+        let prot = protectWords(tr, &tl, samples: samples, sr: sr, removed: TimelineBuilder.removedWordSet(plan))
         if prot > 0 { done.append("\(prot) ponto(s) de corte afastado(s) da fala para não cortar palavra ao meio"); rederive(tr, an, plan, &tl, vision: vision) }
         var last = ""
         let W = tr.words
@@ -231,7 +219,7 @@ enum QA {
             }
             rederive(tr, an, plan, &tl, vision: vision)
         }
-        let prot2 = protectWords(tr, &tl, samples: samples, sr: sr)
+        let prot2 = protectWords(tr, &tl, samples: samples, sr: sr, removed: TimelineBuilder.removedWordSet(plan))
         if prot2 > 0 { rederive(tr, an, plan, &tl, vision: vision) }
         return done
     }
