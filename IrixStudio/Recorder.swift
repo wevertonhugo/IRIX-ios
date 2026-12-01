@@ -212,13 +212,12 @@ struct TeleprompterView: View {
         var a = AttributedString(txt)
         guard scrollMode == "voz", pointer > 0 else { return a }
         let ws = Prompter.words(txt)
-        guard pointer - 1 < ws.count, let r = Range(NSRange(location: 0, length: NSMaxRange(ws[pointer - 1].1)), in: txt),
-              let ar = Range(r, in: a) else { return a }
+        guard pointer - 1 < ws.count, let r = Swift.Range(NSRange(location: 0, length: NSMaxRange(ws[pointer - 1].1)), in: txt),
+              let ar = Swift.Range<AttributedString.Index>(r, in: a) else { return a }
         a[ar].foregroundColor = .white.opacity(0.4)
         return a
     }
 
-    /// acompanha a fala: acha no roteiro as últimas palavras ditas e põe a linha dessa palavra na linha de leitura
     /// palavras mais longas do roteiro (sem repetir) para o reconhecimento de fala
     private func voiceHints() -> [String] {
         var seen = Set<String>(), out: [String] = []
@@ -228,6 +227,7 @@ struct TeleprompterView: View {
         return out.sorted { $0.count > $1.count }
     }
 
+    /// acompanha a fala: acha no roteiro as últimas palavras ditas e põe a linha dessa palavra na linha de leitura
     private func follow(_ heard: [String]) {
         heardCount += 1
         let hw = heard.map { Prompter.norm($0) }.filter { !$0.isEmpty }
