@@ -56,6 +56,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var speechReq: SFSpeechAudioBufferRecognitionRequest?
     private var speechTask: SFSpeechRecognitionTask?
     private var voiceOn = false
+    private var onDeviceOK = true
 
     func setup() {
         Task {
@@ -316,16 +317,20 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         guard voiceOn, let rec = recognizer, rec.isAvailable else { return }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        req.taskHint = .dictation
+        if rec.supportsOnDeviceRecognition && onDeviceOK { req.requiresOnDeviceRecognition = true }
         speechReq = req
+        let started = Date()
         speechTask = rec.recognitionTask(with: req) { [weak self] res, err in
             guard let self else { return }
             if let res {
-                let words = res.bestTranscription.segments.suffix(6).map { $0.substring }
-                DispatchQueue.main.async { self.heard = words }
+                let words = res.bestTranscription.formattedString.split(separator: " ").suffix(5).map(String.init)
+                if !words.isEmpty { DispatchQueue.main.async { self.heard = words } }
             }
             if err != nil || (res?.isFinal ?? false) {
-                self.queue.asyncAfter(deadline: .now() + 0.1) { if self.voiceOn { self.newSpeechTask() } }
+                // o modelo de pt-BR no aparelho às vezes não está baixado: cai para o reconhecimento normal
+                if err != nil && Date().timeIntervalSince(started) < 2 { self.onDeviceOK = false }
+                self.queue.asyncAfter(deadline: .now() + 0.15) { if self.voiceOn { self.speechReq?.endAudio(); self.newSpeechTask() } }
             }
         }
     }

@@ -17,14 +17,49 @@ enum Prompter {
     static let fonts: [(String, String)] = [("sistema", "Padrão"), ("arredondada", "Arredondada"), ("serifada", "Serifada"), ("Anton", "Anton"), ("Inter Black", "Inter"), ("mono", "Mono")]
     static let filters: [(String, String)] = [("none", "Nenhum"), ("retro", "Retrô"), ("suave", "Suave"), ("cor", "Cor viva"), ("quente", "Quente"), ("pb", "P&B"),
                                               ("espelho", "Espelho"), ("grade", "Grade"), ("mosaico", "Mosaico"), ("pixel", "Pixel")]
-    static func font(_ id: String, _ size: CGFloat) -> Font {
+    /// a mesma fonte para desenhar e para medir onde cada palavra fica (assim a rolagem pela voz acerta a linha)
+    static func uiFont(_ id: String, _ size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .semibold)
         switch id {
-        case "arredondada": return .system(size: size, weight: .semibold, design: .rounded)
-        case "serifada": return .system(size: size, weight: .semibold, design: .serif)
-        case "mono": return .system(size: size, weight: .medium, design: .monospaced)
-        case "sistema": return .system(size: size, weight: .semibold)
-        default: return Font(CaptionRenderer.uiFont(id, size: size) as CTFont)
+        case "arredondada": return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
+        case "serifada": return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? base
+        case "mono": return .monospacedSystemFont(ofSize: size, weight: .medium)
+        case "sistema": return base
+        default: return CaptionRenderer.uiFont(id, size: size)
         }
+    }
+    static func font(_ id: String, _ size: CGFloat) -> Font { Font(uiFont(id, size) as CTFont) }
+
+    /// palavras do roteiro (normalizadas) e onde estão no texto
+    static func words(_ text: String) -> [(String, NSRange)] {
+        let ns = text as NSString
+        guard let re = try? NSRegularExpression(pattern: "\\S+") else { return [] }
+        return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            let w = norm(ns.substring(with: m.range))
+            return w.isEmpty ? nil : (w, m.range)
+        }
+    }
+    static func norm(_ w: String) -> String {
+        let n = TextUtil.stripAccents(TextUtil.norm(w)).replacingOccurrences(of: " ", with: "")
+        let nums = ["1": "um", "2": "dois", "3": "tres", "4": "quatro", "5": "cinco", "6": "seis", "7": "sete", "8": "oito", "9": "nove", "10": "dez"]
+        return nums[n] ?? n
+    }
+    /// parecidas o bastante (o reconhecimento erra letras, plural, conjugação)
+    static func same(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        if a.count >= 4 && b.count >= 4 && a.prefix(4) == b.prefix(4) && abs(a.count - b.count) <= 3 { return true }
+        if a.count >= 5 && b.count >= 5 { return SeqMatch.ratio(a, b) >= 0.8 }
+        return false
+    }
+    /// topo da linha de cada palavra, medido com o mesmo tipo de letra, largura e espaçamento da tela
+    static func lineTops(_ text: String, font: UIFont, width: CGFloat, spacing: CGFloat, ranges: [NSRange]) -> [CGFloat] {
+        guard width > 10 else { return ranges.map { _ in 0 } }
+        let para = NSMutableParagraphStyle(); para.lineSpacing = spacing
+        let storage = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: para])
+        let lm = NSLayoutManager()
+        let tc = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude)); tc.lineFragmentPadding = 0
+        lm.addTextContainer(tc); storage.addLayoutManager(lm); lm.ensureLayout(for: tc)
+        return ranges.map { r in lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: r.location), effectiveRange: nil).minY }
     }
     static func color(_ hex: String) -> Color { Color(CaptionRenderer.color(hex: hex) ?? .white) }
     static func ci(_ hex: String) -> CIColor { CIColor(color: CaptionRenderer.color(hex: hex) ?? .white) }
@@ -68,16 +103,8 @@ struct TeleprompterView: View {
     @State private var recStart: Date?
     private let timer = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect()
 
-    private var tokens: [(String, Int)] {
-        var out: [(String, Int)] = []
-        var pos = 0
-        for w in script.split(whereSeparator: { $0 == " " || $0 == "\n" }) {
-            let r = script.range(of: w, range: script.index(script.startIndex, offsetBy: min(pos, script.count))..<script.endIndex)
-            let at = r.map { script.distance(from: script.startIndex, to: $0.lowerBound) } ?? pos
-            out.append((TextUtil.stripAccents(TextUtil.norm(String(w))), at)); pos = at + w.count
-        }
-        return out
-    }
+    @State private var textWidth: CGFloat = 0
+    @State private var heardCount = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -138,7 +165,7 @@ struct TeleprompterView: View {
                 .multilineTextAlignment(place == "direita" || place == "esquerda" ? .leading : .center)
                 .frame(width: w - 16, alignment: place == "direita" || place == "esquerda" ? .leading : .center)
                 .padding(.top, h * 0.3).padding(.bottom, h * 0.6)
-                .background(GeometryReader { g in Color.clear.onAppear { textHeight = g.size.height }.onChange(of: g.size.height) { _, v in textHeight = v } })
+                .background(GeometryReader { g in Color.clear.onAppear { textHeight = g.size.height; textWidth = w - 16 }.onChange(of: g.size.height) { _, v in textHeight = v; textWidth = w - 16 } })
                 .offset(y: -offset)
                 .frame(width: w, height: h, alignment: .top)
             // linha de leitura
@@ -159,6 +186,7 @@ struct TeleprompterView: View {
                     Button { speed = min(160, speed + 8) } label: { Image(systemName: "plus") }
                 }
                 Button { offset = 0; pointer = 0 } label: { Image(systemName: "arrow.up.to.line") }
+                if scrollMode == "voz" { Text(heardCount > 0 ? "ouvindo ✓" : "ouvindo…").font(.caption).foregroundStyle(heardCount > 0 ? .green : .white) }
             }
             .font(.callout.weight(.semibold)).foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.55), in: Capsule()).offset(y: 24)
@@ -168,7 +196,7 @@ struct TeleprompterView: View {
     }
 
     @ViewBuilder private var styledText: some View {
-        let t = Text(script.isEmpty ? "Toque em Editar para escrever o que vai falar." : script).font(Prompter.font(fontId, fontSize)).lineSpacing(fontSize * 0.12)
+        let t = Text(readAttributed).font(Prompter.font(fontId, fontSize)).lineSpacing(fontSize * 0.12)
             .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
         if textGrad >= 0 && textGrad < Prompter.gradients.count {
             let g = Prompter.gradients[textGrad]
@@ -178,25 +206,40 @@ struct TeleprompterView: View {
         }
     }
 
-    /// acompanha a fala: acha no roteiro as últimas palavras ditas e rola até elas
+    /// roteiro com o que já foi lido mais apagado (só na rolagem pela voz)
+    private var readAttributed: AttributedString {
+        let txt = script.isEmpty ? "Toque em Editar para escrever o que vai falar." : script
+        var a = AttributedString(txt)
+        guard scrollMode == "voz", pointer > 0 else { return a }
+        let ws = Prompter.words(txt)
+        guard pointer - 1 < ws.count, let r = Range(NSRange(location: 0, length: NSMaxRange(ws[pointer - 1].1)), in: txt),
+              let ar = Range(r, in: a) else { return a }
+        a[ar].foregroundColor = .white.opacity(0.4)
+        return a
+    }
+
+    /// acompanha a fala: acha no roteiro as últimas palavras ditas e põe a linha dessa palavra na linha de leitura
     private func follow(_ heard: [String]) {
-        let hw = heard.map { TextUtil.stripAccents(TextUtil.norm($0)) }.filter { !$0.isEmpty }
+        heardCount += 1
+        let hw = heard.map { Prompter.norm($0) }.filter { !$0.isEmpty }
         guard let last = hw.last else { return }
-        let tk = tokens
-        guard !tk.isEmpty else { return }
-        var best: (Int, Int)? = nil
-        for k in max(0, pointer - 3)..<min(tk.count, pointer + 40) where tk[k].0 == last {
+        let ws = Prompter.words(script)
+        guard !ws.isEmpty else { return }
+        var best: (k: Int, sc: Int)? = nil
+        let lo = max(0, pointer - 4), hi = min(ws.count, pointer + 60)
+        guard lo < hi else { return }
+        for k in lo..<hi where Prompter.same(ws[k].0, last) {
             var sc = 1
-            if hw.count > 1, k > 0, tk[k - 1].0 == hw[hw.count - 2] { sc += 1 }
-            if hw.count > 2, k > 1, tk[k - 2].0 == hw[hw.count - 3] { sc += 1 }
-            if sc >= 2 || last.count >= 6 { if best == nil || sc > best!.1 { best = (k, sc) } }
+            for back in 1..<min(4, hw.count) where k - back >= 0 && Prompter.same(ws[k - back].0, hw[hw.count - 1 - back]) { sc += 1 }
+            let near = k - pointer <= 12
+            // palavra sozinha só vale se estiver logo à frente e não for curtinha; senão precisa de 2 palavras seguidas
+            guard sc >= 2 || (near && last.count >= 4) else { continue }
+            if best == nil || sc > best!.sc || (sc == best!.sc && abs(k - pointer) < abs(best!.k - pointer)) { best = (k, sc) }
         }
-        guard let (k, _) = best else { return }
-        pointer = k + 1
-        let frac = Double(tk[k].1) / Double(max(1, script.count))
-        let h = UIScreen.main.bounds.height * (place == "topo" ? 0.36 : 0.5)
-        let contentH = max(1, textHeight - h * 0.9)                        // altura só do texto (sem as margens)
-        withAnimation(.easeOut(duration: 0.45)) { offset = max(0, frac * contentH - fontSize * 0.2) }
+        guard let k = best?.k, k + 1 >= pointer - 1 else { return }
+        pointer = max(pointer, k + 1)
+        let tops = Prompter.lineTops(script, font: Prompter.uiFont(fontId, fontSize), width: textWidth, spacing: fontSize * 0.12, ranges: [ws[k].1])
+        withAnimation(.easeOut(duration: 0.35)) { offset = max(0, tops[0]) }
     }
 
     // MARK: controles
