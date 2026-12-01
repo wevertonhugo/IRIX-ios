@@ -192,7 +192,7 @@ struct TeleprompterView: View {
                     Button { speed = min(160, speed + 8) } label: { Image(systemName: "plus") }
                 }
                 Button { offset = 0; pointer = 0; display = 0; lastHit = .distantPast } label: { Image(systemName: "arrow.up.to.line") }
-                if scrollMode == "voz" { Text(heardCount > 0 ? "ouvindo ✓" : "ouvindo…").font(.caption).foregroundStyle(heardCount > 0 ? .green : .white) }
+                if scrollMode == "voz" { let live = Date().timeIntervalSince(cam.lastHeardAt) < 2.5; Text(live ? "ouvindo ✓" : (cam.level > 0.3 ? "reconectando…" : "ouvindo…")).font(.caption).foregroundStyle(live ? .green : .white) }
             }
             .font(.callout.weight(.semibold)).foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.55), in: Capsule()).offset(y: 24)
@@ -292,7 +292,10 @@ struct TeleprompterView: View {
     /// 30x por segundo: enquanto você fala, segue no seu ritmo entre um reconhecimento e outro (no máximo 3 palavras à frente)
     private func voiceTick() {
         let speaking = cam.level > 0.3
-        if speaking && Date().timeIntervalSince(lastHit) < 3 { display = min(display + rate / 30, Double(pointer) + 3) }
+        let gap = Date().timeIntervalSince(lastHit)
+        if speaking && gap < 3 { display = min(display + rate / 30, Double(pointer) + 3) }
+        // o reconhecimento ficou mudo mas você continua falando: segue no seu ritmo (até 12 palavras) enquanto ele volta
+        else if speaking && pointer > 0 && gap < 20 { display = min(display + rate * 0.85 / 30, Double(pointer) + 12) }
         let tops = wordTops()
         guard !tops.isEmpty else { return }
         let i = max(0, min(tops.count - 1, Int(display)))

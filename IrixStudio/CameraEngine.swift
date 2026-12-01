@@ -57,6 +57,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var speechTask: SFSpeechRecognitionTask?
     private var voiceOn = false
     private var onDeviceOK = true
+    private var gen = 0
+    private var failures = 0
+    private var taskStart = Date()
+    private var lastResult = Date.distantPast
+    private var lastLoud = Date.distantPast
+    @Published var lastHeardAt = Date.distantPast
     /// palavras do roteiro: ajudam o reconhecimento a acertar exatamente o que você vai ler
     var hints: [String] = []
 
@@ -185,6 +191,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 let db = 20 * log10(max(rms, 1e-5))
                 let lv = max(0, min(1, (db + 55) / 50))
                 DispatchQueue.main.async { self.level = lv }
+                speechWatchdog(loud: lv > 0.3)
             }
         }
     }
@@ -306,35 +313,74 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
 
     // MARK: rolagem pela voz
     func startVoice() {
-        guard !voiceOn else { return }
         SFSpeechRecognizer.requestAuthorization { st in
-            guard st == .authorized else { DispatchQueue.main.async { self.error = "Sem permissão de reconhecimento de fala para rolar pela voz." }; return }
-            self.queue.async { self.voiceOn = true; self.newSpeechTask() }
+            guard st == .authorized else { DispatchQueue.main.async { self.error = "Sem permissão de reconhecimento de fala para rolar pela voz. Libere em Ajustes do iPhone → IRIX." }; return }
+            self.queue.async {
+                guard !self.voiceOn else { return }
+                self.voiceOn = true; self.failures = 0; self.newSpeechTask()
+            }
         }
     }
     func stopVoice() {
-        queue.async { self.voiceOn = false; self.speechReq?.endAudio(); self.speechTask?.cancel(); self.speechReq = nil; self.speechTask = nil }
+        queue.async { self.voiceOn = false; self.gen += 1; self.speechReq?.endAudio(); self.speechTask?.cancel(); self.speechReq = nil; self.speechTask = nil }
+    }
+    /// reinicia o reconhecimento (chamado na fila da câmera)
+    private func restartSpeech(after delay: Double) {
+        gen += 1
+        speechReq?.endAudio(); speechTask?.cancel(); speechReq = nil; speechTask = nil
+        queue.asyncAfter(deadline: .now() + delay) { if self.voiceOn && self.speechReq == nil { self.newSpeechTask() } }
     }
     private func newSpeechTask() {
-        guard voiceOn, let rec = recognizer, rec.isAvailable else { return }
+        guard voiceOn else { return }
+        guard let rec = recognizer, rec.isAvailable else {
+            // reconhecimento indisponível agora (rede/sistema): tenta de novo em 1 s em vez de desistir
+            queue.asyncAfter(deadline: .now() + 1) { if self.voiceOn && self.speechReq == nil { self.newSpeechTask() } }
+            return
+        }
+        gen += 1
+        let myGen = gen
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.taskHint = .dictation
-        if !hints.isEmpty { req.contextualStrings = Array(hints.prefix(100)) }
-        if rec.supportsOnDeviceRecognition && onDeviceOK { req.requiresOnDeviceRecognition = true }
+        if !hints.isEmpty { req.contextualStrings = Array(hints.prefix(50)) }
+        let onDevice = rec.supportsOnDeviceRecognition && onDeviceOK
+        req.requiresOnDeviceRecognition = onDevice
         speechReq = req
-        let started = Date()
+        taskStart = Date(); lastResult = .distantPast
         speechTask = rec.recognitionTask(with: req) { [weak self] res, err in
             guard let self else { return }
-            if let res {
-                let words = res.bestTranscription.formattedString.split(separator: " ").suffix(8).map(String.init)
-                if !words.isEmpty { DispatchQueue.main.async { self.heard = words } }
+            self.queue.async {
+                guard myGen == self.gen, self.voiceOn else { return }          // resposta de uma tarefa antiga: ignora
+                if let res {
+                    let words = res.bestTranscription.formattedString.split(separator: " ").suffix(8).map(String.init)
+                    if !words.isEmpty {
+                        self.lastResult = Date(); self.failures = 0
+                        DispatchQueue.main.async { self.heard = words; self.lastHeardAt = Date() }
+                    }
+                }
+                if err != nil || (res?.isFinal ?? false) {
+                    if err != nil {
+                        self.failures += 1
+                        // falhou logo no começo no modo do aparelho (modelo pt-BR não baixado): passa para o normal
+                        if onDevice && Date().timeIntervalSince(self.taskStart) < 3 { self.onDeviceOK = false }
+                    }
+                    self.restartSpeech(after: err != nil ? min(1.0, 0.1 * Double(self.failures)) : 0.05)
+                }
             }
-            if err != nil || (res?.isFinal ?? false) {
-                // o modelo de pt-BR no aparelho às vezes não está baixado: cai para o reconhecimento normal
-                if err != nil && Date().timeIntervalSince(started) < 2 { self.onDeviceOK = false }
-                self.queue.asyncAfter(deadline: .now() + 0.15) { if self.voiceOn { self.speechReq?.endAudio(); self.newSpeechTask() } }
-            }
+        }
+    }
+    /// vigia: se você está falando e o reconhecimento não devolve nada, ele travou; reinicia (e troca de modo)
+    private func speechWatchdog(loud: Bool) {
+        guard voiceOn, speechReq != nil else { return }
+        if loud { lastLoud = Date() }
+        let now = Date()
+        let since = now.timeIntervalSince(max(lastResult, taskStart))
+        if since > 3.5 && now.timeIntervalSince(lastLoud) < 1.0 {
+            if recognizer?.supportsOnDeviceRecognition == true { onDeviceOK.toggle() }
+            restartSpeech(after: 0.05)
+        } else if now.timeIntervalSince(taskStart) > 50 && now.timeIntervalSince(lastLoud) > 0.6 {
+            // o reconhecimento tem limite de ~1 min por tarefa: renova numa pausa da fala
+            restartSpeech(after: 0.05)
         }
     }
 }
