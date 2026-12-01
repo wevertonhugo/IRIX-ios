@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 /// Configurações (porte de config.py): chaves dos bancos de imagens e IA externa. Ficam só neste iPhone.
 final class IrixSettings: ObservableObject {
@@ -18,6 +21,8 @@ final class IrixSettings: ObservableObject {
     @Published var llmKey: String { didSet { d.set(llmKey, forKey: "llm_api_key") } }
     @Published var llmModel: String { didSet { d.set(llmModel, forKey: "llm_model") } }
     @Published var qaAuto: Bool { didSet { d.set(qaAuto, forKey: "qa_auto") } }
+    /// IA da Apple que roda no próprio iPhone (iOS 26, Apple Intelligence): sem chave, sem internet, sem limite
+    @Published var appleAI: Bool { didSet { d.set(appleAI, forKey: "apple_ai") } }
 
     init() {
         pixabayKey = d.string(forKey: "pixabay_key") ?? ""
@@ -33,6 +38,7 @@ final class IrixSettings: ObservableObject {
         llmKey = d.string(forKey: "llm_api_key") ?? ""
         llmModel = d.string(forKey: "llm_model") ?? "claude-sonnet-5-5"
         qaAuto = d.object(forKey: "qa_auto") as? Bool ?? true
+        appleAI = d.object(forKey: "apple_ai") as? Bool ?? true
     }
 
     /// IA integrada: na automática tenta o Gemini e, se falhar (limite, fora do ar, chave), troca sozinho para o Groq
@@ -45,6 +51,8 @@ final class IrixSettings: ObservableObject {
             if !groqKey.isEmpty { ps.append(.groq(groqKey)) }
         default: break
         }
+        // por último (ou sozinha, sem chaves): a IA do próprio iPhone
+        if llmProvider != "none" && appleAI && LLMClient.appleAvailable { ps.append(.apple) }
         return ps.isEmpty ? nil : LLMClient(providers: ps)
     }
 
@@ -68,8 +76,8 @@ final class IrixSettings: ObservableObject {
 /// IA integrada: Gemini (Google) com troca automática para Groq; Anthropic opcional. Mensagens de erro claras.
 struct LLMClient {
     enum Provider {
-        case gemini(String), groq(String), anthropic(String, String)
-        var name: String { switch self { case .gemini: return "Gemini"; case .groq: return "Groq"; case .anthropic: return "Anthropic" } }
+        case gemini(String), groq(String), anthropic(String, String), apple
+        var name: String { switch self { case .gemini: return "Gemini"; case .groq: return "Groq"; case .anthropic: return "Anthropic"; case .apple: return "IA do iPhone" } }
     }
     let providers: [Provider]
 
@@ -101,6 +109,7 @@ struct LLMClient {
                 case .gemini(let k): t = try await Self.gemini(k, system, user, maxTokens, json)
                 case .groq(let k): t = try await Self.groq(k, system, user, maxTokens, json)
                 case .anthropic(let k, let m): t = try await Self.anthropic(k, m, system, user, maxTokens)
+                case .apple: t = try await Self.apple(system, user, maxTokens, json)
                 }
                 UserDefaults.standard.set("\(p.name) às \(Date().formatted(date: .omitted, time: .shortened))", forKey: "llm_last_used")
                 return t
@@ -123,6 +132,47 @@ struct LLMClient {
             catch { lines.append("\(p.name): \(error.localizedDescription.replacingOccurrences(of: "Nenhuma IA respondeu. ", with: ""))") }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// a IA da Apple está pronta neste iPhone? (iOS 26, aparelho compatível, Apple Intelligence ligada e modelo baixado)
+    static var appleAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) { if case .available = SystemLanguageModel.default.availability { return true } }
+        #endif
+        return false
+    }
+
+    /// explica por que a IA do iPhone não está disponível
+    static var appleStatus: String {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            switch SystemLanguageModel.default.availability {
+            case .available: return "pronta neste iPhone ✓"
+            case .unavailable(.deviceNotEligible): return "este iPhone não tem Apple Intelligence (precisa de iPhone 15 Pro ou mais novo)"
+            case .unavailable(.appleIntelligenceNotEnabled): return "ligue a Apple Intelligence em Ajustes do iPhone → Apple Intelligence e Siri"
+            case .unavailable(.modelNotReady): return "o iPhone ainda está baixando o modelo; tente mais tarde (com Wi-Fi e carregando)"
+            default: return "indisponível agora"
+            }
+        }
+        #endif
+        return "precisa do iOS 26"
+    }
+
+    private static func apple(_ system: String, _ user: String, _ maxTokens: Int, _ json: Bool) async throws -> String {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            guard case .available = SystemLanguageModel.default.availability else { throw LLMError.empty("IA do iPhone (\(appleStatus))") }
+            let sys = system + (json ? "\nResponda somente com um objeto JSON válido, sem texto antes ou depois e sem markdown." : "") + "\nEscreva em português do Brasil."
+            let session = LanguageModelSession(instructions: sys)
+            // o modelo do aparelho tem janela curta: textos enormes são encurtados
+            let u = user.count > 9000 ? String(user.prefix(9000)) : user
+            let r = try await session.respond(to: u, options: GenerationOptions(temperature: 0.4, maximumResponseTokens: min(maxTokens, 2000)))
+            let t = r.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { throw LLMError.empty("IA do iPhone") }
+            return t
+        }
+        #endif
+        throw LLMError.empty("IA do iPhone (precisa do iOS 26)")
     }
 
     private static func post(_ url: String, _ headers: [String: String], _ body: [String: Any], _ name: String) async throws -> [String: Any] {

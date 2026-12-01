@@ -168,6 +168,32 @@ enum QA {
         return fixed
     }
 
+    /// sua regra: tudo o que você gravou aparece no vídeo. Uma frase tirada como "repetição" ou "melhor take" só pode sair
+    /// se o conteúdo dela estiver mesmo em outra frase que ficou. Devolve as frases que sumiriam sem ter outra versão.
+    static func lostSpeech(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan) -> [(sid: Int, text: String)] {
+        let deliberate = ["Removida manualmente", "Falso começo", "Fora do assunto", "Duração alvo"]
+        let dropped = plan.decisions.filter { d in d.action == "drop" && d.ref != nil && !deliberate.contains { d.reason.hasPrefix($0) } }.compactMap(\.ref)
+        guard !dropped.isEmpty else { return [] }
+        let removed = TimelineBuilder.removedWordSet(plan)
+        let keptIds = Set(plan.keptSentenceIds)
+        var keptToks: [String: Int] = [:]
+        for s in an.sentences where keptIds.contains(s.id) {
+            for i in s.wordIdx where !removed.contains(i) && i < tr.words.count {
+                for t in toks([tr.words[i].text]) { keptToks[t, default: 0] += 1 }
+            }
+        }
+        func content(_ text: String) -> [String] { toks([text]).filter { !TextUtil.stopwords.contains($0) && $0.count > 2 } }
+        var lost: [(Int, String)] = []
+        for sid in Set(dropped).sorted() {
+            guard let s = an.sentences.first(where: { $0.id == sid }) else { continue }
+            let c = content(s.text)
+            guard c.count >= 2 else { continue }                      // "é…", "então": nada a perder
+            let covered = c.filter { keptToks[$0, default: 0] > 0 }.count
+            if Double(covered) / Double(c.count) < 0.6 { lost.append((sid, s.text)) }
+        }
+        return lost
+    }
+
     static func prefix(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: inout Timeline, samples: [Float], sr: Double, vision: VisionData?) -> [String] {
         var done: [String] = []
         let prot = protectWords(tr, &tl, samples: samples, sr: sr, removed: TimelineBuilder.removedWordSet(plan))
@@ -247,6 +273,9 @@ enum QA {
     /// revisão do vídeo pronto: re-transcreve o vídeo final (mensagem, sincronia das legendas, frases preservadas) e mede o resto
     static func review(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, videoURL: URL, vision: VisionData?, retranscribe: Bool = true, audioStats: AudioEngine.Stats? = nil) async -> [QACheck] {
         var checks = staticChecks(tr, an, plan, tl, samples: [], sr: 16000).checks
+        let lost = plan.params.cutMode == "inteiro" ? [] : lostSpeech(tr, an, plan)
+        checks.append(QACheck(name: "nada_sumiu", criterion: "Toda frase gravada aparece no vídeo; só sai repetição cuja fala existe em outra frase que ficou (ou o que você mandou tirar)",
+                              measured: lost.isEmpty ? "nenhuma frase perdida" : lost.map { "\"\($0.text.prefix(50))\"" }.joined(separator: "; "), passed: lost.isEmpty))
         let st = plan.style
         let asset = AVURLAsset(url: videoURL)
         if retranscribe, let audio = try? await AudioAnalysis.load(from: videoURL), let outWords = try? await Transcriber.transcribe(audio, progress: { _ in }), !outWords.isEmpty {

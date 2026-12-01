@@ -256,6 +256,40 @@ final class PipelineTests: XCTestCase {
         }
     }
 
+    /// edição ao vivo: cortar um trecho e corrigir legenda direto na timeline, e a prévia toca sem renderizar
+    func testLiveEdit() async throws {
+        let tr = transcript()
+        let src = try await makeVideo(duration: tr.duration)
+        let an = analysis(tr)
+        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        var tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        let d0 = tl.duration
+        let n0 = tl.captions.count
+        let cut = (1.0, 2.0)
+        tl.removeOut(cut.0, cut.1)
+        XCTAssertEqual(tl.duration, d0 - 1.0, accuracy: 0.05)
+        XCTAssertTrue(tl.captions.allSatisfy { $0.outEnd <= tl.duration + 0.01 && $0.outStart < $0.outEnd })
+        XCTAssertLessThanOrEqual(tl.captions.count, n0)
+        if let ev = tl.captions.last {
+            tl.setCaption(wi: ev.wi, text: "texto corrigido aqui")
+            XCTAssertEqual(tl.captions.last?.text, "texto corrigido aqui")
+            XCTAssertEqual(tl.captions.last?.words.count, 3)
+            tl.setCaption(wi: ev.wi, text: "")
+            XCTAssertFalse(tl.captions.contains { $0.wi == ev.wi })
+        }
+        let item = try await VideoRenderer.previewItem(tl, source: src, audio: nil)
+        let gen = AVAssetImageGenerator(asset: item.asset)
+        gen.videoComposition = item.videoComposition
+        gen.maximumSize = CGSize(width: 270, height: 480)
+        let (img, _) = try await gen.image(at: CMTime(seconds: 0.5, preferredTimescale: 600))
+        XCTAssertEqual(img.width, 270)
+        let dur = try await item.asset.load(.duration).seconds
+        print(String(format: "LIVE dur=%.3f esperado=%.3f", dur, tl.duration))
+        XCTAssertEqual(dur, tl.duration, accuracy: 0.15)
+        // nada some: repetição só sai se a fala estiver em outra frase
+        XCTAssertTrue(QA.lostSpeech(tr, an, plan).isEmpty, "frases perdidas: \(QA.lostSpeech(tr, an, plan).map(\.text))")
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()

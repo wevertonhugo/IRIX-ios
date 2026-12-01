@@ -47,6 +47,7 @@ struct ContentView: View {
                     if studio.busy { processing }
                     if let v = studio.current, let player = studio.player, !studio.busy {
                         result(v, player)
+                        if studio.liveTl != nil { liveBar }
                         HStack(spacing: 10) {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -101,6 +102,23 @@ struct ContentView: View {
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
         .onChange(of: multi) { _, items in guard !items.isEmpty else { return }; let its = items; multi = []; Task { await studio.mergeAndLoad(its) } }
+    }
+
+    /// edição ao vivo: as mexidas já estão tocando no player; o vídeo final só é gerado ao salvar
+    private var liveBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if studio.liveUpdating { ProgressView().controlSize(.small) } else { Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.green) }
+                Text(studio.liveUpdating ? "Atualizando a prévia…" : "Prévia ao vivo · \(studio.liveCount) mudança(s) ainda não salvas").font(.callout.weight(.semibold))
+            }
+            Text("O que você mexer na timeline, nas legendas ou no ✥ Posicionar aparece aqui na hora. O vídeo final só é gerado quando você tocar em Salvar.").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button { Task { await studio.saveLive() } } label: { Label("Salvar vídeo", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity).padding(10).background(irixAccent, in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white) }
+                Button(role: .destructive) { studio.discardLive() } label: { Label("Descartar", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity).padding(10).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+            }.font(.callout.weight(.semibold))
+        }
+        .padding(12)
+        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func openFull(_ player: AVPlayer) {

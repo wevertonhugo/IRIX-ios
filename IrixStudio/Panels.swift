@@ -339,7 +339,7 @@ struct SettingsView: View {
                 }
                 Section("IA integrada (grátis)") {
                     Picker("Usar", selection: $s.llmProvider) {
-                        Text("Gemini → Groq (automática)").tag("auto"); Text("Anthropic").tag("anthropic"); Text("Nenhuma").tag("none")
+                        Text("Gemini → Groq → iPhone (automática)").tag("auto"); Text("Anthropic").tag("anthropic"); Text("Nenhuma").tag("none")
                     }
                     if s.llmProvider == "auto" {
                         SecureField("Chave do Gemini (AIza…)", text: $s.geminiKey).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -354,7 +354,9 @@ struct SettingsView: View {
                         Text("A chave vem de console.anthropic.com (API Keys). É paga à parte.").font(.caption2)
                     }
                     if s.llmProvider != "none" {
-                        Button(testing ? "Testando…" : "Testar conexão") { Task { testing = true; testResult = await (s.llm?.test() ?? "Coloque pelo menos uma chave."); testing = false } }.disabled(testing)
+                        Toggle("Usar também a IA do iPhone (sem internet e sem limite)", isOn: $s.appleAI)
+                        Text("IA do iPhone: \(LLMClient.appleStatus). Ela entra quando as outras falham ou acabam (ou sozinha, se você não tiver chaves). É mais simples que Gemini e Groq, mas funciona sem sinal.").font(.caption2)
+                        Button(testing ? "Testando…" : "Testar conexão") { Task { testing = true; testResult = await (s.llm?.test() ?? "Coloque pelo menos uma chave ou ligue a IA do iPhone."); testing = false } }.disabled(testing)
                         if !testResult.isEmpty { Text(testResult).font(.caption) }
                         if !LLMClient.lastUsed.isEmpty { Text("Última resposta: \(LLMClient.lastUsed)").font(.caption2).foregroundStyle(.secondary) }
                         Text("Com a IA ligada: o chat entende pedidos livres, a análise e as buscas de B-roll ficam mais certeiras e o texto do post é escrito pela IA. As chaves ficam só neste iPhone.").font(.caption2)

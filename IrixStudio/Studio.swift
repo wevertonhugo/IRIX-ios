@@ -83,6 +83,13 @@ final class Studio: ObservableObject {
     @Published var burnedText = false
     @Published var chat: [ChatMessage] = []
     @Published var changes: [PendingChange] = []
+    /// edição ao vivo: a timeline com as suas mexidas, tocando no player antes de salvar (nada renderizado)
+    @Published var liveTl: Timeline?
+    @Published var liveUpdating = false
+    private var liveTask: Task<Void, Never>?
+    /// a timeline que você está vendo (a ao vivo, se houver mexidas não salvas)
+    var editTl: Timeline? { liveTl ?? current?.timeline }
+    var liveCount: Int { changes.filter { $0.screen }.count }
     @Published var pendingBranch = false
     @Published var projectId: String?
     @Published var projects: [ProjectSummary] = []
@@ -281,7 +288,19 @@ final class Studio: ObservableObject {
             setProgress("\(vid): Diretor criativo planejando a edição", 0.02)
             if samples16k.isEmpty, let src = sourceURL, let audio = try? await AudioAnalysis.load(from: src) { samples16k = audio.samples }
             let samples = samples16k
+            // nada do que você gravou pode sumir: frase tirada como repetição sem ter outra versão volta para o vídeo
+            if p.cutMode != "inteiro" {
+                let lost = QA.lostSpeech(tr, an, Director.buildPlan(tr, an, p, vision: vision))
+                if !lost.isEmpty {
+                    p.forceKeep.append(contentsOf: lost.map(\.sid).filter { !p.forceKeep.contains($0) })
+                    let names = lost.map { "\"" + String($0.text.prefix(60)) + "\"" }.joined(separator: ", ")
+                    notes.append("Revisor: \(lost.count == 1 ? "a frase" : "as frases") \(names) ia sumir (tratada como repetição, mas não aparece em outro ponto). Mantida no vídeo.")
+                    chat.append(ChatMessage(fromUser: false, text: notes.last!))
+                }
+            }
+            let pKept = p
             let built = await Task.detached { () -> (EditPlan, Timeline, [String]) in
+                let p = pKept
                 let plan = Director.buildPlan(tr, an, p, vision: vision)
                 var t = TimelineBuilder.build(tr, an, plan, vision: vision, version: vid)
                 // revisor antes do render: palavras inteiras, cortes sobre som e planos longos
@@ -375,6 +394,9 @@ final class Studio: ObservableObject {
             setProgress("\(vid): Revisor verificando a edição", 0.92)
             let stats = AudioEngine.lastStats
             let review = await QA.review(tr, an, plan, finalTl, videoURL: out, vision: vision, retranscribe: settings.qaAuto, audioStats: stats)
+            if let c = review.first(where: { $0.name == "mensagem_preservada" }), !c.passed {
+                chat.append(ChatMessage(fromUser: false, text: "Revisor (\(vid)): comparei o vídeo pronto com o que você gravou e pode estar faltando fala. \(c.measured). Se ouvir algo cortado, me diga a frase que eu mantenho."))
+            }
             let styleName = Styles.all[p.style]?.name ?? p.style
             var v = VersionInfo(id: vid, label: label.isEmpty ? "\(p.style) — \(styleName)" : label, url: out, summary: plan.summary, decisions: plan.decisions,
                                 timeline: finalTl, plan: plan, params: p, duration: finalTl.duration, notes: notes, autoFixes: carryFixes + preFixes.map { "(antes do render) \($0)" }, qa: review)
@@ -513,6 +535,7 @@ final class Studio: ObservableObject {
         guard let v = versions.first(where: { $0.id == id }) else { return }
         player?.pause()
         currentId = id
+        liveTask?.cancel(); liveTl = nil; liveUpdating = false
         saveProject()
         savedToPhotos = false
         player = AVPlayer(url: v.url)
@@ -651,6 +674,7 @@ final class Studio: ObservableObject {
     func scheduleAutoApply() {
         autoTask?.cancel()
         guard changes.contains(where: { $0.screen }) else { return }
+        guard liveTl == nil else { return }                 // ao vivo: só renderiza quando você tocar em Salvar vídeo
         autoTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard let self, !Task.isCancelled, !self.holdAutoApply, !self.busy else { return }
@@ -679,9 +703,64 @@ final class Studio: ObservableObject {
 
     func discardPending() { changes = []; pendingBranch = false; autoTask?.cancel() }
 
+    // MARK: edição ao vivo na pré-visualização
+    /// aplica a mexida direto no player (sem renderizar); o vídeo final sai quando você tocar em Salvar vídeo
+    func live(_ change: (inout Timeline) -> Void) {
+        guard var t = editTl else { return }
+        change(&t)
+        liveTl = t
+        autoTask?.cancel()
+        refreshLive()
+    }
+
+    private func refreshLive() {
+        liveTask?.cancel()
+        guard let t = liveTl, let src = sourceURL else { return }
+        let at = player?.currentTime() ?? .zero
+        let s48 = source48k
+        let musicPath = current?.params.musicPath
+        liveUpdating = true
+        liveTask = Task { @MainActor [weak self] in
+            // som tratado (voz, trilha e efeitos) como no vídeo final; se não der, usa o som original
+            var audioURL: URL? = nil
+            if let s48 {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("irix_live_\(UUID().uuidString.prefix(6)).caf")
+                let ok: Bool = await Task.detached {
+                    var music: [[Float]]? = nil
+                    if let mp = musicPath, FileManager.default.fileExists(atPath: mp) { music = try? await AudioEngine.readSource(URL(fileURLWithPath: mp)) }
+                    return (try? AudioEngine.render(t, source: s48, music: music, to: url)) != nil
+                }.value
+                if ok { audioURL = url }
+            }
+            guard let self, !Task.isCancelled else { return }
+            do {
+                let item = try await VideoRenderer.previewItem(t, source: src, audio: audioURL)
+                guard !Task.isCancelled else { return }
+                if let p = self.player { p.replaceCurrentItem(with: item) } else { self.player = AVPlayer(playerItem: item) }
+                await self.player?.seek(to: CMTimeMinimum(at, CMTime(seconds: max(0, t.duration - 0.1), preferredTimescale: 600)), toleranceBefore: .zero, toleranceAfter: .zero)
+            } catch {
+                self.errorMessage = "Prévia ao vivo: \(error.localizedDescription)"
+            }
+            self.liveUpdating = false
+        }
+    }
+
+    /// gera o vídeo final com as mexidas feitas ao vivo
+    func saveLive() async {
+        liveTask?.cancel()
+        await applyScreenEdits()
+    }
+
+    /// desfaz as mexidas ao vivo e volta para o vídeo salvo
+    func discardLive() {
+        changes.removeAll { $0.screen }
+        autoTask?.cancel()
+        if let id = currentId { select(id) }
+    }
+
     // MARK: edições na tela (porte de main_window: drop_out_range, move_broll_item, delete_caption, remove_sfx)
     func dropOutRange(_ a: Double, _ b: Double, _ desc: String) {
-        guard let tl = current?.timeline, let words = tr?.words else { return }
+        guard let tl = editTl, let words = tr?.words else { return }
         let teaser = zip(tl.clips, tl.clipOutStarts()).contains { $0.0.label == "teaser" && $0.1 < b - 0.05 && a < $0.1 + $0.0.duration - 0.05 }
         if teaser { screenEdit("remover o gancho de abertura") { $0.hookMode = "off" }; return }
         var rngs: [[Double]] = []
@@ -705,10 +784,11 @@ final class Studio: ObservableObject {
             for x in snapped where !p.dropRanges.contains(x) { p.dropRanges.append(x) }
             for x in gaps where !p.cutGaps.contains(x) { p.cutGaps.append(x) }
         }
+        live { $0.removeOut(a, b) }
     }
 
     func moveBroll(_ b: BrollItem, to a: Double, end e: Double) {
-        guard let tl = current?.timeline, let st = tl.outToSrc(a + 0.01) else { return }
+        guard let tl = editTl, let st = tl.outToSrc(a + 0.01) else { return }
         let f = b.manual ? b.page : b.file
         guard !f.isEmpty else { return }
         let item = ManualBroll(file: FileManager.default.fileExists(atPath: f) ? f : b.file, query: nil, srcT: st, dur: max(0.5, e - a), kind: b.kind, srcIn: b.srcIn)
@@ -720,22 +800,26 @@ final class Studio: ObservableObject {
             p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }
             p.manualBroll.append(item)
         }
+        live { $0.moveBrollItem(file: b.file, from: b.outStart, to: a, end: e) }
     }
 
     func editCaption(_ ev: CaptionEvent, text: String) {
         guard ev.wi >= 0 else { return }
         let new = text.trimmingCharacters(in: .whitespaces)
         screenEdit(new.isEmpty ? "remover legenda \"\(ev.text)\"" : "legenda \"\(ev.text)\" → \"\(new)\"") { $0.captionEdits[String(ev.wi)] = new }
+        live { $0.setCaption(wi: ev.wi, text: new) }
     }
 
     /// efeito escolhido por você no ponto do cursor
     func addSfx(_ kind: String, atOut t: Double) {
-        guard let st = current?.timeline.outToSrc(t) else { return }
+        guard let st = editTl?.outToSrc(t) else { return }
         let s = (st * 1000).rounded() / 1000
         screenEdit(String(format: "efeito \"%@\" em %.1fs", SFXPlanner.kinds[kind] ?? kind, t)) { p in
             p.sfxManual.append(ManualSfx(srcT: s, kind: kind))
             p.sfxSkip.removeAll { abs($0 - s) < 0.35 }
         }
+        let lvl = current?.params.sfxLevelDb ?? -16
+        live { $0.sfx.append(SfxEvent(t: (t * 1000).rounded() / 1000, kind: kind, gainDb: lvl, reason: "colocado por você")); $0.sfx.sort { $0.t < $1.t } }
     }
 
     private var sfxPlayer: AVAudioPlayer?
@@ -755,11 +839,12 @@ final class Studio: ObservableObject {
     }
 
     func removeSfx(_ e: SfxEvent) {
-        guard let st = current?.timeline.outToSrc(e.t) else { return }
+        guard let st = editTl?.outToSrc(e.t) else { return }
         screenEdit(String(format: "remover efeito \"%@\" em %.1fs", e.kind, e.t)) { p in
             if e.reason == "colocado por você" { p.sfxManual.removeAll { abs($0.srcT - st) < 0.35 && $0.kind == e.kind } }
             else if !p.sfxSkip.contains(st) { p.sfxSkip.append(st) }
         }
+        live { $0.sfx.removeAll { x in abs(x.t - e.t) < 0.01 && x.kind == e.kind } }
     }
 
     // MARK: mídias, logo, trilha
@@ -799,7 +884,7 @@ final class Studio: ObservableObject {
 
     /// troca um B-roll por uma das opções escolhidas na lista
     func replaceBroll(_ b: BrollItem, with c: BrollCandidate, from src: BrollSource) async -> Bool {
-        guard let tl = current?.timeline, let st = tl.outToSrc(b.outStart + 0.01) else { return false }
+        guard let tl = editTl, let st = tl.outToSrc(b.outStart + 0.01) else { return false }
         do {
             var path = c.path ?? ""
             if path.isEmpty { path = try await src.fetch(c) }
@@ -809,6 +894,11 @@ final class Studio: ObservableObject {
                 if b.manual, let s0 = b.srcT { p.manualBroll.removeAll { abs($0.srcT - s0) <= 0.05 } }
                 p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }
                 p.manualBroll.append(item)
+            }
+            live { t in
+                if let k = t.broll.firstIndex(where: { $0.file == b.file && abs($0.outStart - b.outStart) < 0.05 }) {
+                    t.broll[k].file = path; t.broll[k].kind = c.kind; t.broll[k].srcIn = 0
+                }
             }
             return true
         } catch {
@@ -830,6 +920,7 @@ final class Studio: ObservableObject {
                 p.extraMedia.removeAll { $0 == b.page || $0 == b.file }
             } else if let sid = b.sentenceId, !p.brollSkip.contains(sid) { p.brollSkip.append(sid) }
         }
+        live { $0.removeBrollItem(file: b.file, at: b.outStart) }
     }
 
     func saveToPhotos() async {

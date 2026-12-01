@@ -20,7 +20,7 @@ struct TimelineEditor: View {
     struct AltItem: Identifiable { let id = UUID(); let b: BrollItem }
     private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
-    var tl: Timeline { v.timeline }
+    var tl: Timeline { studio.liveTl ?? v.timeline }
     var duration: Double { max(0.1, tl.duration) }
 
     var segments: [(Double, Double)] {
@@ -61,7 +61,7 @@ struct TimelineEditor: View {
             .frame(height: 4 * 34 + 26)
             toolbar
             if !hint.isEmpty { Text(hint).font(.caption2).foregroundStyle(.secondary) }
-            Text("Toque para selecionar e mover o cursor. Arraste uma mídia para mudar de lugar; num trecho de vídeo selecionado, arraste as alças brancas para aparar. As edições são aplicadas sozinhas cerca de 2,5 s depois da última mexida.").font(.caption2).foregroundStyle(.secondary)
+            Text("Toque para selecionar e mover o cursor. Arraste uma mídia para mudar de lugar; num trecho de vídeo selecionado, arraste as alças brancas para aparar. Cada mexida aparece no player na hora (prévia ao vivo); toque em Salvar vídeo quando terminar.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding()
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
@@ -235,8 +235,8 @@ struct CaptionEditor: View {
     @State private var showAll = false
     @FocusState private var focused: Bool
 
-    var caps: [CaptionEvent] { v.timeline.captions }
-    var tl: Timeline { v.timeline }
+    var caps: [CaptionEvent] { tl.captions }
+    var tl: Timeline { studio.liveTl ?? v.timeline }
 
     private func binding(_ k: Int) -> Binding<String> {
         Binding(get: { texts[k] ?? caps[k].text }, set: { texts[k] = $0 })
@@ -398,14 +398,17 @@ struct CaptionEditor: View {
         if abs(dy) > 0.005 {
             let off = ((tl.captionPos.offset + dy) * 1000).rounded() / 1000
             studio.screenEdit("legendas reposicionadas") { $0.captionOffset = off }
+            studio.live { $0.captionPos.offset = off }
         }
         if scaleSteps != 0 {
             let sc = max(0.6, min(1.6, (tl.captionPos.scale * pow(1.1, Double(scaleSteps)) * 100).rounded() / 100))
             studio.screenEdit(String(format: "tamanho das legendas %.0f%%", sc * 100)) { $0.captionScale = sc }
+            studio.live { $0.captionPos.scale = sc }
         }
         studio.holdAutoApply = false
         dismiss()
-        Task { await studio.applyScreenEdits() }
+        // com mexidas ao vivo, nada é renderizado agora: você confere no player e toca em Salvar vídeo
+        if studio.liveTl == nil { Task { await studio.applyScreenEdits() } }
     }
 }
 
@@ -464,6 +467,11 @@ struct CaptionLookSheet: View {
             if colorChanged { q.captionColor = col }
             if hlc != hlOld { q.captionHighlight = hlc }
         }
+        studio.live { t in
+            t.captionStyle = st; t.captionPos.font = fo; t.captionPos.textCase = cs; t.captionPos.scale = sc; t.captionPos.offset = of
+            if colorChanged { t.captionPos.color = col }
+            if hlc != hlOld { t.captionPos.highlight = hlc }
+        }
     }
 }
 
@@ -478,7 +486,7 @@ struct PositionCanvas: View {
     @State private var logoXY: CGPoint? = nil
     @State private var titleY: Double? = nil
 
-    var tl: Timeline { v.timeline }
+    var tl: Timeline { studio.liveTl ?? v.timeline }
 
     var body: some View {
         NavigationStack {
@@ -538,11 +546,12 @@ struct PositionCanvas: View {
     private func apply() {
         let base = tl.captionPos.y ?? 0.75
         let newOff = ((capY - base) * 1000).rounded() / 1000
-        if abs(newOff - tl.captionPos.offset) > 0.005 { studio.screenEdit("legenda reposicionada") { $0.captionOffset = newOff } }
+        if abs(newOff - tl.captionPos.offset) > 0.005 { studio.screenEdit("legenda reposicionada") { $0.captionOffset = newOff }; studio.live { $0.captionPos.offset = newOff } }
         if let xy = logoXY, let lg = tl.logo, abs(xy.x - lg.x) > 0.005 || abs(xy.y - lg.y) > 0.005 {
             let pos = String(format: "xy:%.3f,%.3f", xy.x, xy.y)
             studio.screenEdit("logo reposicionada") { $0.logoPos = pos }
+            studio.live { $0.logo?.x = xy.x; $0.logo?.y = xy.y }
         }
-        if let ty = titleY, let t = tl.title, abs(ty - t.y) > 0.005 { studio.screenEdit("texto do gancho reposicionado") { $0.hookTitleY = ty } }
+        if let ty = titleY, let t = tl.title, abs(ty - t.y) > 0.005 { studio.screenEdit("texto do gancho reposicionado") { $0.hookTitleY = ty }; studio.live { $0.title?.y = ty } }
     }
 }

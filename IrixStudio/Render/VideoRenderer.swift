@@ -406,6 +406,36 @@ enum VideoRenderer {
     }
 
     static func export(_ tlIn: Timeline, source: URL, audio: URL, to out: URL, progress: @escaping (Double) -> Void) async throws -> Timeline {
+        let (comp, vc, tl, compEnd) = try await build(tlIn, source: source, audio: audio)
+        try? FileManager.default.removeItem(at: out)
+        guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else { throw IrixError.export("exportador indisponível") }
+        exp.videoComposition = vc
+        exp.outputURL = out
+        exp.outputFileType = .mp4
+        exp.shouldOptimizeForNetworkUse = true
+        exp.timeRange = CMTimeRange(start: .zero, duration: compEnd)
+        let poll = Task {
+            while !Task.isCancelled {
+                progress(Double(exp.progress))
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        defer { poll.cancel() }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in exp.exportAsynchronously { c.resume() } }
+        guard exp.status == .completed else { throw IrixError.export(exp.error?.localizedDescription ?? "status \(exp.status.rawValue)") }
+        return tl
+    }
+
+    /// pré-visualização ao vivo: a mesma montagem do vídeo final, tocando direto no player (sem gerar arquivo).
+    /// Sem `audio`, usa o som original de cada trecho.
+    static func previewItem(_ tl: Timeline, source: URL, audio: URL?) async throws -> AVPlayerItem {
+        let (comp, vc, _, _) = try await build(tl, source: source, audio: audio)
+        let item = AVPlayerItem(asset: comp)
+        item.videoComposition = vc
+        return item
+    }
+
+    static func build(_ tlIn: Timeline, source: URL, audio: URL?) async throws -> (AVMutableComposition, AVMutableVideoComposition, Timeline, CMTime) {
         var tl = tlIn
         snap(&tl)
         let asset = AVURLAsset(url: source)
@@ -433,10 +463,20 @@ enum VideoRenderer {
             lastEnd[tr] = starts[k] + (srcEnd - c.srcIn)
         }
         let total = CMTime(seconds: tl.duration, preferredTimescale: ts)
-        let audioAsset = AVURLAsset(url: audio)
-        if let aSrc = try await audioAsset.loadTracks(withMediaType: .audio).first {
-            let ad = try await audioAsset.load(.duration)
-            try aT.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(ad, total)), of: aSrc, at: .zero)
+        if let audio {
+            let audioAsset = AVURLAsset(url: audio)
+            if let aSrc = try await audioAsset.loadTracks(withMediaType: .audio).first {
+                let ad = try await audioAsset.load(.duration)
+                try aT.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(ad, total)), of: aSrc, at: .zero)
+            }
+        } else if let aSrc = try await asset.loadTracks(withMediaType: .audio).first {
+            var lastA = -1.0
+            for (k, c) in tl.clips.enumerated() where starts[k] >= lastA - 1e-4 {
+                let srcEnd = min(c.srcOut, assetDur.seconds)
+                guard srcEnd > c.srcIn else { continue }
+                try? aT.insertTimeRange(CMTimeRange(start: CMTime(seconds: c.srcIn, preferredTimescale: ts), end: CMTime(seconds: srcEnd, preferredTimescale: ts)), of: aSrc, at: CMTime(seconds: starts[k], preferredTimescale: ts))
+                lastA = starts[k] + (srcEnd - c.srcIn)
+            }
         }
 
         // B-roll em vídeo: uma faixa própria; fotos entram direto no compositor
@@ -457,6 +497,7 @@ enum VideoRenderer {
             } catch { continue }
         }
         for t in tracks where t.segments.isEmpty { comp.removeTrack(t) }
+        if aT.segments.isEmpty { comp.removeTrack(aT) }
         let mainEnd = tracks.filter { !$0.segments.isEmpty }.map { $0.timeRange.end }.max() ?? total
         if let bt = brollTrack, bt.timeRange.end > mainEnd { bt.removeTimeRange(CMTimeRange(start: mainEnd, end: bt.timeRange.end)) }
         let compEnd = mainEnd
@@ -514,22 +555,6 @@ enum VideoRenderer {
             throw IrixError.export("composição inválida: \(checker.problems.joined(separator: "; ")) \(desc)")
         }
 
-        try? FileManager.default.removeItem(at: out)
-        guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else { throw IrixError.export("exportador indisponível") }
-        exp.videoComposition = vc
-        exp.outputURL = out
-        exp.outputFileType = .mp4
-        exp.shouldOptimizeForNetworkUse = true
-        exp.timeRange = CMTimeRange(start: .zero, duration: compEnd)
-        let poll = Task {
-            while !Task.isCancelled {
-                progress(Double(exp.progress))
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-        }
-        defer { poll.cancel() }
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in exp.exportAsynchronously { c.resume() } }
-        guard exp.status == .completed else { throw IrixError.export(exp.error?.localizedDescription ?? "status \(exp.status.rawValue)") }
-        return tl
+        return (comp, vc, tl, compEnd)
     }
 }
