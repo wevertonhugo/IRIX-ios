@@ -279,6 +279,7 @@ final class Studio: ObservableObject {
         }
         do {
             setProgress("\(vid): Diretor criativo planejando a edição", 0.02)
+            if samples16k.isEmpty, let src = sourceURL, let audio = try? await AudioAnalysis.load(from: src) { samples16k = audio.samples }
             let samples = samples16k
             let built = await Task.detached { () -> (EditPlan, Timeline, [String]) in
                 let plan = Director.buildPlan(tr, an, p, vision: vision)

@@ -57,7 +57,9 @@ enum Director {
             // a menor tentativa está contida na maior (parou no meio e recomeçou)?
             let (sh, lg) = wa.count <= wb.count ? (wa, wb) : (wb, wa)
             let contained = Double(SeqTokens.blocks(sh, lg).reduce(0) { $0 + $1.size }) / Double(sh.count)
-            let ok = ratio >= 0.7 || (sameOpen && (ratio >= 0.45 || contained >= 0.7)) || (cover >= 0.8 && small >= 2 && ratio >= 0.5) || (contained >= 0.85 && sh.count >= 3)
+            var ok = ratio >= 0.7 || (sameOpen && (ratio >= 0.45 || contained >= 0.7)) || (cover >= 0.8 && small >= 2 && ratio >= 0.5) || (contained >= 0.85 && sh.count >= 3)
+            // frases parecidas mas com assunto diferente ("não é sobre dinheiro" / "não é sobre fama") não são regravação
+            if small > 0 && cover < 0.6 { ok = false }
             return (ok, ratio)
         }
         var used = Set<Int>()

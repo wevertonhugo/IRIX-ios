@@ -76,8 +76,47 @@ enum QA {
     }
 
     /// corrige antes do render (bordas de palavras, cortes sobre som, planos longos) e recalcula zoom, rosto e legendas
+    /// nunca cortar fala: se ainda há voz no ponto de corte (o tempo das palavras do reconhecimento às vezes termina
+    /// antes do fim real da sílaba), o corte anda até o silêncio, sem invadir a palavra vizinha
+    static func protectWords(_ tr: Transcript, _ tl: inout Timeline, samples: [Float], sr: Double) -> Int {
+        guard samples.count > Int(sr), !tl.clips.isEmpty else { return 0 }
+        var levels: [Double] = []
+        var t = 0.0
+        let dur = Double(samples.count) / sr
+        while t < dur { levels.append(rms(samples, sr: sr, t, 0.02)); t += 0.05 }
+        let sorted = levels.filter { $0 > -95 }.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        let floor = sorted[Int(Double(sorted.count) * 0.15)]
+        let thr = max(floor + 10, -52)
+        let W = tr.words
+        var fixed = 0
+        for i in tl.clips.indices {
+            let c = tl.clips[i]
+            // fim do trecho (se o próximo trecho não continua exatamente daqui)
+            let continuous = i + 1 < tl.clips.count && abs(tl.clips[i + 1].srcIn - c.srcOut) < 0.03
+            if !continuous {
+                let nextStart = W.first(where: { $0.start > c.srcOut - 0.01 })?.start ?? dur
+                let limit = min(c.srcOut + 0.4, nextStart - 0.04, dur)
+                var e = c.srcOut
+                while e < limit && rms(samples, sr: sr, e + 0.01, 0.02) > thr { e += 0.01 }
+                if e > c.srcOut + 0.015 { tl.clips[i].srcOut = (min(limit, e + 0.03) * 1000).rounded() / 1000; fixed += 1 }
+            }
+            let contPrev = i > 0 && abs(tl.clips[i - 1].srcOut - c.srcIn) < 0.03
+            if !contPrev {
+                let prevEnd = W.last(where: { $0.end < c.srcIn + 0.01 })?.end ?? 0
+                let limit = max(c.srcIn - 0.3, prevEnd + 0.04, 0)
+                var a = c.srcIn
+                while a > limit && rms(samples, sr: sr, a - 0.01, 0.02) > thr { a -= 0.01 }
+                if a < c.srcIn - 0.015 { tl.clips[i].srcIn = (max(limit, a - 0.02) * 1000).rounded() / 1000; fixed += 1 }
+            }
+        }
+        return fixed
+    }
+
     static func prefix(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: inout Timeline, samples: [Float], sr: Double, vision: VisionData?) -> [String] {
         var done: [String] = []
+        let prot = protectWords(tr, &tl, samples: samples, sr: sr)
+        if prot > 0 { done.append("\(prot) ponto(s) de corte afastado(s) da fala para não cortar palavra ao meio"); rederive(tr, an, plan, &tl, vision: vision) }
         var last = ""
         let W = tr.words
         let removed = TimelineBuilder.removedWordSet(plan)
@@ -125,6 +164,8 @@ enum QA {
             }
             rederive(tr, an, plan, &tl, vision: vision)
         }
+        let prot2 = protectWords(tr, &tl, samples: samples, sr: sr)
+        if prot2 > 0 { rederive(tr, an, plan, &tl, vision: vision) }
         return done
     }
 
