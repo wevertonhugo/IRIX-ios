@@ -57,6 +57,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var speechTask: SFSpeechRecognitionTask?
     private var voiceOn = false
     private var onDeviceOK = true
+    /// palavras do roteiro: ajudam o reconhecimento a acertar exatamente o que você vai ler
+    var hints: [String] = []
 
     func setup() {
         Task {
@@ -318,6 +320,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.taskHint = .dictation
+        if !hints.isEmpty { req.contextualStrings = Array(hints.prefix(100)) }
         if rec.supportsOnDeviceRecognition && onDeviceOK { req.requiresOnDeviceRecognition = true }
         speechReq = req
         let started = Date()

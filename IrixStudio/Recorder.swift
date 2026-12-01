@@ -219,6 +219,15 @@ struct TeleprompterView: View {
     }
 
     /// acompanha a fala: acha no roteiro as últimas palavras ditas e põe a linha dessa palavra na linha de leitura
+    /// palavras mais longas do roteiro (sem repetir) para o reconhecimento de fala
+    private func voiceHints() -> [String] {
+        var seen = Set<String>(), out: [String] = []
+        for w in script.split(whereSeparator: { $0.isWhitespace }).map({ $0.trimmingCharacters(in: .punctuationCharacters) }) where w.count >= 4 {
+            if seen.insert(w.lowercased()).inserted { out.append(w) }
+        }
+        return out.sorted { $0.count > $1.count }
+    }
+
     private func follow(_ heard: [String]) {
         heardCount += 1
         let hw = heard.map { Prompter.norm($0) }.filter { !$0.isEmpty }
@@ -346,7 +355,7 @@ struct TeleprompterView: View {
             default:
                 chips([("auto", "Automática"), ("voz", "Pela voz"), ("manual", "Manual")], selected: scrollMode) { m in
                     scrollMode = m
-                    if m == "voz" { cam.startVoice() } else { cam.stopVoice() }
+                    if m == "voz" { cam.hints = voiceHints(); cam.startVoice() } else { cam.stopVoice() }
                 }
                 if scrollMode == "auto" { HStack { Image(systemName: "tortoise"); Slider(value: $speed, in: 10...120); Image(systemName: "hare") } }
                 Text(scrollMode == "voz" ? "O texto acompanha o que você fala (reconhecimento no próprio iPhone)." : scrollMode == "manual" ? "Arraste o texto com o dedo." : "Rola sozinho na velocidade escolhida quando a gravação começa.")
@@ -382,7 +391,7 @@ struct TeleprompterView: View {
         l.image = bgImage; if bgMode == "image" && bgImage == nil { l.bg = "none" }
         l.filter = filter
         cam.look = l
-        if scrollMode == "voz" { cam.startVoice() }
+        if scrollMode == "voz" { cam.hints = voiceHints(); cam.startVoice() }
     }
 
     private func record() {
@@ -411,6 +420,9 @@ struct ScriptSheet: View {
     @State private var cta = 0
     @State private var seed = 0
     @State private var text = ""
+    @State private var seconds = 45
+    @State private var aiBusy = false
+    @State private var aiMsg = ""
     @State private var saved = ScriptBuilder.all()
     var body: some View {
         NavigationStack {
@@ -426,7 +438,15 @@ struct ScriptSheet: View {
                     Picker("Final", selection: $cta) { ForEach(ScriptBuilder.ctas.indices, id: \.self) { Text(ScriptBuilder.ctas[$0]).tag($0) } }
                 }
                 Section {
-                    Button("Montar roteiro") { build() }
+                    Picker("Duração", selection: $seconds) { Text("30 s").tag(30); Text("45 s").tag(45); Text("60 s").tag(60); Text("90 s").tag(90) }.pickerStyle(.segmented)
+                    if studio.settings.llm != nil {
+                        Button { Task { await buildAI(rewrite: false) } } label: { Label(aiBusy ? "A IA está escrevendo…" : "Criar com IA", systemImage: "sparkles") }.bold().disabled(aiBusy)
+                        if !text.isEmpty { Button { Task { await buildAI(rewrite: true) } } label: { Label("Melhorar este texto com IA", systemImage: "wand.and.stars") }.disabled(aiBusy) }
+                        if !aiMsg.isEmpty { Text(aiMsg).font(.caption).foregroundStyle(.orange) }
+                    } else {
+                        Text("Para criar com IA, coloque a chave grátis do Gemini ou do Groq em Ajustes → IA integrada.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Montar com modelo (sem IA)") { build() }
                     if !text.isEmpty { Button("Outro gancho") { seed += 1; build() } }
                 }
                 if !text.isEmpty {
@@ -451,6 +471,33 @@ struct ScriptSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
     }
+    private func buildAI(rewrite: Bool) async {
+        guard let llm = studio.settings.llm else { return }
+        aiBusy = true; aiMsg = ""
+        let fmt = ScriptBuilder.formats.first { $0.id == format }
+        let words = Int(Double(seconds) * 2.4)
+        let sys = """
+        Você escreve roteiros de Reels em português do Brasil para a pessoa ler em voz alta num teleprompter.
+        Regras: frases curtas e naturais, como alguém falando (nada de linguagem de texto escrito); primeira frase é um gancho forte que prende nos 3 primeiros segundos;
+        uma ideia por parágrafo, parágrafos separados por linha em branco; sem emojis, sem hashtags, sem títulos, sem marcações como [cena] ou (pausa);
+        não invente dados, números ou estudos que a pessoa não deu; termine com a chamada para ação pedida.
+        Tamanho: cerca de \(words) palavras (\(seconds) segundos de fala).
+        Responda {"roteiro": "texto"}.
+        """
+        var user = "Formato: \(fmt?.name ?? format) (\(fmt?.hint ?? "")).\nTema: \(topic.isEmpty ? "(livre)" : topic)."
+        if !audience.isEmpty { user += "\nPúblico: \(audience)." }
+        let pts = points.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if !pts.isEmpty { user += "\nPontos que devem aparecer:\n- " + pts.joined(separator: "\n- ") }
+        user += "\nChamada para ação no final: \(ScriptBuilder.ctas[max(0, min(ScriptBuilder.ctas.count - 1, cta))])"
+        if rewrite { user = "Melhore este roteiro mantendo as ideias e o jeito de falar da pessoa, deixando mais claro, fluido e com um gancho mais forte. Mesmas regras.\n\nRoteiro atual:\n\(text)\n\nContexto:\n" + user }
+        do {
+            let out = try await llm.completeJSON(system: sys, user: user)
+            if let r = out["roteiro"] as? String, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = r.trimmingCharacters(in: .whitespacesAndNewlines) }
+            else { aiMsg = "A IA não devolveu o roteiro. Tente de novo." }
+        } catch { aiMsg = error.localizedDescription }
+        aiBusy = false
+    }
+
     private func build() {
         text = ScriptBuilder.make(format: format, topic: topic, points: points.components(separatedBy: "\n"), audience: audience, cta: cta, seed: seed)
     }
