@@ -268,7 +268,9 @@ final class PipelineTests: XCTestCase {
         let cut = (1.0, 2.0)
         tl.removeOut(cut.0, cut.1)
         XCTAssertEqual(tl.duration, d0 - 1.0, accuracy: 0.05)
-        XCTAssertTrue(tl.captions.allSatisfy { $0.outEnd <= tl.duration + 0.01 && $0.outStart < $0.outEnd })
+        let lastEnd0 = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1").captions.map(\.outEnd).max() ?? 0
+        XCTAssertTrue(tl.captions.allSatisfy { $0.outStart < $0.outEnd }, "legenda com tempo invertido")
+        XCTAssertEqual(tl.captions.map(\.outEnd).max() ?? 0, lastEnd0 - 1.0, accuracy: 0.05)
         XCTAssertLessThanOrEqual(tl.captions.count, n0)
         if let ev = tl.captions.last {
             tl.setCaption(wi: ev.wi, text: "texto corrigido aqui")
@@ -405,12 +407,22 @@ final class PipelineTests: XCTestCase {
 
     func testLLMClientSetup() async {
         let s = IrixSettings()
+        s.appleAI = false
         s.llmProvider = "auto"; s.geminiKey = "x"; s.groqKey = "y"
         XCTAssertEqual(s.llm?.providers.map(\.name), ["Gemini", "Groq"])
         s.geminiKey = ""
         XCTAssertEqual(s.llm?.providers.map(\.name), ["Groq"])
         s.groqKey = ""; s.llmProvider = "auto"
         XCTAssertNil(s.llm)
+        s.appleAI = true
+        print("IA do iPhone:", LLMClient.appleStatus)
+        if LLMClient.appleAvailable {
+            XCTAssertEqual(s.llm?.providers.map(\.name), ["IA do iPhone"])
+            do {
+                let j = try await LLMClient(providers: [.apple]).completeJSON(system: "Você cria títulos curtos para vídeos.", user: "Tema: beber água. Responda {\"titulo\": \"...\"}")
+                print("IA do iPhone respondeu:", j)
+            } catch { print("IA do iPhone falhou:", error.localizedDescription) }
+        }
     }
 
     func testTeleprompterFilters() {

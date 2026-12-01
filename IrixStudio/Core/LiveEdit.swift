@@ -26,7 +26,11 @@ extension Timeline {
             if ev.outStart >= a - 1e-3 && ev.outEnd <= b + 1e-3 { return nil }
             var e = ev
             e.words = ev.words.filter { !($0.outStart >= a - 1e-3 && $0.outEnd <= b + 1e-3) }.map { w in
-                var w = w; w.outStart = shift(max(w.outStart, w.outStart >= a && w.outStart < b ? b : w.outStart)); w.outEnd = shift(max(w.outEnd, w.outEnd > a && w.outEnd < b ? a : w.outEnd)); return w
+                var w = w
+                w.outStart = w.outStart >= a && w.outStart < b ? a : shift(w.outStart)
+                w.outEnd = w.outEnd > a && w.outEnd <= b ? a : shift(w.outEnd)
+                if w.outEnd < w.outStart { w.outEnd = w.outStart }
+                return w
             }
             e.outStart = ev.outStart >= a && ev.outStart < b ? a : shift(ev.outStart)
             e.outEnd = ev.outEnd > a && ev.outEnd <= b ? a : shift(ev.outEnd)
