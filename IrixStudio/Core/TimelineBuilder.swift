@@ -4,8 +4,8 @@ import Foundation
 struct Range { var a: Double; var b: Double; var sid: Int; var first: Int; var last: Int }
 
 enum TimelineBuilder {
-    static let minTail = 0.05
-    static let minHead = 0.04
+    static let minTail = 0.12
+    static let minHead = 0.07
     static let faceYOut = 0.42
 
     static func computeRanges(_ tr: Transcript, _ an: Analysis, _ order: [Int], _ removed: Set<Int>, _ st: StylePreset, _ params: EditParams) -> [Range] {

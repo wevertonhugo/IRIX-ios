@@ -76,38 +76,50 @@ enum QA {
     }
 
     /// corrige antes do render (bordas de palavras, cortes sobre som, planos longos) e recalcula zoom, rosto e legendas
-    /// nunca cortar fala: se ainda há voz no ponto de corte (o tempo das palavras do reconhecimento às vezes termina
-    /// antes do fim real da sílaba), o corte anda até o silêncio, sem invadir a palavra vizinha
+    /// nunca cortar fala: o reconhecimento costuma marcar o fim da palavra antes do fim real da sílaba (s, r, vogal átona).
+    /// Cada corte só acontece depois de um silêncio de verdade (80 ms abaixo do ruído de fundo + 8 dB), com sobra mínima
+    /// de 0,12 s depois da última palavra e 0,08 s antes da primeira, sem invadir a palavra vizinha.
     static func protectWords(_ tr: Transcript, _ tl: inout Timeline, samples: [Float], sr: Double) -> Int {
-        guard samples.count > Int(sr), !tl.clips.isEmpty else { return 0 }
-        var levels: [Double] = []
-        var t = 0.0
-        let dur = Double(samples.count) / sr
-        while t < dur { levels.append(rms(samples, sr: sr, t, 0.02)); t += 0.05 }
-        let sorted = levels.filter { $0 > -95 }.sorted()
-        guard !sorted.isEmpty else { return 0 }
-        let floor = sorted[Int(Double(sorted.count) * 0.15)]
-        let thr = max(floor + 10, -52)
         let W = tr.words
+        guard !tl.clips.isEmpty, !W.isEmpty else { return 0 }
+        let dur = max(tr.duration, Double(samples.count) / sr)
+        let hasAudio = samples.count > Int(sr)
+        var thr = -50.0
+        if hasAudio {
+            var levels: [Double] = []
+            var t = 0.0
+            while t < Double(samples.count) / sr { levels.append(rms(samples, sr: sr, t, 0.03)); t += 0.05 }
+            let sorted = levels.filter { $0 > -95 }.sorted()
+            if !sorted.isEmpty { thr = max(sorted[Int(Double(sorted.count) * 0.15)] + 8, -55) }
+        }
+        func quiet(_ t: Double, _ len: Double) -> Bool {
+            guard hasAudio else { return true }
+            var x = t
+            while x <= t + len { if rms(samples, sr: sr, x, 0.03) > thr { return false }; x += 0.02 }
+            return true
+        }
         var fixed = 0
         for i in tl.clips.indices {
             let c = tl.clips[i]
-            // fim do trecho (se o próximo trecho não continua exatamente daqui)
-            let continuous = i + 1 < tl.clips.count && abs(tl.clips[i + 1].srcIn - c.srcOut) < 0.03
-            if !continuous {
-                let nextStart = W.first(where: { $0.start > c.srcOut - 0.01 })?.start ?? dur
-                let limit = min(c.srcOut + 0.4, nextStart - 0.04, dur)
-                var e = c.srcOut
-                while e < limit && rms(samples, sr: sr, e + 0.01, 0.02) > thr { e += 0.01 }
-                if e > c.srcOut + 0.015 { tl.clips[i].srcOut = (min(limit, e + 0.03) * 1000).rounded() / 1000; fixed += 1 }
+            let inside = W.indices.filter { W[$0].start >= c.srcIn - 0.05 && W[$0].start < c.srcOut - 0.02 }
+            guard let f = inside.first, let l = inside.last else { continue }
+            let contNext = i + 1 < tl.clips.count && abs(tl.clips[i + 1].srcIn - c.srcOut) < 0.03
+            if !contNext {
+                let nextStart = l + 1 < W.count ? W[l + 1].start : dur
+                let limit = min(nextStart - 0.03, W[l].end + 0.7, dur)
+                var e = W[l].end
+                while e < limit && !quiet(e, 0.08) { e += 0.01 }
+                let want = min(limit, max(W[l].end + 0.12, e + 0.05))
+                if want > c.srcOut + 0.005 { tl.clips[i].srcOut = (want * 1000).rounded() / 1000; fixed += 1 }
             }
             let contPrev = i > 0 && abs(tl.clips[i - 1].srcOut - c.srcIn) < 0.03
             if !contPrev {
-                let prevEnd = W.last(where: { $0.end < c.srcIn + 0.01 })?.end ?? 0
-                let limit = max(c.srcIn - 0.3, prevEnd + 0.04, 0)
-                var a = c.srcIn
-                while a > limit && rms(samples, sr: sr, a - 0.01, 0.02) > thr { a -= 0.01 }
-                if a < c.srcIn - 0.015 { tl.clips[i].srcIn = (max(limit, a - 0.02) * 1000).rounded() / 1000; fixed += 1 }
+                let prevEnd = f > 0 ? W[f - 1].end : 0
+                let limit = max(prevEnd + 0.03, W[f].start - 0.5, 0)
+                var a = W[f].start
+                while a > limit && !quiet(a - 0.06, 0.06) { a -= 0.01 }
+                let want = max(limit, min(W[f].start - 0.08, a - 0.04))
+                if want < c.srcIn - 0.005 { tl.clips[i].srcIn = (want * 1000).rounded() / 1000; fixed += 1 }
             }
         }
         return fixed
