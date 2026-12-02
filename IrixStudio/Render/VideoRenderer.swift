@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import UIKit
+import Vision
 
 /// Execução do vídeo (porte de render.build_video_graph): cortes alinhados aos quadros, recorte que segue o rosto,
 /// zoom (push-in, alternado, sutil), dissolves, cor (correção + visual + ajustes) e legendas/texto do gancho.
@@ -14,6 +15,8 @@ final class FrameRenderer {
     let brollOrientation: [Int: CGImagePropertyOrientation]
     private var stills: [Int: CIImage] = [:]
     private var logoImage: CIImage?
+    /// fundo trocado atrás da pessoa (qualquer vídeo): foto escolhida, já carregada
+    private var bgPhoto: CIImage?
     private let lock = NSLock()
 
     /// trechos em que o vídeo desce por causa da faixa no topo (imagens próximas viram um trecho só, sem sobe-e-desce)
@@ -36,6 +39,9 @@ final class FrameRenderer {
         self.captions = CaptionRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
+        if let bg = tl.bg, bg.hasPrefix("image:") {
+            bgPhoto = CIImage(contentsOf: URL(fileURLWithPath: String(bg.dropFirst(6))), options: [.applyOrientationProperty: true])
+        }
         if let lg = tl.logo, let img = CIImage(contentsOf: URL(fileURLWithPath: lg.file)) {
             let lw = max(8, CGFloat(lg.w) * W)
             let s = lw / img.extent.width
@@ -216,6 +222,7 @@ final class FrameRenderer {
         let c = tl.clips[k]
         var img = CIImage(cvPixelBuffer: raw).oriented(orientation)
         img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        if let bg = tl.bg, !bg.isEmpty { img = replaceBackground(img, raw: raw, spec: bg) }
         let W0 = img.extent.width, H0 = img.extent.height
         var cr = TimelineBuilder.cropRect(tl, c)
         if cr.w <= 0 || cr.h <= 0 || abs(Double(W0) - Double(tl.sourceWidth)) > 2 {
@@ -234,6 +241,32 @@ final class FrameRenderer {
         let ty = Double(H) + y0 - (Double(H0) - cr.y) * sy
         let m = CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx, ty: ty)
         return img.transformed(by: m).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+    }
+
+    /// separa a pessoa do fundo (Vision) e troca o fundo: desfocado, cor lisa ou foto
+    private func replaceBackground(_ img: CIImage, raw: CVPixelBuffer, spec: String) -> CIImage {
+        let req = VNGeneratePersonSegmentationRequest()
+        req.qualityLevel = .balanced
+        req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        try? VNImageRequestHandler(cvPixelBuffer: raw, options: [:]).perform([req])
+        guard let mb = req.results?.first?.pixelBuffer else { return img }
+        let ext = img.extent
+        var mask = CIImage(cvPixelBuffer: mb).oriented(orientation)
+        mask = mask.transformed(by: CGAffineTransform(translationX: -mask.extent.minX, y: -mask.extent.minY))
+        mask = mask.transformed(by: CGAffineTransform(scaleX: ext.width / mask.extent.width, y: ext.height / mask.extent.height))
+            .applyingGaussianBlur(sigma: 2).cropped(to: ext)
+        let back: CIImage
+        if spec == "blur" {
+            back = img.clampedToExtent().applyingGaussianBlur(sigma: 28).cropped(to: ext)
+        } else if spec.hasPrefix("color:"), let c = CaptionRenderer.color(hex: String(spec.dropFirst(6))) {
+            back = CIImage(color: CIColor(color: c)).cropped(to: ext)
+        } else if let bi = bgPhoto {
+            let s = max(ext.width / bi.extent.width, ext.height / bi.extent.height)
+            var b = bi.transformed(by: CGAffineTransform(translationX: -bi.extent.minX, y: -bi.extent.minY)).transformed(by: CGAffineTransform(scaleX: s, y: s))
+            b = b.transformed(by: CGAffineTransform(translationX: (ext.width - b.extent.width) / 2, y: (ext.height - b.extent.height) / 2))
+            back = b.cropped(to: ext)
+        } else { return img }
+        return img.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: back, kCIInputMaskImageKey: mask]).cropped(to: ext)
     }
 
     func grade(_ input: CIImage) -> CIImage { Self.applyGrade(input, tl.grade, W: W, H: H) }
@@ -424,6 +457,32 @@ enum VideoRenderer {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in exp.exportAsynchronously { c.resume() } }
         guard exp.status == .completed else { throw IrixError.export(exp.error?.localizedDescription ?? "status \(exp.status.rawValue)") }
         return tl
+    }
+
+    /// acelera o vídeo pronto (imagem e som juntos; a voz mantém o tom)
+    static func changeSpeed(_ src: URL, to out: URL, speed: Double, progress: @escaping (Double) -> Void) async throws {
+        let asset = AVURLAsset(url: src)
+        let dur = try await asset.load(.duration)
+        let comp = AVMutableComposition()
+        let full = CMTimeRange(start: .zero, duration: dur)
+        for type in [AVMediaType.video, .audio] {
+            for t in try await asset.loadTracks(withMediaType: type) {
+                guard let ct = comp.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+                try ct.insertTimeRange(full, of: t, at: .zero)
+                if type == .video { ct.preferredTransform = try await t.load(.preferredTransform) }
+            }
+        }
+        comp.scaleTimeRange(full, toDuration: CMTimeMultiplyByFloat64(dur, multiplier: 1 / speed))
+        try? FileManager.default.removeItem(at: out)
+        guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else { throw IrixError.export("exportador indisponível") }
+        exp.outputURL = out
+        exp.outputFileType = .mp4
+        exp.shouldOptimizeForNetworkUse = true
+        exp.audioTimePitchAlgorithm = .spectral
+        let poll = Task { while !Task.isCancelled { progress(Double(exp.progress)); try? await Task.sleep(nanoseconds: 250_000_000) } }
+        defer { poll.cancel() }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in exp.exportAsynchronously { c.resume() } }
+        guard exp.status == .completed else { throw IrixError.export(exp.error?.localizedDescription ?? "status \(exp.status.rawValue)") }
     }
 
     /// pré-visualização ao vivo: a mesma montagem do vídeo final, tocando direto no player (sem gerar arquivo).

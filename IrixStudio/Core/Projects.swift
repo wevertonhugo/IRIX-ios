@@ -26,7 +26,7 @@ extension EditParams {
             let alt = IrixSettings.mediaDir.appendingPathComponent((path as NSString).lastPathComponent).path
             return FileManager.default.fileExists(atPath: alt) ? alt : path
         }
-        p.logoPath = fix(p.logoPath); p.musicPath = fix(p.musicPath)
+        p.logoPath = fix(p.logoPath); p.musicPath = fix(p.musicPath); p.bgImage = fix(p.bgImage)
         return p
     }
 

@@ -397,7 +397,28 @@ final class Studio: ObservableObject {
                 }
             }
             if !p.manualBroll.isEmpty { await Broll.applyManual(&tl, p, sources: srcs, log: &notes) }
+            var musicSamples: [[Float]]? = nil
+            if let mp = p.musicPath, FileManager.default.fileExists(atPath: mp) { musicSamples = try? await AudioEngine.readSource(URL(fileURLWithPath: mp)) }
+            if p.beatSync, p.music, !tl.broll.isEmpty {
+                let spec = tl.audio.music, ms = musicSamples, dur = tl.duration
+                let beats = await Task.detached { Beats.times(spec: spec, music: ms, duration: dur) }.value
+                let moved = Beats.snap(&tl, beats: beats)
+                if moved > 0 { notes.append("Ritmo: \(moved) imagem(ns) levada(s) para a batida da trilha.") }
+            }
             TimelineBuilder.bandPush(&tl, vision: vision)
+            // fundo atrás de você (qualquer vídeo)
+            switch p.bgMode {
+            case "blur": tl.bg = "blur"
+            case "color": tl.bg = "color:" + p.bgColor
+            case "image": tl.bg = p.bgImage.flatMap { FileManager.default.fileExists(atPath: $0) ? "image:" + $0 : nil }
+            default: tl.bg = nil
+            }
+            // tela final com chamada
+            let endText = p.endCard.trimmingCharacters(in: .whitespaces)
+            if !endText.isEmpty {
+                let d = tl.duration
+                tl.cta = TitleOverlay(bg: p.hookTitleBg, fg: p.hookTitleFg, text: endText, start: max(0, d - 2.6), end: d, y: 0.14, h: 0.09, style: p.hookTitleStyle)
+            }
             if let lp = p.logoPath, FileManager.default.fileExists(atPath: lp) {
                 do {
                     let lg = try logoCache[lp] ?? Logo.prepare(lp)
@@ -428,8 +449,7 @@ final class Studio: ObservableObject {
                 tl.audio.wind = windDetected ?? false
                 if tl.audio.wind { notes.append("Vento detectado no áudio: redução de vento ligada.") }
             }
-            var music: [[Float]]? = nil
-            if let mp = p.musicPath, FileManager.default.fileExists(atPath: mp) { music = try? await AudioEngine.readSource(URL(fileURLWithPath: mp)) }
+            let music = musicSamples
             setProgress("\(vid): Tratando a voz, trilha, efeitos e volume (-14 LUFS)", 0.1)
             let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("irix_\(vid)_\(UUID().uuidString.prefix(6)).caf")
             let srcAudio = source48k!
@@ -637,8 +657,30 @@ final class Studio: ObservableObject {
         liveTask?.cancel(); liveTl = nil; liveUpdating = false; liveUndo = []; liveRedo = []
         saveProject()
         savedToPhotos = false
-        player = AVPlayer(url: v.url)
+        let item = AVPlayerItem(url: v.url)
+        item.audioTimePitchAlgorithm = .spectral
+        player = AVPlayer(playerItem: item)
+        // vídeo acelerado: o arquivo de trabalho fica em 1× (para editar no tempo certo) e toca na velocidade escolhida
+        player?.defaultRate = Float(max(1, v.params.speed))
         player?.play()
+    }
+
+    /// arquivo para salvar/postar: na velocidade escolhida (gera a versão acelerada na primeira vez)
+    func deliverableURL() async -> URL? {
+        guard let v = current else { return nil }
+        let sp = v.params.speed
+        guard sp > 1.01 else { return v.url }
+        let fast = v.url.deletingPathExtension().appendingPathExtension("vel\(Int((sp * 100).rounded())).mp4")
+        if FileManager.default.fileExists(atPath: fast.path) { return fast }
+        busy = true; defer { busy = false }
+        setProgress(String(format: "Acelerando para %.1f×", sp), 0.1)
+        do {
+            try await VideoRenderer.changeSpeed(v.url, to: fast, speed: sp) { pr in Task { @MainActor in self.setProgress(String(format: "Acelerando para %.1f×", sp), 0.1 + 0.85 * pr) } }
+            return fast
+        } catch {
+            errorMessage = "Não consegui acelerar: \(error.localizedDescription)"
+            return v.url
+        }
     }
 
     func undo() {
@@ -836,6 +878,7 @@ final class Studio: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             do {
                 let item = try await VideoRenderer.previewItem(t, source: src, audio: audioURL)
+                item.audioTimePitchAlgorithm = .spectral
                 guard !Task.isCancelled else { return }
                 if let p = self.player { p.replaceCurrentItem(with: item) } else { self.player = AVPlayer(playerItem: item) }
                 await self.player?.seek(to: CMTimeMinimum(at, CMTime(seconds: max(0, t.duration - 0.1), preferredTimescale: 600)), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -915,6 +958,48 @@ final class Studio: ObservableObject {
         live { $0.removeOut(a, b) }
     }
 
+    /// volta palavras que estavam fora do vídeo (cortadas por você ou tiradas como repetição)
+    func restoreWords(_ r: ClosedRange<Int>) {
+        guard let words = tr?.words, let an, r.upperBound < words.count else { return }
+        let s0 = words[r.lowerBound].start, s1 = words[r.upperBound].end
+        let sids = an.sentences.filter { snt in snt.wordIdx.contains { r.contains($0) } }.map(\.id)
+        let txt = r.map { words[$0].text }.joined(separator: " ")
+        screenEdit("voltar \"\(txt.prefix(40))\"") { p in
+            p.dropRanges.removeAll { $0.count == 2 && $0[0] < s1 && s0 < $0[1] }
+            p.cutGaps.removeAll { $0.count == 2 && $0[0] < s1 && s0 < $0[1] }
+            p.forceDrop.removeAll { sids.contains($0) }
+            for id in sids where !p.forceKeep.contains(id) { p.forceKeep.append(id) }
+        }
+    }
+
+    /// traduz as legendas (com a IA grátis) e aplica direto na prévia; fica salvo como correção de legenda
+    func translateCaptions(to lang: String) async -> String {
+        guard let llm = settings.llm else { return "Para traduzir, ligue a IA em Ajustes (Gemini, Groq ou a IA do iPhone)." }
+        guard let tl = editTl else { return "" }
+        let evs = tl.captions.filter { $0.wi >= 0 && !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !evs.isEmpty else { return "Este vídeo não tem legendas." }
+        let name = lang == "en" ? "inglês" : "espanhol"
+        var result: [Int: String] = [:]
+        for chunk in stride(from: 0, to: evs.count, by: 50).map({ Array(evs[$0..<min($0 + 50, evs.count)]) }) {
+            let items = chunk.map { ["i": $0.wi, "t": $0.text] as [String: Any] }
+            guard let data = try? JSONSerialization.data(withJSONObject: items), let list = String(data: data, encoding: .utf8) else { continue }
+            let sys = "Você traduz legendas curtas de vídeos do Instagram do português do Brasil para o \(name). Mantenha o sentido e o tom falado, frases curtas, sem explicações. Siglas e nomes próprios ficam como estão."
+            let user = "Traduza cada item mantendo o mesmo \"i\". Responda só com JSON no formato {\"items\": [{\"i\": 0, \"t\": \"...\"}]}.\nItens: \(list)"
+            guard let js = try? await llm.completeJSON(system: sys, user: user), let arr = js["items"] as? [[String: Any]] else {
+                return result.isEmpty ? "A IA não respondeu agora. Tente de novo em instantes." : "Traduzi só uma parte (\(result.count) de \(evs.count))."
+            }
+            for it in arr {
+                let i = (it["i"] as? Int) ?? Int(it["i"] as? String ?? "") ?? -1
+                if i >= 0, let t = it["t"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty { result[i] = t.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+        }
+        guard !result.isEmpty else { return "A IA não devolveu a tradução." }
+        let tr2 = result
+        screenEdit("legendas em \(name)") { p in for (k, v) in tr2 { p.captionEdits[String(k)] = v } }
+        live { t in for (k, v) in tr2 { t.setCaption(wi: k, text: v) } }
+        return "\(result.count) legenda(s) em \(name). Confira na prévia e toque em Salvar vídeo (dica: use \"Criar como nova versão\" para ter as duas)."
+    }
+
     func moveBroll(_ b: BrollItem, to a: Double, end e: Double) {
         guard let tl = editTl, let st = tl.outToSrc(a + 0.01) else { return }
         let f = b.manual ? b.page : b.file
@@ -982,6 +1067,11 @@ final class Studio: ObservableObject {
         for it in items { if let m = try? await it.loadTransferable(type: PickedMedia.self) { paths.append(m.url.path) } }
         guard !paths.isEmpty else { return }
         params.extraMedia += paths
+    }
+
+    func setBackgroundImage(_ item: PhotosPickerItem?) async {
+        guard let item, let m = try? await item.loadTransferable(type: PickedMedia.self) else { return }
+        params.bgImage = m.url.path; params.bgMode = "image"
     }
 
     func setLogo(_ item: PhotosPickerItem?) async {
@@ -1057,7 +1147,7 @@ final class Studio: ObservableObject {
 
     @discardableResult
     func saveToPhotos() async -> String? {
-        guard let url = current?.url else { return nil }
+        guard current != nil, let url = await deliverableURL() else { return nil }
         if savedToPhotos, let s = savedAsset, s.url == url { return s.id }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return nil }

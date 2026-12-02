@@ -352,6 +352,49 @@ final class PipelineTests: XCTestCase {
         XCTAssertNotNil(id)
     }
 
+    /// batida, fundo trocado, tela final e velocidade
+    func testBeatsBackgroundEndCardSpeed() async throws {
+        // cliques a 120 BPM: período 0,5 s
+        let sr = AudioEngine.sr
+        var click = [Float](repeating: 0, count: Int(sr * 8))
+        var t = 0.25
+        while t < 8 { let i = Int(t * sr); for k in 0..<600 where i + k < click.count { click[i + k] = Float(sin(Double(k) * 0.3)) * Float(exp(-Double(k) / 120)) }; t += 0.5 }
+        let (period, phase) = Beats.detect(click, sr: sr)
+        print("BEATS periodo=\(period) fase=\(phase)")
+        XCTAssertEqual(period, 0.5, accuracy: 0.03)
+        XCTAssertEqual(phase.truncatingRemainder(dividingBy: 0.5), 0.25, accuracy: 0.05)
+        XCTAssertEqual(Beats.times(spec: "auto:B", music: nil, duration: 3).count, Int(ceil(3 / (60.0 / 104))))
+
+        let tr = transcript()
+        let src = try await makeVideo(duration: tr.duration)
+        let an = analysis(tr)
+        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        var tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        tl.broll = [BrollItem(file: "x", kind: "image", outStart: 1.12, outEnd: 2.9, query: "a", provider: "t", credit: "", page: "", manual: true)]
+        XCTAssertEqual(Beats.snap(&tl, beats: stride(from: 0.0, to: 10, by: 0.5).map { $0 }), 1)
+        XCTAssertEqual(tl.broll[0].outStart, 1.0, accuracy: 0.001)
+        tl.broll = []
+        tl.bg = "color:#FF0000"
+        let d = tl.duration
+        tl.cta = TitleOverlay(text: "Comenta aqui", start: d - 2.6, end: d, y: 0.14, h: 0.09, style: "amarelo")
+        let item = try await VideoRenderer.previewItem(tl, source: src, audio: nil)
+        let gen = AVAssetImageGenerator(asset: item.asset)
+        gen.videoComposition = item.videoComposition
+        gen.maximumSize = CGSize(width: 270, height: 480)
+        gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+        let (img, _) = try await gen.image(at: CMTime(seconds: d - 1, preferredTimescale: 600))
+        let data = UIImage(cgImage: img).jpegData(compressionQuality: 0.6)!
+        print("FRAME_ctafundo_BEGIN" + data.base64EncodedString() + "FRAME_END")
+        // velocidade: 1,25× encurta o vídeo e mantém o som
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("rapido_\(UUID().uuidString.prefix(5)).mp4")
+        try await VideoRenderer.changeSpeed(src, to: out, speed: 1.25) { _ in }
+        let d0 = try await AVURLAsset(url: src).load(.duration).seconds
+        let d1 = try await AVURLAsset(url: out).load(.duration).seconds
+        print("VELOCIDADE \(d0) -> \(d1)")
+        XCTAssertEqual(d1, d0 / 1.25, accuracy: 0.15)
+        XCTAssertFalse(try await AVURLAsset(url: out).loadTracks(withMediaType: .audio).isEmpty)
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()

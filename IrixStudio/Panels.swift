@@ -196,6 +196,70 @@ struct MediaOptions: View {
     }
 }
 
+/// fundo, velocidade, ritmo da trilha e tela final
+struct FinishOptions: View {
+    @ObservedObject var studio: Studio
+    @State private var bgPick: PhotosPickerItem?
+    @State private var customCTA = ""
+    static let ctas = ["Comenta aqui 👇", "Salva esse vídeo 📌", "Me segue para mais ✨", "Manda pra alguém que precisa ver 📲", "Link na bio 🔗"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Fundo atrás de você").font(.subheadline)
+            Picker("Fundo", selection: $studio.params.bgMode) {
+                Text("Original").tag(""); Text("Desfocado").tag("blur"); Text("Cor").tag("color"); Text("Foto").tag("image")
+            }.pickerStyle(.segmented)
+            if studio.params.bgMode == "color" {
+                ColorPicker("Cor do fundo", selection: Binding(get: { Color(hexString: studio.params.bgColor) ?? .blue },
+                                                             set: { studio.params.bgColor = $0.hexString }), supportsOpacity: false)
+            }
+            if studio.params.bgMode == "image" {
+                PhotosPicker(selection: $bgPick, matching: .images) {
+                    Label(studio.params.bgImage == nil ? "Escolher a foto do fundo" : "Trocar a foto do fundo", systemImage: "photo")
+                }
+                .onChange(of: bgPick) { _, it in Task { await studio.setBackgroundImage(it); bgPick = nil } }
+            }
+            if !studio.params.bgMode.isEmpty {
+                Text("Funciona em qualquer vídeo: o iPhone separa você do fundo quadro a quadro (deixa a edição um pouco mais demorada).").font(.caption2).foregroundStyle(.secondary)
+            }
+            Divider()
+            Picker("Velocidade", selection: $studio.params.speed) {
+                Text("1×").tag(1.0); Text("1,1×").tag(1.1); Text("1,2×").tag(1.2); Text("1,3×").tag(1.3)
+            }.pickerStyle(.segmented)
+            Text("Acelera o vídeo inteiro sem deixar a voz fina. 1,1× já prende mais a atenção sem parecer acelerado. A prévia ao vivo toca em 1×.").font(.caption2).foregroundStyle(.secondary)
+            Divider()
+            Toggle("Imagens e efeitos no ritmo da trilha", isOn: $studio.params.beatSync)
+            if studio.params.beatSync && !studio.params.music { Text("Ligue a trilha de fundo para usar o ritmo.").font(.caption2).foregroundStyle(.orange) }
+            Divider()
+            Text("Tela final (chamada nos últimos segundos)").font(.subheadline)
+            Picker("Tela final", selection: $studio.params.endCard) {
+                Text("Sem").tag("")
+                ForEach(Self.ctas, id: \.self) { Text($0).tag($0) }
+                if !studio.params.endCard.isEmpty && !Self.ctas.contains(studio.params.endCard) { Text(studio.params.endCard).tag(studio.params.endCard) }
+            }
+            HStack {
+                TextField("Ou escreva a sua", text: $customCTA).textFieldStyle(.roundedBorder)
+                Button("Usar") { let t = customCTA.trimmingCharacters(in: .whitespaces); if !t.isEmpty { studio.params.endCard = t } }.disabled(customCTA.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+}
+
+extension Color {
+    init?(hexString: String) {
+        var h = hexString.trimmingCharacters(in: .whitespaces)
+        if h.hasPrefix("#") { h.removeFirst() }
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+        self = Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
+    }
+    var hexString: String {
+        let c = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(max(0, min(1, r)) * 255), Int(max(0, min(1, g)) * 255), Int(max(0, min(1, b)) * 255))
+    }
+}
+
 /// trilhas grátis (Openverse): busca, ouve antes e usa
 struct FreeMusicSheet: View {
     @ObservedObject var studio: Studio

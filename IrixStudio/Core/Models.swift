@@ -163,6 +163,12 @@ struct EditParams: Codable {
     var captionKeywords = false             // palavras importantes em outra cor
     var captionKeyColor = ""                // cor das palavras importantes (#RRGGBB; vazio = automática)
     var wind = "auto"                       // redução de vento: auto | on | off
+    var bgMode = ""                         // fundo atrás de você: "" (original) | blur | color | image
+    var bgColor = "#1F6BFF"                 // cor do fundo (bgMode = color)
+    var bgImage: String? = nil              // foto do fundo (bgMode = image)
+    var speed = 1.0                         // velocidade do vídeo final (voz sem ficar fina)
+    var beatSync = false                    // imagens, zooms e efeitos caem na batida da trilha
+    var endCard = ""                        // chamada no fim ("Comenta aqui 👇"); vazio = sem
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
@@ -354,6 +360,8 @@ struct Timeline: Codable {
     var captionPos = CaptionPos()
     var sfx: [SfxEvent] = []
     var title: TitleOverlay? = nil
+    var cta: TitleOverlay? = nil            // tela final com chamada
+    var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho
     var broll: [BrollItem] = []
     var logo: LogoPlacement? = nil
 

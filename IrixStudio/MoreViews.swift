@@ -104,7 +104,7 @@ struct PostTextSheet: View {
     @State private var text = ""
     @State private var loading = false
     @State private var copied = false
-    @State private var shareVideo = false
+    @State private var shareVideo: URL?
     @State private var igMsg = ""
     var body: some View {
         NavigationStack {
@@ -115,7 +115,7 @@ struct PostTextSheet: View {
                         let ok = await studio.postToInstagram(text: text)
                         copied = true
                         if ok { igMsg = "Texto copiado. No Instagram, escolha Reels e cole o texto na legenda." }
-                        else { igMsg = "Não consegui abrir o Instagram direto. Texto copiado: escolha o Instagram na lista para enviar o vídeo."; shareVideo = true }
+                        else { igMsg = "Não consegui abrir o Instagram direto. Texto copiado: escolha o Instagram na lista para enviar o vídeo."; shareVideo = await studio.deliverableURL() }
                     }
                 } label: { Label("Postar no Instagram", systemImage: "paperplane.fill").frame(maxWidth: .infinity).padding(10)
                     .background(LinearGradient(colors: [.purple, .pink, .orange], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white) }
@@ -138,7 +138,7 @@ struct PostTextSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
             .task { if text.isEmpty { await make(ai: studio.settings.llm != nil) } }
-            .sheet(isPresented: $shareVideo) { if let u = studio.current?.url { ActivitySheet(items: [u]) } }
+            .sheet(isPresented: Binding(get: { shareVideo != nil }, set: { if !$0 { shareVideo = nil } })) { if let u = shareVideo { ActivitySheet(items: [u]) } }
         }
     }
     private func make(ai: Bool) async { loading = true; copied = false; text = await studio.postText(useAI: ai); loading = false }

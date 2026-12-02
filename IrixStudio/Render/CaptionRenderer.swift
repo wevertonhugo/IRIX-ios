@@ -67,6 +67,7 @@ final class CaptionRenderer {
     let maxWidth: CGFloat
     let events: [CaptionEvent]
     let title: TitleOverlay?
+    let cta: TitleOverlay?
     private var cache: [String: CIImage] = [:]
     private var cacheOrder: [String] = []
     private let lock = NSLock()
@@ -96,6 +97,7 @@ final class CaptionRenderer {
         maxWidth = W * 0.84
         events = tl.captions
         title = tl.title
+        cta = tl.cta
     }
 
     // MARK: desenho
@@ -177,6 +179,7 @@ final class CaptionRenderer {
         var layers: [CIImage] = []
         if let ev = events.first(where: { $0.outStart <= t && t < $0.outEnd }), let img = captionImage(ev, t) { layers.append(img) }
         if let tt = title, tt.start <= t && t < tt.end, let img = titleImage(tt, t) { layers.append(img) }
+        if let cc = cta, cc.start <= t && t < cc.end + 0.05, let img = titleImage(cc, min(t, cc.end - 0.23)) { layers.append(img) }
         guard var out = layers.first else { return nil }
         for l in layers.dropFirst() { out = l.composited(over: out) }
         return out

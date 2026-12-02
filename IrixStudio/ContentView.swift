@@ -28,6 +28,8 @@ struct ContentView: View {
     @State private var multi: [PhotosPickerItem] = []
     @State private var update: UpdateInfo?
     @State private var queueItems: [PhotosPickerItem] = []
+    @State private var shareURL: URL?
+    @State private var showTextEdit = false
     @State private var pendingHome: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
@@ -71,6 +73,7 @@ struct ContentView: View {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
+                        Button { studio.player?.pause(); showTextEdit = true } label: { Label("Editar pelo texto (e traduzir legendas)", systemImage: "text.badge.minus").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         HStack(spacing: 10) {
                             Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showPost = true } label: { Label("Texto do post", systemImage: "text.quote").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -114,6 +117,8 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView(onRestore: { studio.refreshProjects() }) }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
+            .sheet(isPresented: $showTextEdit) { TextEditSheet(studio: studio) }
+            .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let u = shareURL { ActivitySheet(items: [u]) } }
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
             .sheet(isPresented: $showScript) { ScriptSheet(studio: studio) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
             .fullScreenCover(item: $prompter) { pt in TeleprompterView(studio: studio, script: pt.text) }
@@ -228,7 +233,7 @@ struct ContentView: View {
                             .background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white)
                     }.padding(10)
                 }
-            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration)) · \(v.timeline.sfx.count) efeito(s)").font(.subheadline.weight(.semibold))
+            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration / max(1, v.params.speed))) · \(v.timeline.sfx.count) efeito(s)" + (v.params.speed > 1.01 ? String(format: " · %.1f×", v.params.speed) : "")).font(.subheadline.weight(.semibold))
             Text(v.summary).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button {
@@ -238,7 +243,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity).padding(10)
                         .background(studio.savedToPhotos ? Color.green.opacity(0.6) : irixAccent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
                 }.disabled(studio.savedToPhotos)
-                ShareLink(item: v.url) {
+                Button { Task { if let u = await studio.deliverableURL() { shareURL = u } } } label: {
                     Label("Compartilhar", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).padding(10)
                         .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                 }
@@ -463,6 +468,7 @@ struct EditorOptions: View {
                 }
             }
             group("B-roll, mídias, logo e trilha") { MediaOptions(studio: studio) }
+            group("Fundo, velocidade, ritmo e tela final") { FinishOptions(studio: studio) }
             group("Efeitos sonoros") {
                 Picker("Efeitos", selection: p.sfx) { Text("Automático").tag("auto"); Text("Ligados").tag("on"); Text("Desligados").tag("off") }.pickerStyle(.segmented)
                 Picker("Pacote", selection: p.sfxPack) { Text("Do estilo").tag("auto"); Text("Suave").tag("suave"); Text("Viral").tag("viral") }.pickerStyle(.segmented)
