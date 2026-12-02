@@ -5,6 +5,11 @@ import AVKit
 
 @main
 struct IrixApp: App {
+    init() {
+        IrixLog.installCrashNote()
+        let b = Bundle.main
+        IrixLog.add("app aberto · v\(b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Updates.currentRun)) · \(IrixLog.deviceModel) · iOS \(UIDevice.current.systemVersion)")
+    }
     var body: some Scene {
         WindowGroup { ContentView().preferredColorScheme(.dark) }
     }
@@ -35,6 +40,11 @@ struct ContentView: View {
     @State private var showAgenda = false
     @State private var askClips = false
     @State private var scriptTopic = ""
+    @State private var showReport = false
+    @State private var showCarousel = false
+    @State private var guide = ""
+    @AppStorage("abrir_teleprompter") private var openPrompterFlag = false
+    @AppStorage("abrir_ideias") private var openIdeasFlag = false
     @State private var pendingHome: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
@@ -86,6 +96,7 @@ struct ContentView: View {
                         if (studio.tr?.duration ?? 0) > 75 {
                             Button { studio.player?.pause(); askClips = true } label: { Label("Vários Reels deste vídeo (melhores trechos)", systemImage: "scissors.badge.ellipsis").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         }
+                        Button { studio.player?.pause(); showCarousel = true } label: { Label("Carrossel com os melhores momentos", systemImage: "rectangle.stack").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         Button { studio.player?.pause(); showTextEdit = true } label: { Label("Editar pelo texto (e traduzir legendas)", systemImage: "text.badge.minus").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         HStack(spacing: 10) {
                             Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -112,8 +123,11 @@ struct ContentView: View {
                     }
                     if studio.sourceURL != nil && !studio.busy { pickButton(title: "Trocar vídeo", primary: false) }
                     if let msg = studio.errorMessage {
-                        Text(msg).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center).padding()
-                            .frame(maxWidth: .infinity).background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(spacing: 8) {
+                            Text(msg).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center)
+                            Button { showReport = true } label: { Label("Algo deu errado? Gerar relatório", systemImage: "ladybug") }.font(.caption)
+                        }
+                        .padding().frame(maxWidth: .infinity).background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
                 .padding()
@@ -125,6 +139,8 @@ struct ContentView: View {
             }
             .onChange(of: scenePhase) { _, ph in
                 guard ph == .active else { return }
+                if openPrompterFlag { openPrompterFlag = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { prompter = PrompterText(text: "") } }
+                if openIdeasFlag { openIdeasFlag = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showIdeas = true } }
                 if studio.resumeOnActive && !studio.busy { Task { await studio.resumeInterrupted() } }
                 if studio.sourceURL == nil { pendingHome = Studio.projectWithPendingRender() }
             }
@@ -132,6 +148,8 @@ struct ContentView: View {
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .sheet(isPresented: $showTextEdit) { TextEditSheet(studio: studio) }
             .sheet(isPresented: $showNarration) { NarrationSheet(studio: studio) }
+            .sheet(isPresented: $showReport) { ReportSheet(studio: studio) }
+            .sheet(isPresented: $showCarousel) { CarouselSheet(studio: studio) }
             .sheet(isPresented: $showAgenda) { AgendaSheet(studio: studio) }
             .sheet(isPresented: $showIdeas) {
                 IdeasSheet(studio: studio,
@@ -250,6 +268,18 @@ struct ContentView: View {
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay { if !guide.isEmpty { SafeAreaGuide(platform: guide) } }
+                .overlay(alignment: .topLeading) {
+                    Menu {
+                        Button("Sem guia") { guide = "" }
+                        Button("Instagram Reels") { guide = "instagram" }
+                        Button("TikTok") { guide = "tiktok" }
+                        Button("YouTube Shorts") { guide = "youtube" }
+                    } label: {
+                        Image(systemName: guide.isEmpty ? "rectangle.dashed" : "rectangle.inset.filled").font(.headline).padding(9)
+                            .background(.black.opacity(0.55), in: Circle()).foregroundStyle(guide.isEmpty ? .white : .red)
+                    }.padding(10)
+                }
                 .overlay(alignment: .topTrailing) {
                     Button { openFull(player) } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").font(.headline).padding(9)

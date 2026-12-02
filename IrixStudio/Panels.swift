@@ -206,6 +206,11 @@ struct FinishOptions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text(studio.params.retouch < 0.01 ? "Retoque da pele: desligado" : String(format: "Retoque da pele: %.0f%%", studio.params.retouch * 100)).font(.subheadline)
+            Slider(value: $studio.params.retouch, in: 0...1, step: 0.1)
+            Toggle("Luz suave no rosto", isOn: $studio.params.faceLight)
+            Text("O retoque e a luz valem só em volta do rosto; o resto da imagem continua nítido.").font(.caption2).foregroundStyle(.secondary)
+            Divider()
             Text("Fundo atrás de você").font(.subheadline)
             Picker("Fundo", selection: $studio.params.bgMode) {
                 Text("Original").tag(""); Text("Desfocado").tag("blur"); Text("Cor").tag("color"); Text("Foto").tag("image")
@@ -590,6 +595,10 @@ struct SettingsView: View {
                     Text("Chaves grátis: coverr.co/developers e developers.giphy.com. Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels, Coverr, NASA, GIPHY) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
                 BackupSection(onRestore: onRestore)
+                Section("Ajuda") {
+                    NavigationLink { ReportForm() } label: { Label("Algo deu errado? Gerar relatório", systemImage: "ladybug") }
+                    Text("Siri e Atalhos: diga \"Gravar no IRIX\" ou \"Nova ideia no IRIX\". No app Atalhos você pode pôr esses atalhos na Tela de Início ou no botão de Ação.").font(.caption2).foregroundStyle(.secondary)
+                }
                 Section("Legendas") {
                     NavigationLink { VocabularyView() } label: { Label("Dicionário de correções (\(Vocabulary.all().count))", systemImage: "character.book.closed") }
                 }

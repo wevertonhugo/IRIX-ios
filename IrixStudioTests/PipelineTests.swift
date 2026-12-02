@@ -463,6 +463,36 @@ final class PipelineTests: XCTestCase {
         XCTAssertFalse(Agenda.all().contains { $0.id == p.id })
     }
 
+    /// relatório, carrossel, ganchos, retoque e luz no rosto
+    @MainActor func testReportCarouselRetouch() async throws {
+        IrixLog.add("teste do registro")
+        XCTAssertTrue(IrixLog.tail(50).contains("teste do registro"))
+        let rep = IrixLog.report(studio: nil, note: "teste")
+        XCTAssertNotNil(rep)
+        let txt = try String(contentsOf: rep!, encoding: .utf8)
+        XCTAssertTrue(txt.contains("RELATÓRIO IRIX")); XCTAssertFalse(txt.contains("gemini_key"))
+        XCTAssertGreaterThan(HookLibrary.themes.flatMap(\.1).count, 25)
+        let tr = transcript()
+        let src = try await makeVideo(duration: tr.duration)
+        let an = analysis(tr)
+        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        var tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        let slides = CarouselMaker.plan(tr, an, tl, count: 5, title: "Três hábitos", cta: "Salva 📌")
+        XCTAssertGreaterThanOrEqual(slides.count, 3)
+        XCTAssertEqual(slides.first?.kind, "capa"); XCTAssertEqual(slides.last?.kind, "final")
+        let imgs = await CarouselMaker.render(slides, video: src, accent: .yellow)
+        XCTAssertEqual(imgs.count, slides.count)
+        XCTAssertEqual(imgs.first?.size, CGSize(width: 1080, height: 1350))
+        print("FRAME_carrossel_BEGIN" + imgs[0].jpegData(compressionQuality: 0.5)!.base64EncodedString() + "FRAME_END")
+        tl.retouch = 0.8; tl.faceLight = true
+        let item = try await VideoRenderer.previewItem(tl, source: src, audio: nil)
+        let gen = AVAssetImageGenerator(asset: item.asset)
+        gen.videoComposition = item.videoComposition
+        gen.maximumSize = CGSize(width: 270, height: 480)
+        let (img, _) = try await gen.image(at: CMTime(seconds: 1, preferredTimescale: 600))
+        XCTAssertEqual(img.width, 270)
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()

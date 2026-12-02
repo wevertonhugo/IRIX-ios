@@ -223,6 +223,7 @@ final class FrameRenderer {
         var img = CIImage(cvPixelBuffer: raw).oriented(orientation)
         img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
         if let bg = tl.bg, !bg.isEmpty { img = replaceBackground(img, raw: raw, spec: bg) }
+        if (tl.retouch ?? 0) > 0.01 || tl.faceLight == true { img = faceTouch(img, clip: tl.clips[k]) }
         let W0 = img.extent.width, H0 = img.extent.height
         var cr = TimelineBuilder.cropRect(tl, c)
         if cr.w <= 0 || cr.h <= 0 || abs(Double(W0) - Double(tl.sourceWidth)) > 2 {
@@ -241,6 +242,31 @@ final class FrameRenderer {
         let ty = Double(H) + y0 - (Double(H0) - cr.y) * sy
         let m = CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx, ty: ty)
         return img.transformed(by: m).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+    }
+
+    /// retoque da pele e luz no rosto: só numa região redonda em volta do rosto (o resto fica nítido)
+    private func faceTouch(_ img: CIImage, clip c: Clip) -> CIImage {
+        let ext = img.extent
+        let fx = c.focusX ?? 0.5, fy = c.focusY ?? 0.35
+        let center = CIVector(x: CGFloat(fx) * ext.width, y: ext.height - CGFloat(fy) * ext.height)
+        let r = ext.width * 0.2
+        guard let mask = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": center, "inputRadius0": r, "inputRadius1": r * 1.7,
+                                                                          "inputColor0": CIColor(red: 1, green: 1, blue: 1), "inputColor1": CIColor(red: 0, green: 0, blue: 0)])?.outputImage?.cropped(to: ext) else { return img }
+        var fx2 = img
+        let k = CGFloat(max(0, min(1, tl.retouch ?? 0)))
+        if k > 0.01 {
+            // pele lisa: mistura com uma versão suavizada (tira manchas e poros) sem apagar os traços
+            let soft = img.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": 0.03 + 0.05 * k, "inputSharpness": 0.25])
+                .clampedToExtent().applyingGaussianBlur(sigma: Double(2 + 5 * k) * Double(ext.width / 1080)).cropped(to: ext)
+            fx2 = soft.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: img, kCIInputTimeKey: 1 - 0.6 * k]).cropped(to: ext)
+        }
+        if tl.faceLight == true {
+            fx2 = fx2.applyingFilter("CIHighlightShadowAdjust", parameters: ["inputShadowAmount": 0.55, "inputHighlightAmount": 0.95])
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.18])
+                .applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 6200, y: 0)])
+                .cropped(to: ext)
+        }
+        return fx2.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: img, kCIInputMaskImageKey: mask]).cropped(to: ext)
     }
 
     /// separa a pessoa do fundo (Vision) e troca o fundo: desfocado, cor lisa ou foto

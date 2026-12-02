@@ -317,7 +317,12 @@ struct TeleprompterView: View {
                     }
                 }.disabled(!cam.ready || countdown > 0)
                 Spacer()
-                round("arrow.triangle.2.circlepath.camera") { cam.flip() }.disabled(cam.recording)
+                VStack(spacing: 8) {
+                    if CameraEngine.dualSupported {
+                        round(cam.dual ? "camera.on.rectangle.fill" : "camera.on.rectangle") { cam.setDual(!cam.dual) }.disabled(cam.recording)
+                    }
+                    round("arrow.triangle.2.circlepath.camera") { cam.flip() }.disabled(cam.recording || cam.dual)
+                }
             }
             if !cam.recording {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -466,6 +471,7 @@ struct ScriptSheet: View {
     @ObservedObject var studio: Studio
     var initialTopic = ""
     var onRecord: (String) -> Void
+    @State private var showHooks = false
     @Environment(\.dismiss) private var dismiss
     @State private var format = "dica"
     @State private var topic = ""
@@ -522,6 +528,11 @@ struct ScriptSheet: View {
             }
             .navigationTitle("Roteiro")
             .onAppear { if topic.isEmpty && !initialTopic.isEmpty { topic = initialTopic } }
+            .safeAreaInset(edge: .bottom) {
+                Button { showHooks = true } label: { Label("Ganchos prontos para começar", systemImage: "quote.opening").frame(maxWidth: .infinity).padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)) }
+                    .padding(.horizontal)
+            }
+            .sheet(isPresented: $showHooks) { HooksSheet { h in text = h + (text.isEmpty ? "" : "\n" + text) } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }

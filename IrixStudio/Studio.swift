@@ -76,7 +76,7 @@ final class Studio: ObservableObject {
     @Published var versions: [VersionInfo] = []
     @Published var currentId: String?
     @Published var player: AVPlayer?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? { didSet { if let e = errorMessage { IrixLog.add("ERRO: \(e)") } } }
     @Published var savedToPhotos = false
     @Published var hooks: [HookCandidate] = []
     @Published var analysisNote = ""
@@ -233,6 +233,7 @@ final class Studio: ObservableObject {
 
     func setProgress(_ s: String, _ p: Double) {
         let q = queueTotal > 0 ? "Vídeo \(queueDone + 1) de \(queueTotal) · " : ""
+        if stage != q + s { IrixLog.add("etapa: \(q + s)") }
         stage = q + s; progress = p; BackgroundWork.shared.update(p, q + s)
     }
 
@@ -321,6 +322,7 @@ final class Studio: ObservableObject {
         busy = true; errorMessage = nil; savedToPhotos = false
         player?.pause()
         UIApplication.shared.isIdleTimerDisabled = true
+        IrixLog.add("edição começou (\(inPlace ?? "nova versão"), profundidade \(depth))\(chatLabel.isEmpty ? "" : ": " + chatLabel)")
         if depth == 0 {
             BackgroundWork.shared.begin("Editando o vídeo")
             markRender(PendingRender(projectId: projectId ?? "", label: label, params: (try? JSONEncoder().encode(given ?? params)) ?? Data(), inPlace: inPlace, chatLabel: chatLabel, started: Date(), reason: ""))
@@ -419,6 +421,8 @@ final class Studio: ObservableObject {
             case "image": tl.bg = p.bgImage.flatMap { FileManager.default.fileExists(atPath: $0) ? "image:" + $0 : nil }
             default: tl.bg = nil
             }
+            tl.retouch = p.retouch > 0.01 ? p.retouch : nil
+            tl.faceLight = p.faceLight ? true : nil
             if p.progressBar { tl.progressBar = CaptionRenderer.color(hex: p.captionKeyColor) != nil ? p.captionKeyColor : "#FFD500" }
             if p.stickers {
                 var st = StickerPlanner.plan(tr, an, tl)
@@ -516,6 +520,7 @@ final class Studio: ObservableObject {
                 return
             }
             select(vid)
+            IrixLog.add("edição pronta: \(vid), \(String(format: "%.1f s", v.duration)), revisor \(v.qa.filter(\.passed).count)/\(v.qa.count)")
             clearRender()
             Presets.remember(p)
             saveProject()

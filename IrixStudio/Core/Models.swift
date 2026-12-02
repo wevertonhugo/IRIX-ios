@@ -170,6 +170,8 @@ struct EditParams: Codable {
     var beatSync = false                    // imagens, zooms e efeitos caem na batida da trilha
     var endCard = ""                        // chamada no fim ("Comenta aqui 👇"); vazio = sem
     var progressBar = false                 // barra fina no topo mostrando quanto falta
+    var retouch = 0.0                       // retoque da pele no rosto (0 a 1)
+    var faceLight = false                   // luz suave no rosto
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
     var transitions = "off"                 // off | auto | flash | zoom | glitch
     var reactPath: String? = nil            // vídeo ou foto que você comenta (reagir)
@@ -377,6 +379,8 @@ struct Timeline: Codable {
     var title: TitleOverlay? = nil
     var cta: TitleOverlay? = nil            // tela final com chamada
     var progressBar: String? = nil          // cor da barra de progresso (#hex)
+    var retouch: Double? = nil              // retoque da pele (0 a 1)
+    var faceLight: Bool? = nil              // luz no rosto
     var stickers: [StickerEvent]? = nil     // figurinhas animadas
     var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho
     var broll: [BrollItem] = []
