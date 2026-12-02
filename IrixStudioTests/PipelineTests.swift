@@ -392,7 +392,8 @@ final class PipelineTests: XCTestCase {
         let d1 = try await AVURLAsset(url: out).load(.duration).seconds
         print("VELOCIDADE \(d0) -> \(d1)")
         XCTAssertEqual(d1, d0 / 1.25, accuracy: 0.15)
-        XCTAssertFalse(try await AVURLAsset(url: out).loadTracks(withMediaType: .audio).isEmpty)
+        let audioTracks = try await AVURLAsset(url: out).loadTracks(withMediaType: .audio)
+        XCTAssertFalse(audioTracks.isEmpty)
     }
 
     func testTopoViral() async throws {
