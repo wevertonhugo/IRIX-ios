@@ -464,6 +464,7 @@ struct TeleprompterView: View {
 /// criar o roteiro com modelos prontos (sem IA)
 struct ScriptSheet: View {
     @ObservedObject var studio: Studio
+    var initialTopic = ""
     var onRecord: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var format = "dica"
@@ -520,6 +521,7 @@ struct ScriptSheet: View {
                 }
             }
             .navigationTitle("Roteiro")
+            .onAppear { if topic.isEmpty && !initialTopic.isEmpty { topic = initialTopic } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }

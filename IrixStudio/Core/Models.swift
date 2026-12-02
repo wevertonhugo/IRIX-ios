@@ -169,6 +169,12 @@ struct EditParams: Codable {
     var speed = 1.0                         // velocidade do vídeo final (voz sem ficar fina)
     var beatSync = false                    // imagens, zooms e efeitos caem na batida da trilha
     var endCard = ""                        // chamada no fim ("Comenta aqui 👇"); vazio = sem
+    var progressBar = false                 // barra fina no topo mostrando quanto falta
+    var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
+    var transitions = "off"                 // off | auto | flash | zoom | glitch
+    var reactPath: String? = nil            // vídeo ou foto que você comenta (reagir)
+    var reactKind = "video"                 // video | image
+    var reactLayout = "pip"                 // pip (você num quadro pequeno) | split (tela dividida)
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
@@ -211,6 +217,7 @@ struct BrollItem: Codable {
     var relevance: Double = 0
     var score: Double = 0
     var tags = ""
+    var react: String? = nil                // reagir: pip | split (o conteúdo ocupa a tela e você aparece junto)
     var manual = false
     var reason = ""
     var srcT: Double? = nil
@@ -318,6 +325,14 @@ struct SfxEvent: Codable {
     var reason: String
 }
 
+struct StickerEvent: Codable {
+    var text: String
+    var start: Double
+    var end: Double
+    var x: Double                       // centro (fração da largura)
+    var y: Double                       // topo (fração da altura)
+}
+
 struct TitleOverlay: Codable {
     var bg: String = ""
     var fg: String = ""
@@ -361,6 +376,8 @@ struct Timeline: Codable {
     var sfx: [SfxEvent] = []
     var title: TitleOverlay? = nil
     var cta: TitleOverlay? = nil            // tela final com chamada
+    var progressBar: String? = nil          // cor da barra de progresso (#hex)
+    var stickers: [StickerEvent]? = nil     // figurinhas animadas
     var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho
     var broll: [BrollItem] = []
     var logo: LogoPlacement? = nil

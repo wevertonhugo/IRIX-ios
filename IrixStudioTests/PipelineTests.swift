@@ -396,6 +396,73 @@ final class PipelineTests: XCTestCase {
         XCTAssertFalse(audioTracks.isEmpty)
     }
 
+    /// cortes de vídeo longo, figurinhas, transições, reagir, barra, narração, ideias e agenda
+    func testReelsReactStickersNarration() async throws {
+        // transcrição longa sintética: 30 frases de ~5 s
+        var words: [Word] = []
+        var t = 0.3
+        let frases = ["Você sabia que a maioria dos gestores erra nisso?", "O primeiro passo é medir o tempo da equipe.", "Isso é importante para o seu resultado.",
+                      "Uma dica simples ajuda muito no dia a dia.", "Salva esse vídeo para lembrar depois.", "O segundo ponto é ouvir o paciente."]
+        for k in 0..<30 {
+            for w in frases[k % frases.count].split(separator: " ") { words.append(Word(text: String(w), start: t, end: t + 0.32)); t += 0.4 }
+            t += 0.7
+        }
+        let tr = Transcript(words: words, duration: t + 0.5)
+        var an = analysis(tr)
+        an.hooks = an.sentences.filter { $0.text.hasSuffix("?") }.map { HookCandidate(sid: $0.id, text: $0.text, start: $0.start, end: $0.end, score: 0.9, reasons: []) }
+        let picks = ClipFinder.find(tr, an, count: 3)
+        print("CORTES", picks.map { String(format: "%.1f-%.1f nota %.1f %@", $0.start, $0.end, $0.score, $0.title) })
+        XCTAssertEqual(picks.count, 3)
+        for p in picks { XCTAssertGreaterThanOrEqual(p.end - p.start, 19.5); XCTAssertLessThanOrEqual(p.end - p.start, 60.5); XCTAssertTrue((0...10).contains(p.score)) }
+        for i in 0..<picks.count { for j in (i + 1)..<picks.count { XCTAssertTrue(picks[i].end <= picks[j].start + 1 || picks[j].end <= picks[i].start + 1) } }
+        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        var tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        let st = StickerPlanner.plan(tr, an, tl)
+        print("FIGURINHAS", st.map(\.text))
+        XCTAssertFalse(st.isEmpty)
+        for k in 1..<max(1, st.count) { XCTAssertGreaterThan(st[k].start - st[k - 1].start, 3.4) }
+        let nT = TransitionPlanner.apply(&tl, mode: "auto")
+        print("TRANSICOES", nT)
+        // render com reagir (tela dividida), barra, figurinha e transição
+        let short = transcript()
+        let src = try await makeVideo(duration: short.duration)
+        let an2 = analysis(short)
+        let plan2 = Director.buildPlan(short, an2, EditParams(), vision: nil)
+        var tl2 = TimelineBuilder.build(short, an2, plan2, vision: nil, version: "v1")
+        let content = try await makeVideo(duration: 3)
+        tl2.broll = [BrollItem(file: content.path, kind: "video", outStart: 0, outEnd: tl2.duration, query: "reagir", provider: "teste", credit: "", page: "", react: "split", manual: true)]
+        tl2.progressBar = "#FFD500"
+        tl2.stickers = [StickerEvent(text: "✅ Certo", start: 0.5, end: 4, x: 0.74, y: 0.2)]
+        if tl2.clips.count > 1 { tl2.clips[1].transitionIn = "flash"; tl2.clips[1].transitionDur = 0.2 }
+        for mode in ["split", "pip"] {
+            tl2.broll[0].react = mode
+            let item = try await VideoRenderer.previewItem(tl2, source: src, audio: nil)
+            let gen = AVAssetImageGenerator(asset: item.asset)
+            gen.videoComposition = item.videoComposition
+            gen.maximumSize = CGSize(width: 270, height: 480)
+            gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+            let (img, _) = try await gen.image(at: CMTime(seconds: 2, preferredTimescale: 600))
+            print("FRAME_reagir\(mode)_BEGIN" + UIImage(cgImage: img).jpegData(compressionQuality: 0.6)!.base64EncodedString() + "FRAME_END")
+        }
+        // narração (o simulador pode não ter voz em português)
+        print("VOZES pt:", Narration.voices.map(\.name))
+        if !Narration.voices.isEmpty {
+            do {
+                let a = try await Narration.speak("Olá, este é um teste da narração do IRIX.", voice: Narration.voices.first?.identifier)
+                let v = try await Narration.makeVideo(audio: a)
+                let d = try await AVURLAsset(url: v).load(.duration).seconds
+                print("NARRACAO dur=\(d)")
+                XCTAssertGreaterThan(d, 1)
+            } catch { print("NARRACAO falhou no simulador:", error.localizedDescription) }
+        }
+        // ideias e agenda
+        let i = Idea(text: "teste ideia \(UUID().uuidString.prefix(4))")
+        Ideas.upsert(i); XCTAssertTrue(Ideas.all().contains { $0.id == i.id }); Ideas.delete(i.id)
+        let p = PlannedPost(date: Date().addingTimeInterval(3600), profile: "Gestão", title: "teste")
+        Agenda.upsert(p); XCTAssertTrue(Agenda.all().contains { $0.id == p.id }); Agenda.delete(p.id)
+        XCTAssertFalse(Agenda.all().contains { $0.id == p.id })
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()

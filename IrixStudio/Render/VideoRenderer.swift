@@ -327,8 +327,9 @@ final class FrameRenderer {
             f.setValue(ib, forKey: kCIInputTargetImageKey)
             f.setValue(d.2, forKey: kCIInputTimeKey)
             img = f.outputImage ?? ib
-        } else if let l = layers.first {
+        } else if let l = layers.first(where: { $0.0 >= 0 }) ?? layers.first {
             img = clipImage(l.1, clip: l.0, t: t)
+            if l.0 >= 0 { img = cutTransition(img, clip: l.0, t: t) }
         } else {
             img = black
         }
@@ -340,11 +341,84 @@ final class FrameRenderer {
                 .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12])
             img = img.composited(over: black).transformed(by: CGAffineTransform(translationX: 0, y: -push)).cropped(to: frame).composited(over: back)
         }
-        if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
+        if let j = broll, let mode = tl.broll[j].react {
+            if let src = brollSource(j, brollBuffer, w: W, h: H) { img = reactLayout(src, person: img.composited(over: black), mode: mode) }
+        } else if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
         img = grade(img.composited(over: black))
         if let lg = logoImage, t >= (tl.title?.hideLogoUntil ?? -1) { img = lg.composited(over: img) }
+        if let hex = tl.progressBar, tl.duration > 0 {
+            // barra de progresso no topo
+            let bh = max(6, (H * 0.007).rounded())
+            let c = CaptionRenderer.color(hex: hex) ?? .white
+            let track = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.22)).cropped(to: CGRect(x: 0, y: H - bh, width: W, height: bh))
+            let bar = CIImage(color: CIColor(color: c)).cropped(to: CGRect(x: 0, y: H - bh, width: W * CGFloat(max(0, min(1, t / tl.duration))), height: bh))
+            img = bar.composited(over: track.composited(over: img))
+        }
         if let ov = captions.overlay(at: t) { img = ov.composited(over: img) }
         return img.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+    }
+
+    /// transição no começo do trecho: clarão, zoom rápido ou glitch (um quadro só, sem precisar sobrepor)
+    func cutTransition(_ img: CIImage, clip k: Int, t: Double) -> CIImage {
+        let c = tl.clips[k]
+        let kind = c.transitionIn
+        guard kind == "flash" || kind == "zoom" || kind == "glitch" else { return img }
+        let d = max(0.08, c.transitionDur)
+        let since = t - outStarts[k]
+        guard since >= 0, since < d else { return img }
+        let p = CGFloat(1 - since / d)          // 1 → 0
+        let frame = CGRect(x: 0, y: 0, width: W, height: H)
+        switch kind {
+        case "flash":
+            return CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.85 * p)).cropped(to: frame).composited(over: img)
+        case "zoom":
+            let s = 1 + 0.18 * p
+            let z = img.transformed(by: CGAffineTransform(translationX: -W / 2, y: -H / 2).concatenating(CGAffineTransform(scaleX: s, y: s)).concatenating(CGAffineTransform(translationX: W / 2, y: H / 2)))
+            return z.clampedToExtent().applyingFilter("CIZoomBlur", parameters: [kCIInputCenterKey: CIVector(x: W / 2, y: H / 2), kCIInputAmountKey: 24 * p]).cropped(to: frame)
+        default:
+            // glitch: canais deslocados e faixa deslizando
+            let off = 22 * p
+            let r = img.applyingFilter("CIColorMatrix", parameters: ["inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+                .transformed(by: CGAffineTransform(translationX: off, y: 0))
+            let gb = img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+                .transformed(by: CGAffineTransform(translationX: -off, y: 0))
+            let mixed = r.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: gb]).cropped(to: frame)
+            let band = CGRect(x: 0, y: H * 0.35, width: W, height: H * 0.12)
+            let slid = img.transformed(by: CGAffineTransform(translationX: 40 * p, y: 0)).cropped(to: band)
+            return slid.composited(over: mixed)
+        }
+    }
+
+    /// reagir: o conteúdo ocupa a tela e você aparece num quadro (pip) ou na metade de baixo (split)
+    func reactLayout(_ src: CIImage, person: CIImage, mode: String) -> CIImage {
+        let frame = CGRect(x: 0, y: 0, width: W, height: H)
+        if mode == "split" {
+            let half = (H / 2).rounded()
+            let top = fillRect(src, w: W, h: half, zoom: 1).transformed(by: CGAffineTransform(translationX: 0, y: H - half))
+            // você: a faixa do meio do seu quadro (onde fica o rosto) vai para a metade de baixo
+            let band = person.cropped(to: CGRect(x: 0, y: H * 0.5 - half / 2 + H * 0.08, width: W, height: half))
+                .transformed(by: CGAffineTransform(translationX: 0, y: -(H * 0.5 - half / 2 + H * 0.08)))
+            let line = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: half - 3, width: W, height: 6))
+            return line.composited(over: top.composited(over: band)).cropped(to: frame)
+        }
+        let back = fillRect(src, w: W, h: H, zoom: 1)
+        let pw = (W * 0.36).rounded(), ph = (pw * 1.3).rounded()
+        // recorte do seu quadro em volta do rosto (região alta do quadro)
+        let cy = H * (1 - CGFloat(tl.faceY)) - ph * 1.25 / 2
+        let crop = person.cropped(to: CGRect(x: (W - pw * 1.25) / 2, y: max(0, cy), width: pw * 1.25, height: ph * 1.25))
+        let small = crop.transformed(by: CGAffineTransform(translationX: -crop.extent.minX, y: -crop.extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: 1 / 1.25, y: 1 / 1.25))
+        let x = W - pw - W * 0.04, y = H - ph - H * 0.11
+        let rr = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: CGRect(x: 0, y: 0, width: pw, height: ph)),
+                                                                            "inputRadius": pw * 0.08, "inputColor": CIColor(red: 1, green: 1, blue: 1)])?.outputImage
+        var pip = small.cropped(to: CGRect(x: 0, y: 0, width: pw, height: ph))
+        if let rr { pip = pip.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage(color: .clear).cropped(to: pip.extent), kCIInputMaskImageKey: rr]) }
+        let border = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: CGRect(x: -6, y: -6, width: pw + 12, height: ph + 12)),
+                                                                                "inputRadius": pw * 0.08 + 6, "inputColor": CIColor(red: 1, green: 1, blue: 1)])?.outputImage
+        var out = back
+        if let border { out = border.transformed(by: CGAffineTransform(translationX: x, y: y)).composited(over: out) }
+        out = pip.transformed(by: CGAffineTransform(translationX: x, y: y)).composited(over: out)
+        return out.cropped(to: frame)
     }
 }
 
@@ -549,6 +623,18 @@ enum VideoRenderer {
             let len = min(bi.outEnd - bi.outStart, max(0, bd - bi.srcIn))
             guard len > 0.2 else { continue }
             if brollTrack == nil { brollTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
+            if bi.react != nil && bd > 0.5 {
+                // reagir: o vídeo comentado repete até o fim
+                var at = bi.outStart
+                while at < bi.outEnd - 0.05 {
+                    let piece = min(bd, bi.outEnd - at)
+                    try? brollTrack!.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: piece, preferredTimescale: ts)), of: bt, at: CMTime(seconds: at, preferredTimescale: ts))
+                    at += piece
+                }
+                brollOrient[j] = orientation((try? await bt.load(.preferredTransform)) ?? .identity)
+                brollLast = bi.outEnd
+                continue
+            }
             do {
                 try brollTrack!.insertTimeRange(CMTimeRange(start: CMTime(seconds: bi.srcIn, preferredTimescale: ts), duration: CMTime(seconds: len, preferredTimescale: ts)), of: bt, at: CMTime(seconds: bi.outStart, preferredTimescale: ts))
                 brollOrient[j] = orientation((try? await bt.load(.preferredTransform)) ?? .identity)

@@ -68,6 +68,7 @@ final class CaptionRenderer {
     let events: [CaptionEvent]
     let title: TitleOverlay?
     let cta: TitleOverlay?
+    let stickers: [StickerEvent]
     private var cache: [String: CIImage] = [:]
     private var cacheOrder: [String] = []
     private let lock = NSLock()
@@ -98,6 +99,7 @@ final class CaptionRenderer {
         events = tl.captions
         title = tl.title
         cta = tl.cta
+        stickers = tl.stickers ?? []
     }
 
     // MARK: desenho
@@ -180,6 +182,7 @@ final class CaptionRenderer {
         if let ev = events.first(where: { $0.outStart <= t && t < $0.outEnd }), let img = captionImage(ev, t) { layers.append(img) }
         if let tt = title, tt.start <= t && t < tt.end, let img = titleImage(tt, t) { layers.append(img) }
         if let cc = cta, cc.start <= t && t < cc.end + 0.05, let img = titleImage(cc, min(t, cc.end - 0.23)) { layers.append(img) }
+        for st in stickers where st.start <= t && t < st.end { if let img = stickerImage(st, t) { layers.append(img) } }
         guard var out = layers.first else { return nil }
         for l in layers.dropFirst() { out = l.composited(over: out) }
         return out
@@ -259,6 +262,28 @@ final class CaptionRenderer {
         "contorno_amarelo": (rgb(0xFFD500), nil, false),
         "contorno_rosa": (rgb(0xFF2D87), nil, false),
         "contorno_verde": (rgb(0x39FF6A), nil, false)]
+
+    /// figurinha: selo branco com emoji e palavra que entra com "pop", balança de leve e some
+    private func stickerImage(_ st: StickerEvent, _ t: Double) -> CIImage? {
+        let fsize = H * (H >= W ? 0.034 : 0.05)
+        let font = Self.uiFont("Inter Black", size: fsize)
+        guard let img = cached("sticker-\(st.text)", {
+            image([(st.text, UIColor(white: 0.06, alpha: 1))], font: font, outline: .clear, border: 0, shadow: 0, box: .white, boxPad: 16, spacing: 0)
+        }) else { return nil }
+        let since = t - st.start
+        var sc: CGFloat = 1
+        if since < 0.14 { sc = CGFloat(0.3 + 0.85 * since / 0.14) } else if since < 0.26 { sc = CGFloat(1.15 - 0.15 * (since - 0.14) / 0.12) }
+        let a = CGFloat(max(0, min(1, min(since / 0.08, (st.end - t) / 0.2))))
+        let ang = CGFloat(sin(since * 5) * 0.06) - 0.08
+        let w = img.extent.width, h = img.extent.height
+        var out = img.transformed(by: CGAffineTransform(translationX: -w / 2, y: -h / 2)
+            .concatenating(CGAffineTransform(rotationAngle: ang))
+            .concatenating(CGAffineTransform(scaleX: sc, y: sc)))
+        let cx = W * CGFloat(st.x), cy = H - H * CGFloat(st.y) - h / 2
+        out = out.transformed(by: CGAffineTransform(translationX: max(w / 2 + 10, min(W - w / 2 - 10, cx)), y: cy))
+        if a < 0.999 { out = out.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: a)]) }
+        return out
+    }
 
     private func titleImage(_ tt: TitleOverlay, _ t: Double) -> CIImage? {
         var look = Self.titleLooks[tt.style] ?? Self.titleLooks["amarelo"]!

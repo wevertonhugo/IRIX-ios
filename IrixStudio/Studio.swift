@@ -397,6 +397,12 @@ final class Studio: ObservableObject {
                 }
             }
             if !p.manualBroll.isEmpty { await Broll.applyManual(&tl, p, sources: srcs, log: &notes) }
+            // reagir: o conteúdo comentado ocupa o vídeo todo (as outras imagens saem)
+            if let rp = p.reactPath, FileManager.default.fileExists(atPath: rp) {
+                tl.broll = [BrollItem(file: rp, kind: p.reactKind, outStart: 0, outEnd: tl.duration, query: "reagir", provider: "você", credit: "", page: "",
+                                      react: p.reactLayout, manual: true, reason: "conteúdo comentado")]
+                tl.brollLayout = "full"
+            }
             var musicSamples: [[Float]]? = nil
             if let mp = p.musicPath, FileManager.default.fileExists(atPath: mp) { musicSamples = try? await AudioEngine.readSource(URL(fileURLWithPath: mp)) }
             if p.beatSync, p.music, !tl.broll.isEmpty {
@@ -413,6 +419,14 @@ final class Studio: ObservableObject {
             case "image": tl.bg = p.bgImage.flatMap { FileManager.default.fileExists(atPath: $0) ? "image:" + $0 : nil }
             default: tl.bg = nil
             }
+            if p.progressBar { tl.progressBar = CaptionRenderer.color(hex: p.captionKeyColor) != nil ? p.captionKeyColor : "#FFD500" }
+            if p.stickers {
+                let st = StickerPlanner.plan(tr, an, tl)
+                tl.stickers = st
+                if !st.isEmpty { notes.append("Figurinhas: " + st.map(\.text).joined(separator: " ")) }
+            }
+            let nTrans = TransitionPlanner.apply(&tl, mode: p.transitions)
+            if nTrans > 0 { notes.append("\(nTrans) transição(ões) nos cortes entre frases.") }
             // tela final com chamada
             let endText = p.endCard.trimmingCharacters(in: .whitespaces)
             if !endText.isEmpty {
@@ -1072,6 +1086,57 @@ final class Studio: ObservableObject {
     func setBackgroundImage(_ item: PhotosPickerItem?) async {
         guard let item, let m = try? await item.loadTransferable(type: PickedMedia.self) else { return }
         params.bgImage = m.url.path; params.bgMode = "image"
+    }
+
+    /// vídeo ou foto que você vai comentar (reagir)
+    func setReactMedia(_ item: PhotosPickerItem?) async {
+        guard let item, let m = try? await item.loadTransferable(type: PickedMedia.self) else { return }
+        let ext = m.url.pathExtension.lowercased()
+        params.reactKind = ["mov", "mp4", "m4v", "avi", "hevc"].contains(ext) ? "video" : "image"
+        params.reactPath = m.url.path
+    }
+
+    /// vários Reels de um vídeo longo: cada trecho bom vira uma versão, com nota
+    func makeClips(count: Int) async {
+        guard let tr, let an else { return }
+        let picks = ClipFinder.find(tr, an, count: count)
+        guard !picks.isEmpty else {
+            chat.append(ChatMessage(fromUser: false, text: "Não achei trechos de 20 a 60 s com começo e fim bons neste vídeo. Ele precisa ter pelo menos uns 2 minutos de fala."))
+            return
+        }
+        chat.append(ChatMessage(fromUser: false, text: "Achei \(picks.count) trecho(s): " + picks.enumerated().map { String(format: "%d) %@ (%.0f s, nota %.1f)", $0.offset + 1, $0.element.title, $0.element.end - $0.element.start, $0.element.score) }.joined(separator: "; ") + ". Editando um por um."))
+        let base = current?.params ?? params
+        let all = an.sentences.map(\.id)
+        for (k, c) in picks.enumerated() {
+            var p = base
+            p.dropRanges = []; p.cutGaps = []; p.forceKeep = []; p.targetDuration = nil; p.hookRange = nil; p.hookRangeText = ""
+            p.forceDrop = all.filter { !c.sids.contains($0) }
+            p.hookSid = c.sids.first
+            p.manualBroll = []; p.brollSkip = []; p.sfxSkip = []; p.sfxManual = []
+            await createVersion(label: String(format: "Corte %d · nota %.1f", k + 1, c.score), with: p, chatLabel: "corte \(k + 1)")
+        }
+    }
+
+    /// narração com a voz do iPhone: vira um projeto novo, com imagens em todas as frases
+    func narrate(_ text: String, voice: String?, rate: Float) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        loadingSource = true; errorMessage = nil
+        do {
+            let audio = try await Narration.speak(t, voice: voice, rate: rate)
+            let video = try await Narration.makeVideo(audio: audio)
+            try? FileManager.default.removeItem(at: audio)
+            loadingSource = false
+            await loadFile(video)
+            guard prepared else { return }
+            var p = params
+            p.broll = "on"; p.brollAmount = 1; p.bgMode = ""
+            if p.brollRhythm != "palavra" { p.brollRhythm = "frase" }
+            await createVersion(label: "Narração", with: p)
+        } catch {
+            loadingSource = false
+            errorMessage = "Narração: \(error.localizedDescription)"
+        }
     }
 
     func setLogo(_ item: PhotosPickerItem?) async {

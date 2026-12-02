@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import PhotosUI
 import AVKit
+import AVFoundation
 import UniformTypeIdentifiers
 
 /// Chat com fila de alterações (SOLICITAR ALTERAÇÕES), nova versão e desfazer, como no Windows v0.3.
@@ -240,6 +241,195 @@ struct FinishOptions: View {
             HStack {
                 TextField("Ou escreva a sua", text: $customCTA).textFieldStyle(.roundedBorder)
                 Button("Usar") { let t = customCTA.trimmingCharacters(in: .whitespaces); if !t.isEmpty { studio.params.endCard = t } }.disabled(customCTA.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+}
+
+/// reagir, barra de progresso, figurinhas e transições
+struct ExtrasOptions: View {
+    @ObservedObject var studio: Studio
+    @State private var reactPick: PhotosPickerItem?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Reagir (comentar outro vídeo, notícia ou print)").font(.subheadline)
+            HStack {
+                PhotosPicker(selection: $reactPick, matching: .any(of: [.videos, .images])) {
+                    Label(studio.params.reactPath == nil ? "Escolher o que vai comentar" : "Trocar", systemImage: "rectangle.on.rectangle")
+                }
+                .onChange(of: reactPick) { _, it in Task { await studio.setReactMedia(it); reactPick = nil } }
+                Spacer()
+                if studio.params.reactPath != nil { Button("Tirar") { studio.params.reactPath = nil }.font(.caption) }
+            }
+            if studio.params.reactPath != nil {
+                Picker("Formato", selection: $studio.params.reactLayout) { Text("Você num quadro").tag("pip"); Text("Tela dividida").tag("split") }.pickerStyle(.segmented)
+                Text("O conteúdo ocupa o vídeo inteiro (sem som) e você aparece junto, falando. As outras imagens de B-roll ficam de fora.").font(.caption2).foregroundStyle(.secondary)
+            }
+            Divider()
+            Toggle("Barra de progresso no topo", isOn: $studio.params.progressBar)
+            Toggle("Figurinhas animadas (✅ ❌ 📌 💡 ⚠️) quando você fala", isOn: $studio.params.stickers)
+            Picker("Transições entre frases", selection: $studio.params.transitions) {
+                Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch")
+            }
+            Text("As transições entram só quando muda de frase, no máximo a cada 3 s.").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// narração com a voz do iPhone
+struct NarrationSheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var voice = Narration.voices.first?.identifier ?? ""
+    @State private var rate: Float = 1
+    @State private var synth = AVSpeechSynthesizer()
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $text).frame(minHeight: 180)
+                } header: { Text("Texto da narração") } footer: { Text("Escreva ou cole o roteiro. O IRIX gera a voz, transcreve, coloca legenda e uma imagem em cada frase.") }
+                Section("Voz") {
+                    Picker("Voz", selection: $voice) {
+                        ForEach(Narration.voices, id: \.identifier) { v in Text(v.name + (v.quality == .premium ? " (premium)" : v.quality == .enhanced ? " (melhorada)" : "")).tag(v.identifier) }
+                    }
+                    VStack(alignment: .leading) {
+                        Text(String(format: "Velocidade da fala: %.0f%%", rate * 100)).font(.caption)
+                        Slider(value: $rate, in: 0.8...1.25)
+                    }
+                    Button("▶ Ouvir o começo") {
+                        synth.stopSpeaking(at: .immediate)
+                        synth.speak(Narration.utterance(String(text.prefix(180)), voice: voice, rate: rate))
+                    }.disabled(text.isEmpty)
+                    Text("Vozes melhores: Ajustes do iPhone → Acessibilidade → Conteúdo Falado → Vozes → Português (Brasil). Baixe uma voz \"Melhorada\" ou \"Premium\".").font(.caption2).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button { synth.stopSpeaking(at: .immediate); let t = text; dismiss(); Task { await studio.narrate(t, voice: voice, rate: rate) } } label: {
+                        Label("Criar o vídeo", systemImage: "waveform.badge.plus").frame(maxWidth: .infinity)
+                    }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .navigationTitle("Narração").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { synth.stopSpeaking(at: .immediate); dismiss() } } }
+        }
+    }
+}
+
+/// banco de ideias
+struct IdeasSheet: View {
+    @ObservedObject var studio: Studio
+    var onRecord: (String) -> Void
+    var onScript: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var list = Ideas.all()
+    @State private var draft = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var photoPath: String?
+    @State private var schedule: Idea?
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Nova ideia (dica: toque no microfone do teclado e fale)", text: $draft, axis: .vertical).lineLimit(2...6)
+                    HStack {
+                        PhotosPicker(selection: $photo, matching: .images) { Label(photoPath == nil ? "Print ou foto" : "Foto anexada ✓", systemImage: "photo") }
+                            .onChange(of: photo) { _, it in Task { if let it, let m = try? await it.loadTransferable(type: PickedMedia.self) { photoPath = m.url.path }; photo = nil } }
+                        Spacer()
+                        Button("Guardar") {
+                            Ideas.upsert(Idea(text: draft.trimmingCharacters(in: .whitespacesAndNewlines), profile: studio.activeProfile, image: photoPath))
+                            draft = ""; photoPath = nil; list = Ideas.all()
+                        }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                Section("Ideias (\(list.count))") {
+                    if list.isEmpty { Text("Nenhuma ainda. Guarde aqui o que vier na cabeça.").foregroundStyle(.secondary) }
+                    ForEach(list) { i in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top) {
+                                if let ip = i.image, let ui = UIImage(contentsOfFile: ip) { Image(uiImage: ui).resizable().scaledToFill().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                                VStack(alignment: .leading) {
+                                    Text(i.text).strikethrough(i.used)
+                                    Text(i.created.formatted(date: .abbreviated, time: .omitted) + (i.profile.isEmpty ? "" : " · \(i.profile)")).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            HStack(spacing: 14) {
+                                Button("Roteiro com IA") { mark(i); dismiss(); onScript(i.text) }
+                                Button("Teleprompter") { mark(i); dismiss(); onRecord(i.text) }
+                                Button("Agendar") { schedule = i }
+                            }.font(.caption).buttonStyle(.borderless)
+                        }
+                    }
+                    .onDelete { idx in for k in idx { Ideas.delete(list[k].id) }; list = Ideas.all() }
+                }
+            }
+            .navigationTitle("Ideias").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .sheet(item: $schedule) { i in AgendaEditor(post: PlannedPost(date: Date().addingTimeInterval(86400), profile: i.profile, title: i.text), presets: studio.presets.map(\.name)) }
+        }
+    }
+    private func mark(_ i: Idea) { var x = i; x.used = true; Ideas.upsert(x) }
+}
+
+/// calendário de posts
+struct AgendaSheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var list = Agenda.all()
+    @State private var editing: PlannedPost?
+    var body: some View {
+        NavigationStack {
+            List {
+                let groups = Dictionary(grouping: list) { Calendar.current.startOfDay(for: $0.date) }
+                if list.isEmpty { Text("Nada planejado. Toque em + para marcar um post; o iPhone avisa no horário.").foregroundStyle(.secondary) }
+                ForEach(groups.keys.sorted(), id: \.self) { day in
+                    Section(day.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
+                        ForEach(groups[day] ?? []) { p in
+                            HStack {
+                                Button { var x = p; x.done.toggle(); Agenda.upsert(x); list = Agenda.all() } label: { Image(systemName: p.done ? "checkmark.circle.fill" : "circle").foregroundStyle(p.done ? .green : .secondary) }.buttonStyle(.borderless)
+                                VStack(alignment: .leading) {
+                                    Text(p.title.isEmpty ? "Post" : p.title).strikethrough(p.done)
+                                    Text(p.date.formatted(date: .omitted, time: .shortened) + (p.profile.isEmpty ? "" : " · \(p.profile)")).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { editing = p }
+                        }
+                        .onDelete { idx in let items = groups[day] ?? []; for k in idx { Agenda.delete(items[k].id) }; list = Agenda.all() }
+                    }
+                }
+            }
+            .navigationTitle("Agenda de posts").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button { editing = PlannedPost(date: Date().addingTimeInterval(3600), profile: studio.activeProfile, title: "") } label: { Image(systemName: "plus") } }
+            }
+            .sheet(item: $editing, onDismiss: { list = Agenda.all() }) { p in AgendaEditor(post: p, presets: studio.presets.map(\.name)) }
+        }
+    }
+}
+
+struct AgendaEditor: View {
+    @State var post: PlannedPost
+    let presets: [String]
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("O que vai postar", text: $post.title, axis: .vertical)
+                DatePicker("Quando", selection: $post.date)
+                Picker("Perfil", selection: $post.profile) {
+                    Text("Sem perfil").tag("")
+                    ForEach(presets, id: \.self) { Text($0).tag($0) }
+                    if !post.profile.isEmpty && !presets.contains(post.profile) { Text(post.profile).tag(post.profile) }
+                }
+                Toggle("Já postei", isOn: $post.done)
+            }
+            .navigationTitle("Post planejado").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Salvar") { Agenda.upsert(post); dismiss() } }
             }
         }
     }

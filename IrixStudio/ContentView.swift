@@ -30,6 +30,11 @@ struct ContentView: View {
     @State private var queueItems: [PhotosPickerItem] = []
     @State private var shareURL: URL?
     @State private var showTextEdit = false
+    @State private var showNarration = false
+    @State private var showIdeas = false
+    @State private var showAgenda = false
+    @State private var askClips = false
+    @State private var scriptTopic = ""
     @State private var pendingHome: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
@@ -53,8 +58,13 @@ struct ContentView: View {
                         pickButton(title: "Escolher vídeo", primary: true)
                         HStack(spacing: 10) {
                             Button { prompter = PrompterText(text: "") } label: { tile("Gravar", "video.fill") }
-                            Button { showScript = true } label: { tile("Roteiro", "text.alignleft") }
+                            Button { scriptTopic = ""; showScript = true } label: { tile("Roteiro", "text.alignleft") }
                             PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { tile("Juntar vídeos", "square.stack.3d.up") }
+                        }
+                        HStack(spacing: 10) {
+                            Button { showNarration = true } label: { tile("Narração", "waveform") }
+                            Button { showIdeas = true } label: { tile("Ideias", "lightbulb") }
+                            Button { showAgenda = true } label: { tile("Agenda", "calendar") }
                         }
                         PhotosPicker(selection: $queueItems, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) {
                             Label("Editar vários vídeos (fila)", systemImage: "list.number").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
@@ -73,6 +83,9 @@ struct ContentView: View {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
+                        if (studio.tr?.duration ?? 0) > 75 {
+                            Button { studio.player?.pause(); askClips = true } label: { Label("Vários Reels deste vídeo (melhores trechos)", systemImage: "scissors.badge.ellipsis").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
+                        }
                         Button { studio.player?.pause(); showTextEdit = true } label: { Label("Editar pelo texto (e traduzir legendas)", systemImage: "text.badge.minus").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         HStack(spacing: 10) {
                             Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -118,9 +131,19 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) { SettingsView(onRestore: { studio.refreshProjects() }) }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .sheet(isPresented: $showTextEdit) { TextEditSheet(studio: studio) }
+            .sheet(isPresented: $showNarration) { NarrationSheet(studio: studio) }
+            .sheet(isPresented: $showAgenda) { AgendaSheet(studio: studio) }
+            .sheet(isPresented: $showIdeas) {
+                IdeasSheet(studio: studio,
+                           onRecord: { t in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: t) } },
+                           onScript: { t in scriptTopic = t; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showScript = true } })
+            }
+            .confirmationDialog("Quantos Reels tirar deste vídeo? Cada um vira uma versão.", isPresented: $askClips, titleVisibility: .visible) {
+                ForEach([3, 4, 5], id: \.self) { n in Button("\(n) Reels") { Task { await studio.makeClips(count: n) } } }
+            }
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let u = shareURL { ActivitySheet(items: [u]) } }
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
-            .sheet(isPresented: $showScript) { ScriptSheet(studio: studio) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
+            .sheet(isPresented: $showScript) { ScriptSheet(studio: studio, initialTopic: scriptTopic) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
             .fullScreenCover(item: $prompter) { pt in TeleprompterView(studio: studio, script: pt.text) }
             .confirmationDialog("Criar o mesmo vídeo em outro formato (vira uma versão nova)", isPresented: $showFormats, titleVisibility: .visible) {
                 Button("4:5 Feed") { Task { await studio.exportFormats([.portrait]) } }
@@ -469,6 +492,7 @@ struct EditorOptions: View {
             }
             group("B-roll, mídias, logo e trilha") { MediaOptions(studio: studio) }
             group("Fundo, velocidade, ritmo e tela final") { FinishOptions(studio: studio) }
+            group("Reagir, barra de progresso, figurinhas e transições") { ExtrasOptions(studio: studio) }
             group("Efeitos sonoros") {
                 Picker("Efeitos", selection: p.sfx) { Text("Automático").tag("auto"); Text("Ligados").tag("on"); Text("Desligados").tag("off") }.pickerStyle(.segmented)
                 Picker("Pacote", selection: p.sfxPack) { Text("Do estilo").tag("auto"); Text("Suave").tag("suave"); Text("Viral").tag("viral") }.pickerStyle(.segmented)
