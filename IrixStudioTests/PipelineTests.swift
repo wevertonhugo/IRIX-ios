@@ -685,7 +685,8 @@ final class PipelineTests: XCTestCase {
         let vt = try await asset.loadTracks(withMediaType: .video).first!
         let size = try await vt.load(.naturalSize)
         XCTAssertEqual(size.width, 1080); XCTAssertEqual(size.height, 1920)
-        XCTAssertFalse(try await asset.loadTracks(withMediaType: .audio).isEmpty)
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertFalse(audioTracks.isEmpty)
         // quadro da foto deitada (inteira sobre fundo desfocado)
         let gen = AVAssetImageGenerator(asset: asset); gen.appliesPreferredTrackTransform = true
         gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
