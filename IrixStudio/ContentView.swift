@@ -36,6 +36,11 @@ final class IrixNotifications: NSObject, UNUserNotificationCenterDelegate, @unch
     }
 }
 
+extension View {
+    /// corta a cadeia de tipos do SwiftUI (telas com muitos modificadores podem estourar a pilha ao abrir)
+    func erased() -> AnyView { AnyView(self) }
+}
+
 let irixAccent = Color(red: 0.18, green: 0.48, blue: 1.0)
 
 struct ContentView: View {
@@ -102,7 +107,7 @@ struct ContentView: View {
                             Button { showAgenda = true } label: { tile("Agenda", "calendar") }
                         }
                         Button { storyActivity = ""; storyMoment = ""; showStories = true } label: {
-                            Label("Stories do momento (o que estou fazendo agora)", systemImage: "circle.dashed.inset.filled").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
+                            Label("Stories do momento (o que estou fazendo agora)", systemImage: "camera.circle").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
                                 .background(LinearGradient(colors: [Color.purple.opacity(0.55), Color.orange.opacity(0.45)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 14))
                                 .foregroundStyle(.white)
                         }
@@ -164,6 +169,7 @@ struct ContentView: View {
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .task {
+                IrixLog.add("tela inicial pronta")
                 if UNUserNotificationCenter.current().delegate == nil { UNUserNotificationCenter.current().delegate = IrixNotifications.shared }
                 pendingHome = Studio.projectWithPendingRender()
                 update = await Updates.check()
@@ -176,6 +182,7 @@ struct ContentView: View {
                 if studio.resumeOnActive && !studio.busy { Task { await studio.resumeInterrupted() } }
                 if studio.sourceURL == nil { pendingHome = Studio.projectWithPendingRender() }
             }
+            .erased()
             .sheet(isPresented: $showSettings) { SettingsView(onRestore: { studio.refreshProjects() }) }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .sheet(isPresented: $showTextEdit) { TextEditSheet(studio: studio) }
@@ -192,6 +199,7 @@ struct ContentView: View {
                 ForEach([3, 4, 5], id: \.self) { n in Button("\(n) Reels") { Task { await studio.makeClips(count: n) } } }
             }
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let u = shareURL { ActivitySheet(items: [u]) } }
+            .erased()
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
             .sheet(isPresented: $showStories) { StoriesSheet(studio: studio, initialActivity: storyActivity, initialMomentId: storyMoment) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
             .onChange(of: openStoriesFlag) { _, _ in openStoriesIfAsked() }

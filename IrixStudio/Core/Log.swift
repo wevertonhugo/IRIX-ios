@@ -34,6 +34,14 @@ enum IrixLog {
 
     /// erros de Objective-C que fechariam o app: anota antes
     static func installCrashNote() {
+        // erros do Swift (fatalError, índice fora, etc.) chegam como sinal: anota a pilha antes de fechar
+        for sig in [SIGABRT, SIGTRAP, SIGSEGV, SIGBUS, SIGILL, SIGFPE] {
+            signal(sig) { s in
+                let line = "[FECHOU] sinal \(s)\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n") + "\n"
+                if let h = try? FileHandle(forWritingTo: IrixLog.url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+                signal(s, SIG_DFL); raise(s)
+            }
+        }
         NSSetUncaughtExceptionHandler { e in
             let line = "[FECHOU] \(e.name.rawValue): \(e.reason ?? "")\n\(e.callStackSymbols.prefix(12).joined(separator: "\n"))\n"
             if let h = try? FileHandle(forWritingTo: IrixLog.url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
