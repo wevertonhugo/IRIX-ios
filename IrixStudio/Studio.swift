@@ -421,7 +421,9 @@ final class Studio: ObservableObject {
             }
             if p.progressBar { tl.progressBar = CaptionRenderer.color(hex: p.captionKeyColor) != nil ? p.captionKeyColor : "#FFD500" }
             if p.stickers {
-                let st = StickerPlanner.plan(tr, an, tl)
+                var st = StickerPlanner.plan(tr, an, tl)
+                // reagir com você no quadro (canto de cima à direita): figurinhas do lado esquerdo
+                if p.reactPath != nil && p.reactLayout == "pip" { for k in st.indices { st[k].x = 0.26 } }
                 tl.stickers = st
                 if !st.isEmpty { notes.append("Figurinhas: " + st.map(\.text).joined(separator: " ")) }
             }
