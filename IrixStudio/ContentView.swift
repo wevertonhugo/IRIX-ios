@@ -6,7 +6,6 @@ import UserNotifications
 
 @main
 struct IrixApp: App {
-    @UIApplicationDelegateAdaptor(IrixAppDelegate.self) private var appDelegate
     init() {
         IrixLog.installCrashNote()
         let b = Bundle.main
@@ -17,20 +16,22 @@ struct IrixApp: App {
     }
 }
 
-/// avisos: mostra mesmo com o app aberto e, no aviso de story, abre a tela de stories
-final class IrixAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
-        return true
+/// avisos: no aviso de story, abre a tela de stories (sem delegate de app, com os métodos clássicos de callback)
+final class IrixNotifications: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = IrixNotifications()
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let t = info["story"] as? String {
-            await MainActor.run {
-                UserDefaults.standard.set(info["story_id"] as? String ?? "", forKey: "abrir_stories_id")
+        let t = info["story"] as? String
+        let id = info["story_id"] as? String ?? ""
+        DispatchQueue.main.async {
+            if let t {
+                UserDefaults.standard.set(id, forKey: "abrir_stories_id")
                 UserDefaults.standard.set(t, forKey: "abrir_stories")
             }
+            completionHandler()
         }
     }
 }
@@ -163,6 +164,7 @@ struct ContentView: View {
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
             .task {
+                if UNUserNotificationCenter.current().delegate == nil { UNUserNotificationCenter.current().delegate = IrixNotifications.shared }
                 pendingHome = Studio.projectWithPendingRender()
                 update = await Updates.check()
             }
