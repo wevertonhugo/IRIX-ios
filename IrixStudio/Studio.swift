@@ -85,11 +85,19 @@ final class Studio: ObservableObject {
     @Published var changes: [PendingChange] = []
     /// edição ao vivo: a timeline com as suas mexidas, tocando no player antes de salvar (nada renderizado)
     @Published var liveTl: Timeline?
+    /// edição que parou no meio (app fechado, tela bloqueada, celular quente): dá para retomar
+    @Published var interrupted: PendingRender?
+    /// a edição parou porque você saiu do app: retoma sozinha quando você voltar
+    var resumeOnActive = false
     @Published var liveUpdating = false
     private var liveTask: Task<Void, Never>?
     /// a timeline que você está vendo (a ao vivo, se houver mexidas não salvas)
     var editTl: Timeline? { liveTl ?? current?.timeline }
     var liveCount: Int { changes.filter { $0.screen }.count }
+    /// desfazer/refazer da edição ao vivo: cada passo guarda a timeline e a lista de mudanças de antes
+    struct LiveStep { var tl: Timeline?; var changes: [PendingChange] }
+    @Published var liveUndo: [LiveStep] = []
+    @Published var liveRedo: [LiveStep] = []
     @Published var pendingBranch = false
     @Published var projectId: String?
     @Published var projects: [ProjectSummary] = []
@@ -208,6 +216,7 @@ final class Studio: ObservableObject {
         player?.pause()
         projectId = nil
         versions = []; currentId = nil; player = nil; prepared = false; hooks = []; chat = []; changes = []
+        interrupted = nil; resumeOnActive = false; liveTl = nil; liveUndo = []; liveRedo = []
         tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false; windDetected = nil
         // logo e mídias valem só para o vídeo atual
         params.hookSid = nil; params.captionEdits = [:]; params.textFixes = [:]; params.dropRanges = []; params.cutGaps = []
@@ -274,7 +283,10 @@ final class Studio: ObservableObject {
         busy = true; errorMessage = nil; savedToPhotos = false
         player?.pause()
         UIApplication.shared.isIdleTimerDisabled = true
-        if depth == 0 { BackgroundWork.shared.begin("Editando o vídeo") }
+        if depth == 0 {
+            BackgroundWork.shared.begin("Editando o vídeo")
+            markRender(PendingRender(projectId: projectId ?? "", label: label, params: (try? JSONEncoder().encode(given ?? params)) ?? Data(), inPlace: inPlace, chatLabel: chatLabel, started: Date(), reason: ""))
+        }
         defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false }
         let vid = inPlace ?? "v\((versions.map { Int($0.id.dropFirst()) ?? 0 }.max() ?? 0) + 1)"
         var p = given ?? params
@@ -430,6 +442,7 @@ final class Studio: ObservableObject {
                 return
             }
             select(vid)
+            clearRender()
             Presets.remember(p)
             saveProject()
             refreshProjects()
@@ -440,9 +453,51 @@ final class Studio: ObservableObject {
             }
         } catch {
             errorMessage = error.localizedDescription
+            let inBackground = UIApplication.shared.applicationState != .active
+            if var r = loadRender() {
+                r.reason = inBackground ? "o iPhone pausou o IRIX quando você saiu do app" : error.localizedDescription
+                markRender(r); interrupted = r
+                resumeOnActive = inBackground
+            }
             BackgroundWork.shared.end(success: false)
             BackgroundWork.notify("Não deu certo", "A edição parou: \(error.localizedDescription)")
         }
+    }
+
+    // MARK: edição interrompida
+    private func renderMarker(_ pid: String) -> URL { ProjectStore.dir(pid).appendingPathComponent("render_pendente.json") }
+    private func markRender(_ r: PendingRender) {
+        guard !r.projectId.isEmpty, let d = try? JSONEncoder().encode(r) else { return }
+        try? d.write(to: renderMarker(r.projectId), options: .atomic)
+    }
+    private func loadRender() -> PendingRender? {
+        guard let pid = projectId, let d = try? Data(contentsOf: renderMarker(pid)) else { return nil }
+        return try? JSONDecoder().decode(PendingRender.self, from: d)
+    }
+    func clearRender() {
+        if let pid = projectId { try? FileManager.default.removeItem(at: renderMarker(pid)) }
+        interrupted = nil; resumeOnActive = false
+    }
+    /// ao abrir um projeto: houve edição que não terminou?
+    func checkInterrupted() {
+        guard var r = loadRender() else { interrupted = nil; return }
+        if r.reason.isEmpty { r.reason = "o IRIX foi fechado no meio da edição" }
+        interrupted = r
+    }
+    /// projeto com edição interrompida (para avisar na tela inicial)
+    static func projectWithPendingRender() -> String? {
+        let root = ProjectStore.root
+        for id in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where FileManager.default.fileExists(atPath: root.appendingPathComponent(id).appendingPathComponent("render_pendente.json").path) {
+            return id
+        }
+        return nil
+    }
+    func resumeInterrupted() async {
+        guard let r = interrupted, !busy, let p = EditParams.lenient(r.params) else { return }
+        interrupted = nil; resumeOnActive = false
+        let inPlace = r.inPlace.flatMap { id in versions.contains { $0.id == id } ? id : nil }
+        chat.append(ChatMessage(fromUser: false, text: "Retomando a edição que tinha parado (\(r.reason))."))
+        await createVersion(label: r.label, with: p, inPlace: inPlace, chatLabel: r.chatLabel)
     }
 
     // MARK: projetos ("Meus vídeos")
@@ -491,6 +546,7 @@ final class Studio: ObservableObject {
         prepared = true
         if let c = pr.currentId, list.contains(where: { $0.id == c }) { select(c) } else if let l = list.last { select(l.id) }
         if let audio = try? await AudioAnalysis.load(from: src) { samples16k = audio.samples }
+        checkInterrupted()
     }
 
     func deleteProject(_ id: String) {
@@ -535,7 +591,7 @@ final class Studio: ObservableObject {
         guard let v = versions.first(where: { $0.id == id }) else { return }
         player?.pause()
         currentId = id
-        liveTask?.cancel(); liveTl = nil; liveUpdating = false
+        liveTask?.cancel(); liveTl = nil; liveUpdating = false; liveUndo = []; liveRedo = []
         saveProject()
         savedToPhotos = false
         player = AVPlayer(url: v.url)
@@ -665,6 +721,8 @@ final class Studio: ObservableObject {
 
     /// edição feita na tela (timeline, legenda na tela, posicionar): aplicada sozinha ~2,5 s depois da última mexida
     func screenEdit(_ label: String, _ change: @escaping (inout EditParams) -> Void) {
+        liveUndo.append(LiveStep(tl: liveTl, changes: changes)); liveRedo = []
+        if liveUndo.count > 60 { liveUndo.removeFirst() }
         changes.append(PendingChange(label: label, screen: true, apply: change))
         scheduleAutoApply()
     }
@@ -751,8 +809,35 @@ final class Studio: ObservableObject {
         await applyScreenEdits()
     }
 
+    /// desfaz a última mexida (volta a prévia e a lista de mudanças ao passo anterior)
+    func undoLive() {
+        guard let st = liveUndo.popLast() else { return }
+        liveRedo.append(LiveStep(tl: liveTl, changes: changes))
+        restoreLive(st)
+    }
+    func redoLive() {
+        guard let st = liveRedo.popLast() else { return }
+        liveUndo.append(LiveStep(tl: liveTl, changes: changes))
+        restoreLive(st)
+    }
+    private func restoreLive(_ st: LiveStep) {
+        changes = st.changes
+        autoTask?.cancel()
+        if let t = st.tl { liveTl = t; refreshLive() }
+        else {
+            // voltou ao vídeo salvo
+            liveTask?.cancel(); liveTl = nil; liveUpdating = false
+            if let v = current {
+                let at = player?.currentTime() ?? .zero
+                player?.replaceCurrentItem(with: AVPlayerItem(url: v.url))
+                player?.seek(to: at)
+            }
+        }
+    }
+
     /// desfaz as mexidas ao vivo e volta para o vídeo salvo
     func discardLive() {
+        liveUndo = []; liveRedo = []
         changes.removeAll { $0.screen }
         autoTask?.cancel()
         if let id = currentId { select(id) }

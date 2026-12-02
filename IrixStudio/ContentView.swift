@@ -26,6 +26,9 @@ struct ContentView: View {
     @State private var showScript = false
     @State private var prompter: PrompterText?
     @State private var multi: [PhotosPickerItem] = []
+    @State private var update: UpdateInfo?
+    @State private var pendingHome: String?
+    @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
 
     var body: some View {
@@ -33,6 +36,15 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
+                    if let u = update { UpdateBanner(info: u) { update = nil } }
+                    if let r = studio.interrupted, !studio.busy { interruptedBar(r) }
+                    if studio.sourceURL == nil, let pid = pendingHome, !studio.busy {
+                        Button { Task { await studio.openProject(pid); pendingHome = nil } } label: {
+                            Label("Uma edição parou no meio. Toque para abrir o projeto e retomar.", systemImage: "exclamationmark.arrow.circlepath")
+                                .font(.callout.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                                .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                    }
                     if studio.sourceURL == nil {
                         pickButton(title: "Escolher vídeo", primary: true)
                         HStack(spacing: 10) {
@@ -47,7 +59,7 @@ struct ContentView: View {
                     if studio.busy { processing }
                     if let v = studio.current, let player = studio.player, !studio.busy {
                         result(v, player)
-                        if studio.liveTl != nil { liveBar }
+                        if studio.liveTl != nil || !studio.liveRedo.isEmpty { liveBar }
                         HStack(spacing: 10) {
                             Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -84,7 +96,16 @@ struct ContentView: View {
                 .padding()
             }
             .background(Color(red: 0.04, green: 0.06, blue: 0.13).ignoresSafeArea())
-            .sheet(isPresented: $showSettings) { SettingsView() }
+            .task {
+                pendingHome = Studio.projectWithPendingRender()
+                update = await Updates.check()
+            }
+            .onChange(of: scenePhase) { _, ph in
+                guard ph == .active else { return }
+                if studio.resumeOnActive && !studio.busy { Task { await studio.resumeInterrupted() } }
+                if studio.sourceURL == nil { pendingHome = Studio.projectWithPendingRender() }
+            }
+            .sheet(isPresented: $showSettings) { SettingsView(onRestore: { studio.refreshProjects() }) }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
             .sheet(isPresented: $showScript) { ScriptSheet(studio: studio) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
@@ -104,6 +125,21 @@ struct ContentView: View {
         .onChange(of: multi) { _, items in guard !items.isEmpty else { return }; let its = items; multi = []; Task { await studio.mergeAndLoad(its) } }
     }
 
+    /// edição que parou no meio
+    private func interruptedBar(_ r: PendingRender) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("A edição parou no meio", systemImage: "exclamationmark.arrow.circlepath").font(.callout.weight(.semibold)).foregroundStyle(.orange)
+            Text("Motivo: \(r.reason). Nada do que estava pronto se perdeu; retomar refaz essa edição com as mesmas escolhas.").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button { Task { await studio.resumeInterrupted() } } label: { Label("Retomar", systemImage: "play.fill").frame(maxWidth: .infinity).padding(8).background(Color.orange.opacity(0.3), in: RoundedRectangle(cornerRadius: 10)) }
+                Button { studio.clearRender() } label: { Text("Descartar").padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+            }.font(.caption.weight(.semibold))
+            Text("Dica: durante a edição a tela não apaga sozinha. Se for sair do app, o iPhone dá um tempo extra, mas pode pausar edições longas; ao voltar, ela retoma sozinha.").font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+    }
+
     /// edição ao vivo: as mexidas já estão tocando no player; o vídeo final só é gerado ao salvar
     private var liveBar: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -113,8 +149,12 @@ struct ContentView: View {
             }
             Text("O que você mexer na timeline, nas legendas ou no ✥ Posicionar aparece aqui na hora. O vídeo final só é gerado quando você tocar em Salvar.").font(.caption2).foregroundStyle(.secondary)
             HStack(spacing: 10) {
+                Button { studio.undoLive() } label: { Label("Desfazer", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10)) }.disabled(studio.liveUndo.isEmpty)
+                Button { studio.redoLive() } label: { Label("Refazer", systemImage: "arrow.uturn.forward").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10)) }.disabled(studio.liveRedo.isEmpty)
+            }.font(.caption.weight(.semibold))
+            HStack(spacing: 10) {
                 Button { Task { await studio.saveLive() } } label: { Label("Salvar vídeo", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity).padding(10).background(irixAccent, in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white) }
-                Button(role: .destructive) { studio.discardLive() } label: { Label("Descartar", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity).padding(10).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
+                Button(role: .destructive) { studio.discardLive() } label: { Label("Descartar tudo", systemImage: "trash").frame(maxWidth: .infinity).padding(10).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
             }.font(.callout.weight(.semibold))
         }
         .padding(12)

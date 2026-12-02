@@ -68,6 +68,17 @@ struct SavedVersion: Codable {
     var qa: [QACheck]
 }
 
+/// edição em andamento, gravada antes de começar: se o app for fechado no meio, dá para retomar
+struct PendingRender: Codable, Equatable {
+    var projectId: String
+    var label: String
+    var params: Data
+    var inPlace: String?
+    var chatLabel: String
+    var started: Date
+    var reason: String
+}
+
 struct SavedProject: Codable {
     var id: String
     var created: Date

@@ -37,6 +37,7 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/IrixStudio.app Payload/
+          /usr/libexec/PlistBuddy -c "Add :IrixRun integer ${{ github.run_number }}" Payload/IrixStudio.app/Info.plist || /usr/libexec/PlistBuddy -c "Set :IrixRun ${{ github.run_number }}" Payload/IrixStudio.app/Info.plist
           VER=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/IrixStudio.app/Info.plist)
           NAME="IrixStudio-v${VER}-build${{ github.run_number }}.ipa"
           zip -qry "$NAME" Payload
@@ -48,7 +49,7 @@ jobs:
         run: |
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" "$IPA" --title "IRIX v${VER} (compilação ${{ github.run_number }})" \
-            --notes "Baixe o $IPA e instale pelo iLoader ou Sideloadly. No app, a versão aparece no topo (v${VER})." --latest
+            --notes "Baixe o $IPA e instale pelo SideStore (+ em My Apps) ou pelo iLoader. No app, a versão aparece no topo (v${VER})." --latest
       - uses: actions/upload-artifact@v4
         with:
           name: IrixStudio-ipa

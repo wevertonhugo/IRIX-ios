@@ -274,6 +274,7 @@ struct FreeMusicSheet: View {
 /// Ajustes: bancos de imagens e IA externa (as chaves ficam só neste iPhone).
 struct SettingsView: View {
     @ObservedObject var s = IrixSettings.shared
+    var onRestore: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var testResult = ""
     @State private var testing = false
@@ -334,6 +335,7 @@ struct SettingsView: View {
                     } else if !photoMsg.isEmpty { Text(photoMsg).font(.caption).foregroundStyle(.orange) }
                     Text("Chaves grátis: coverr.co/developers e developers.giphy.com. Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels, Coverr, NASA, GIPHY) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
+                BackupSection(onRestore: onRestore)
                 Section("Revisor") {
                     Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
                 }

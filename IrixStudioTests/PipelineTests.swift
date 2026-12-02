@@ -292,6 +292,35 @@ final class PipelineTests: XCTestCase {
         XCTAssertTrue(QA.lostSpeech(tr, an, plan).isEmpty, "frases perdidas: \(QA.lostSpeech(tr, an, plan).map(\.text))")
     }
 
+    /// backup: restaura projeto de uma pasta, sem sobrescrever o que já existe; atualização: lê as compilações do GitHub
+    func testBackupAndUpdates() async throws {
+        let fm = FileManager.default
+        let bk = fm.temporaryDirectory.appendingPathComponent("bk_\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let pid = "teste_\(UUID().uuidString.prefix(6))"
+        let pdir = bk.appendingPathComponent("projetos").appendingPathComponent(pid, isDirectory: true)
+        try fm.createDirectory(at: pdir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: pdir.appendingPathComponent("projeto.json"))
+        try Data("video".utf8).write(to: pdir.appendingPathComponent("original.mov"))
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["irix_teste_backup": "ok"], format: .binary, options: 0)
+        try plist.write(to: bk.appendingPathComponent(Backup.settingsFile))
+        let r = try Backup.restore(from: bk)
+        XCTAssertEqual(r.projects, 1); XCTAssertTrue(r.settings)
+        XCTAssertTrue(fm.fileExists(atPath: ProjectStore.root.appendingPathComponent(pid).appendingPathComponent("original.mov").path))
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "irix_teste_backup"), "ok")
+        let r2 = try Backup.restore(from: bk)
+        XCTAssertEqual(r2.projects, 0); XCTAssertEqual(r2.skipped, 1)
+        ProjectStore.delete(pid)
+        XCTAssertThrowsError(try Backup.restore(from: fm.temporaryDirectory.appendingPathComponent("nao_existe_\(UUID().uuidString)")))
+        _ = try Backup.prepare()
+        XCTAssertTrue(fm.fileExists(atPath: IrixSettings.dataDir.appendingPathComponent(Backup.settingsFile).path))
+        if let l = await Updates.latest() {
+            print("ATUALIZACAO run=\(l.run) versao=\(l.version) url=\(l.url)")
+            XCTAssertGreaterThanOrEqual(l.run, 39)
+            XCTAssertTrue(l.url.absoluteString.hasSuffix(".ipa"))
+            XCTAssertFalse(l.version.isEmpty)
+        } else { print("ATUALIZACAO sem rede no simulador") }
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()
