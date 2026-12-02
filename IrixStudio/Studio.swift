@@ -1125,12 +1125,18 @@ final class Studio: ObservableObject {
     }
 
     /// narração com a voz do iPhone: vira um projeto novo, com imagens em todas as frases
-    func narrate(_ text: String, voice: String?, rate: Float) async {
+    func narrate(_ text: String, voice: String?, rate: Float, images: [String] = [], logo: String? = nil, fit: Bool = true) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         loadingSource = true; errorMessage = nil
         do {
             let audio = try await Narration.speak(t, voice: voice, rate: rate)
+            if !images.isEmpty {
+                loadingSource = false
+                await narratedVideo(audio: audio, images: images, logo: logo, fit: fit, label: "Narração")
+                try? FileManager.default.removeItem(at: audio)
+                return
+            }
             let video = try await Narration.makeVideo(audio: audio)
             try? FileManager.default.removeItem(at: audio)
             loadingSource = false
@@ -1139,10 +1145,32 @@ final class Studio: ObservableObject {
             var p = params
             p.broll = "on"; p.brollAmount = 1; p.bgMode = ""
             if p.brollRhythm != "palavra" { p.brollRhythm = "frase" }
+            if let logo { p.logoPath = logo }
             await createVersion(label: "Narração", with: p)
         } catch {
             loadingSource = false
             errorMessage = "Narração: \(error.localizedDescription)"
+        }
+    }
+
+    /// seu áudio (ou a voz do iPhone) + suas imagens, cada uma no tempo certo da fala, com a logo; depois segue a edição normal (legendas, áudio, trilha)
+    func narratedVideo(audio: URL, images: [String], logo: String?, fit: Bool, label: String = "Áudio + imagens") async {
+        loadingSource = true; errorMessage = nil; busy = true
+        setProgress("Montando as imagens no tempo do áudio…", 0.02)
+        do {
+            let video = try await Slideshow.make(audio: audio, images: images, fit: fit) { [weak self] p in
+                Task { @MainActor in self?.setProgress("Montando as imagens no tempo do áudio…", 0.02 + 0.2 * p) }
+            }
+            loadingSource = false; busy = false
+            await loadFile(video)
+            guard prepared else { return }
+            var p = params
+            p.broll = "off"; p.bgMode = ""; p.faceTracking = false
+            if let logo { p.logoPath = logo }
+            await createVersion(label: label, with: p)
+        } catch {
+            loadingSource = false; busy = false
+            errorMessage = "\(label): \(error.localizedDescription)"
         }
     }
 

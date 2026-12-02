@@ -285,40 +285,170 @@ struct ExtrasOptions: View {
 struct NarrationSheet: View {
     @ObservedObject var studio: Studio
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("narr_modo") private var mode = "meu"      // meu (seu áudio) | voz (voz do iPhone)
     @State private var text = ""
     @State private var voice = Narration.voices.first?.identifier ?? ""
     @State private var rate: Float = 1
     @State private var synth = AVSpeechSynthesizer()
+    // seu áudio
+    @State private var importAudio = false
+    @State private var audioURL: URL?
+    @State private var audioDur = 0.0
+    @State private var audioMsg = ""
+    // imagens e logo
+    @State private var picks: [PhotosPickerItem] = []
+    @State private var images: [String] = []
+    @State private var loadingImages = false
+    @AppStorage("narr_inteira") private var fit = true
+    @State private var logoPick: PhotosPickerItem?
+    @State private var logo: String? = Presets.params(Presets.activeProfile)?.logoPath
+    @State private var useLogo = true
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $text).frame(minHeight: 180)
-                } header: { Text("Texto da narração") } footer: { Text("Escreva ou cole o roteiro. O IRIX gera a voz, transcreve, coloca legenda e uma imagem em cada frase.") }
-                Section("Voz") {
-                    Picker("Voz", selection: $voice) {
-                        ForEach(Narration.voices, id: \.identifier) { v in Text(v.name + (v.quality == .premium ? " (premium)" : v.quality == .enhanced ? " (melhorada)" : "")).tag(v.identifier) }
-                    }
-                    VStack(alignment: .leading) {
-                        Text(String(format: "Velocidade da fala: %.0f%%", rate * 100)).font(.caption)
-                        Slider(value: $rate, in: 0.8...1.25)
-                    }
-                    Button("▶ Ouvir o começo") {
-                        synth.stopSpeaking(at: .immediate)
-                        synth.speak(Narration.utterance(String(text.prefix(180)), voice: voice, rate: rate))
-                    }.disabled(text.isEmpty)
-                    Text("Vozes melhores: Ajustes do iPhone → Acessibilidade → Conteúdo Falado → Vozes → Português (Brasil). Baixe uma voz \"Melhorada\" ou \"Premium\".").font(.caption2).foregroundStyle(.secondary)
+                    Picker("Áudio", selection: $mode) { Text("Meu áudio").tag("meu"); Text("Voz do iPhone").tag("voz") }.pickerStyle(.segmented)
                 }
+                if mode == "meu" { myAudio } else { iphoneVoice }
+                imagesSection
+                logoSection
                 Section {
-                    Button { synth.stopSpeaking(at: .immediate); let t = text; dismiss(); Task { await studio.narrate(t, voice: voice, rate: rate) } } label: {
-                        Label("Criar o vídeo", systemImage: "waveform.badge.plus").frame(maxWidth: .infinity)
-                    }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button { create() } label: { Label("Criar o vídeo narrado", systemImage: "waveform.badge.plus").frame(maxWidth: .infinity) }
+                        .bold().disabled(!ready)
+                } footer: {
+                    Text(mode == "meu" ? "Depois de montar, o IRIX transcreve o áudio, coloca legenda, trata o som e a trilha, como num vídeo gravado." :
+                         images.isEmpty ? "Sem imagens suas, o IRIX coloca uma imagem automática em cada frase." : "As suas imagens entram no tempo da fala, na ordem escolhida.")
                 }
             }
             .navigationTitle("Narração").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { synth.stopSpeaking(at: .immediate); dismiss() } } }
+            .fileImporter(isPresented: $importAudio, allowedContentTypes: [.audio, .movie, .mpeg4Audio, .mp3, .wav, .aiff]) { r in
+                if case .success(let u) = r { Task { await takeAudio(u) } }
+            }
+            .onChange(of: picks) { _, items in Task { await loadImages(items) } }
+            .onChange(of: logoPick) { _, it in
+                Task { if let it, let m = try? await it.loadTransferable(type: PickedMedia.self) { logo = m.url.path; useLogo = true }; logoPick = nil }
+            }
         }
     }
+
+    private var ready: Bool {
+        if loadingImages { return false }
+        if mode == "meu" { return audioURL != nil && !images.isEmpty }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var myAudio: some View {
+        Section {
+            Button { importAudio = true } label: { Label(audioURL == nil ? "Escolher o áudio" : "Trocar o áudio", systemImage: "music.note") }
+            if let u = audioURL {
+                HStack { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green); Text(u.lastPathComponent).lineLimit(1); Spacer(); Text(Self.mmss(audioDur)).monospacedDigit().foregroundStyle(.secondary) }.font(.callout)
+            }
+            if !audioMsg.isEmpty { Text(audioMsg).font(.caption).foregroundStyle(.orange) }
+        } header: { Text("Seu áudio") } footer: {
+            Text("Áudio do app Arquivos (m4a, mp3, wav) ou um vídeo, do qual o IRIX usa só o som. Do Gravador: abra a gravação, toque em compartilhar → Salvar em Arquivos. Áudio do WhatsApp (.opus) não abre: grave pelo Gravador.")
+        }
+    }
+
+    private var iphoneVoice: some View {
+        Group {
+            Section {
+                TextEditor(text: $text).frame(minHeight: 160)
+            } header: { Text("Texto da narração") } footer: { Text("Escreva ou cole o roteiro. O IRIX gera a voz, transcreve e coloca legenda.") }
+            Section("Voz") {
+                Picker("Voz", selection: $voice) {
+                    ForEach(Narration.voices, id: \.identifier) { v in Text(v.name + (v.quality == .premium ? " (premium)" : v.quality == .enhanced ? " (melhorada)" : "")).tag(v.identifier) }
+                }
+                VStack(alignment: .leading) {
+                    Text(String(format: "Velocidade da fala: %.0f%%", rate * 100)).font(.caption)
+                    Slider(value: $rate, in: 0.8...1.25)
+                }
+                Button("▶ Ouvir o começo") {
+                    synth.stopSpeaking(at: .immediate)
+                    synth.speak(Narration.utterance(String(text.prefix(180)), voice: voice, rate: rate))
+                }.disabled(text.isEmpty)
+                Text("Vozes melhores: Ajustes do iPhone → Acessibilidade → Conteúdo Falado → Vozes → Português (Brasil). Baixe uma voz \"Melhorada\" ou \"Premium\".").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var imagesSection: some View {
+        Section {
+            PhotosPicker(selection: $picks, maxSelectionCount: 40, selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
+                Label(images.isEmpty ? "Escolher as imagens (na ordem)" : "Trocar as imagens (\(images.count))", systemImage: "photo.on.rectangle.angled")
+            }
+            if loadingImages { ProgressView("Carregando as imagens…") }
+            if !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { k, path in
+                            ZStack(alignment: .topLeading) {
+                                if let ui = UIImage(contentsOfFile: path) { Image(uiImage: ui).resizable().scaledToFill().frame(width: 54, height: 96).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                                Text("\(k + 1)").font(.caption2.bold()).padding(3).background(.black.opacity(0.6), in: Circle()).foregroundStyle(.white).padding(2)
+                            }
+                        }
+                    }
+                }
+                if mode == "meu" && audioDur > 0 {
+                    Text("Cerca de \(String(format: "%.1f", audioDur / Double(images.count))) s por imagem. O IRIX troca cada imagem na pausa da fala mais próxima, nunca no meio de uma palavra.").font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle("Mostrar fotos deitadas inteiras", isOn: $fit)
+            }
+        } header: { Text("Imagens") } footer: {
+            Text("A ordem de seleção é a ordem no vídeo. Cada imagem ganha um zoom lento e uma passagem suave para a próxima." + (fit ? " Fotos deitadas ou quadradas aparecem inteiras, sobre um fundo desfocado da própria foto." : " Todas preenchem a tela (fotos deitadas são cortadas nas laterais)."))
+        }
+    }
+
+    private var logoSection: some View {
+        Section("Logo") {
+            if let l = logo, let ui = UIImage(contentsOfFile: l) {
+                HStack {
+                    Image(uiImage: ui).resizable().scaledToFit().frame(width: 44, height: 44)
+                    Toggle("Colocar a logo", isOn: $useLogo)
+                }
+            }
+            PhotosPicker(selection: $logoPick, matching: .images) { Label(logo == nil ? "Escolher a logo" : "Trocar a logo", systemImage: "seal") }
+            if logo != nil { Text("Depois dá para mudar posição, tamanho e transparência da logo nas opções do vídeo.").font(.caption2).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func takeAudio(_ u: URL) async {
+        audioMsg = ""
+        let ok = u.startAccessingSecurityScopedResource()
+        defer { if ok { u.stopAccessingSecurityScopedResource() } }
+        let dst = IrixSettings.mediaDir.appendingPathComponent("audio_\(UUID().uuidString.prefix(6))_\(u.lastPathComponent)")
+        do {
+            try FileManager.default.copyItem(at: u, to: dst)
+            let a = AVURLAsset(url: dst)
+            guard try await !a.loadTracks(withMediaType: .audio).isEmpty else { audioMsg = "Esse arquivo não tem áudio que o iPhone consiga ler."; return }
+            audioDur = try await a.load(.duration).seconds
+            audioURL = dst
+        } catch { audioMsg = "Não consegui abrir esse áudio: \(error.localizedDescription)" }
+    }
+
+    private func loadImages(_ items: [PhotosPickerItem]) async {
+        guard !items.isEmpty else { return }
+        loadingImages = true
+        var out: [String] = []
+        for it in items { if let m = try? await it.loadTransferable(type: PickedMedia.self) { out.append(m.url.path) } }
+        images = out
+        loadingImages = false
+    }
+
+    private func create() {
+        synth.stopSpeaking(at: .immediate)
+        let lg = useLogo ? logo : nil
+        let imgs = images, t = text, f = fit
+        dismiss()
+        if mode == "meu", let a = audioURL {
+            Task { await studio.narratedVideo(audio: a, images: imgs, logo: lg, fit: f) }
+        } else {
+            Task { await studio.narrate(t, voice: voice, rate: rate, images: imgs, logo: lg, fit: f) }
+        }
+    }
+
+    static func mmss(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
 }
 
 /// banco de ideias

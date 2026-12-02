@@ -645,4 +645,53 @@ final class PipelineTests: XCTestCase {
         }
         XCTAssertEqual(StoryKit.make(activity: "", detail: "", style: "x", count: 9, seed: 0).count, 4)
     }
+
+    func testAudioImagesVideo() async throws {
+        // áudio de 6 s: fala (tom) com pausas em 1,8 s e 4,1 s
+        let tmp = FileManager.default.temporaryDirectory
+        let aURL = tmp.appendingPathComponent("teste_audio.caf")
+        try? FileManager.default.removeItem(at: aURL)
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        let file = try AVAudioFile(forWriting: aURL, settings: fmt.settings)
+        let n = 44100 * 6
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        buf.frameLength = AVAudioFrameCount(n)
+        for i in 0..<n {
+            let t = Double(i) / 44100
+            let silent = (t > 1.7 && t < 2.0) || (t > 4.0 && t < 4.3)
+            buf.floatChannelData![0][i] = silent ? 0 : Float(0.3 * sin(2 * .pi * 220 * t))
+        }
+        try file.write(from: buf)
+        // 3 imagens: em pé, deitada e quadrada
+        var imgs: [String] = []
+        for (k, sz) in [CGSize(width: 900, height: 1600), CGSize(width: 1600, height: 900), CGSize(width: 1000, height: 1000)].enumerated() {
+            let ui = UIGraphicsImageRenderer(size: sz).image { c in
+                UIColor(hue: CGFloat(k) / 3, saturation: 0.8, brightness: 0.9, alpha: 1).setFill(); c.fill(CGRect(origin: .zero, size: sz))
+                UIColor.white.setFill(); c.fill(CGRect(x: sz.width * 0.4, y: sz.height * 0.4, width: sz.width * 0.2, height: sz.height * 0.2))
+            }
+            let u = tmp.appendingPathComponent("teste_img\(k).jpg")
+            try ui.jpegData(compressionQuality: 0.9)!.write(to: u)
+            imgs.append(u.path)
+        }
+        let an = try await AudioAnalysis.load(from: aURL)
+        let st = Slideshow.starts(count: 3, duration: 6, audio: an)
+        XCTAssertEqual(st.count, 3)
+        XCTAssertEqual(st[1], 1.85, accuracy: 0.25, "troca na pausa")
+        XCTAssertEqual(st[2], 4.15, accuracy: 0.25, "troca na pausa")
+        let out = try await Slideshow.make(audio: aURL, images: imgs, fit: true)
+        let asset = AVURLAsset(url: out)
+        let d = try await asset.load(.duration).seconds
+        XCTAssertEqual(d, 6, accuracy: 0.3)
+        let vt = try await asset.loadTracks(withMediaType: .video).first!
+        let size = try await vt.load(.naturalSize)
+        XCTAssertEqual(size.width, 1080); XCTAssertEqual(size.height, 1920)
+        XCTAssertFalse(try await asset.loadTracks(withMediaType: .audio).isEmpty)
+        // quadro da foto deitada (inteira sobre fundo desfocado)
+        let gen = AVAssetImageGenerator(asset: asset); gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+        let (cg, _) = try await gen.image(at: CMTime(seconds: 3, preferredTimescale: 600))
+        let small = UIGraphicsImageRenderer(size: CGSize(width: 270, height: 480)).image { _ in UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: 0, width: 270, height: 480)) }
+        print("FRAME_slides_BEGIN\n" + small.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "\nFRAME_END")
+    }
 }
+

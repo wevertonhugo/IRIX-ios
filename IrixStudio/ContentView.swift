@@ -97,7 +97,7 @@ struct ContentView: View {
                             PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { tile("Juntar vídeos", "square.stack.3d.up") }
                         }
                         HStack(spacing: 10) {
-                            Button { showNarration = true } label: { tile("Narração", "waveform") }
+                            Button { showNarration = true } label: { tile("Narrado", "waveform") }
                             Button { showIdeas = true } label: { tile("Ideias", "lightbulb") }
                             Button { showAgenda = true } label: { tile("Agenda", "calendar") }
                         }
