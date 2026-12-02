@@ -157,10 +157,22 @@ struct OpenIdeasIntent: AppIntent {
     }
 }
 
+struct StoriesIntent: AppIntent {
+    static var title: LocalizedStringResource = "Story do momento"
+    static var description = IntentDescription("Abre o IRIX para criar stories sobre o que você está fazendo agora.")
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        UserDefaults.standard.set("", forKey: "abrir_stories_id")
+        UserDefaults.standard.set("-", forKey: "abrir_stories")
+        return .result()
+    }
+}
+
 struct IrixShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: RecordIntent(), phrases: ["Gravar no \(.applicationName)", "Abrir teleprompter do \(.applicationName)"], shortTitle: "Gravar", systemImageName: "video.fill")
         AppShortcut(intent: NewIdeaIntent(), phrases: ["Nova ideia no \(.applicationName)", "Guardar ideia no \(.applicationName)"], shortTitle: "Nova ideia", systemImageName: "lightbulb")
+        AppShortcut(intent: StoriesIntent(), phrases: ["Story no \(.applicationName)", "Stories do \(.applicationName)"], shortTitle: "Story agora", systemImageName: "circle.dashed.inset.filled")
         AppShortcut(intent: OpenIdeasIntent(), phrases: ["Abrir ideias do \(.applicationName)"], shortTitle: "Ideias", systemImageName: "list.bullet")
     }
 }

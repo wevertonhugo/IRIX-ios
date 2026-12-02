@@ -2,9 +2,11 @@ import SwiftUI
 import UIKit
 import PhotosUI
 import AVKit
+import UserNotifications
 
 @main
 struct IrixApp: App {
+    @UIApplicationDelegateAdaptor(IrixAppDelegate.self) private var appDelegate
     init() {
         IrixLog.installCrashNote()
         let b = Bundle.main
@@ -12,6 +14,24 @@ struct IrixApp: App {
     }
     var body: some Scene {
         WindowGroup { ContentView().preferredColorScheme(.dark) }
+    }
+}
+
+/// avisos: mostra mesmo com o app aberto e, no aviso de story, abre a tela de stories
+final class IrixAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        if let t = info["story"] as? String {
+            await MainActor.run {
+                UserDefaults.standard.set(info["story_id"] as? String ?? "", forKey: "abrir_stories_id")
+                UserDefaults.standard.set(t, forKey: "abrir_stories")
+            }
+        }
     }
 }
 
@@ -45,6 +65,10 @@ struct ContentView: View {
     @State private var guide = ""
     @AppStorage("abrir_teleprompter") private var openPrompterFlag = false
     @AppStorage("abrir_ideias") private var openIdeasFlag = false
+    @AppStorage("abrir_stories") private var openStoriesFlag = ""
+    @State private var showStories = false
+    @State private var storyActivity = ""
+    @State private var storyMoment = ""
     @State private var pendingHome: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
@@ -75,6 +99,11 @@ struct ContentView: View {
                             Button { showNarration = true } label: { tile("Narração", "waveform") }
                             Button { showIdeas = true } label: { tile("Ideias", "lightbulb") }
                             Button { showAgenda = true } label: { tile("Agenda", "calendar") }
+                        }
+                        Button { storyActivity = ""; storyMoment = ""; showStories = true } label: {
+                            Label("Stories do momento (o que estou fazendo agora)", systemImage: "circle.dashed.inset.filled").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
+                                .background(LinearGradient(colors: [Color.purple.opacity(0.55), Color.orange.opacity(0.45)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 14))
+                                .foregroundStyle(.white)
                         }
                         PhotosPicker(selection: $queueItems, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) {
                             Label("Editar vários vídeos (fila)", systemImage: "list.number").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
@@ -141,6 +170,7 @@ struct ContentView: View {
                 guard ph == .active else { return }
                 if openPrompterFlag { openPrompterFlag = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { prompter = PrompterText(text: "") } }
                 if openIdeasFlag { openIdeasFlag = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showIdeas = true } }
+                openStoriesIfAsked()
                 if studio.resumeOnActive && !studio.busy { Task { await studio.resumeInterrupted() } }
                 if studio.sourceURL == nil { pendingHome = Studio.projectWithPendingRender() }
             }
@@ -161,6 +191,8 @@ struct ContentView: View {
             }
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let u = shareURL { ActivitySheet(items: [u]) } }
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
+            .sheet(isPresented: $showStories) { StoriesSheet(studio: studio, initialActivity: storyActivity, initialMomentId: storyMoment) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
+            .onChange(of: openStoriesFlag) { _, _ in openStoriesIfAsked() }
             .sheet(isPresented: $showScript) { ScriptSheet(studio: studio, initialTopic: scriptTopic) { txt in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prompter = PrompterText(text: txt) } } }
             .fullScreenCover(item: $prompter) { pt in TeleprompterView(studio: studio, script: pt.text) }
             .confirmationDialog("Criar o mesmo vídeo em outro formato (vira uma versão nova)", isPresented: $showFormats, titleVisibility: .visible) {
@@ -233,6 +265,14 @@ struct ContentView: View {
             }
             Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3) }
         }
+    }
+
+    private func openStoriesIfAsked() {
+        guard !openStoriesFlag.isEmpty, !studio.busy else { return }
+        storyActivity = openStoriesFlag == "-" ? "" : openStoriesFlag
+        storyMoment = UserDefaults.standard.string(forKey: "abrir_stories_id") ?? ""
+        openStoriesFlag = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showStories = true }
     }
 
     private func tile(_ title: String, _ icon: String) -> some View {

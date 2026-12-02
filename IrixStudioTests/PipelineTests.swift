@@ -635,4 +635,14 @@ final class PipelineTests: XCTestCase {
             XCTAssertNotNil(ctx.createCGImage(out, from: CGRect(x: 0, y: 0, width: 108, height: 192)), f)
         }
     }
+
+    func testStoriesSemIA() {
+        for st in StoryKit.styles.map(\.id) {
+            let l = StoryKit.make(activity: "Treino", detail: "perna", style: st, count: 3, seed: 1)
+            XCTAssertEqual(l.count, 3, st)
+            XCTAssertTrue(l[0].text.lowercased().contains("treino"), st)
+            XCTAssertTrue(l.allSatisfy { $0.text.split(separator: " ").count <= 30 }, st)
+        }
+        XCTAssertEqual(StoryKit.make(activity: "", detail: "", style: "x", count: 9, seed: 0).count, 4)
+    }
 }
