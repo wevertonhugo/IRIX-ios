@@ -27,6 +27,7 @@ struct ContentView: View {
     @State private var prompter: PrompterText?
     @State private var multi: [PhotosPickerItem] = []
     @State private var update: UpdateInfo?
+    @State private var queueItems: [PhotosPickerItem] = []
     @State private var pendingHome: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
@@ -46,12 +47,18 @@ struct ContentView: View {
                         }
                     }
                     if studio.sourceURL == nil {
+                        ProfilePicker(studio: studio)
                         pickButton(title: "Escolher vídeo", primary: true)
                         HStack(spacing: 10) {
                             Button { prompter = PrompterText(text: "") } label: { tile("Gravar", "video.fill") }
                             Button { showScript = true } label: { tile("Roteiro", "text.alignleft") }
                             PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { tile("Juntar vídeos", "square.stack.3d.up") }
                         }
+                        PhotosPicker(selection: $queueItems, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) {
+                            Label("Editar vários vídeos (fila)", systemImage: "list.number").font(.callout.weight(.semibold)).frame(maxWidth: .infinity).padding(12)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        Text("Na fila, cada vídeo é analisado e editado sozinho no perfil escolhido acima, um depois do outro. Deixe o celular carregando; o IRIX avisa quando todos ficarem prontos.").font(.caption2).foregroundStyle(.secondary)
                         Text("Grave o vídeo falando e escolha aqui. O IRIX transcreve, entende a fala, corta regravações e hesitações, encontra o gancho, segue o seu rosto, coloca legendas e trata o áudio.")
                             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         ProjectsList(studio: studio)
@@ -122,6 +129,7 @@ struct ContentView: View {
         }
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
+        .onChange(of: queueItems) { _, items in guard !items.isEmpty else { return }; let its = items; queueItems = []; Task { await studio.processQueue(its) } }
         .onChange(of: multi) { _, items in guard !items.isEmpty else { return }; let its = items; multi = []; Task { await studio.mergeAndLoad(its) } }
     }
 

@@ -104,8 +104,13 @@ final class Studio: ObservableObject {
     @Published var presets: [Preset] = []
     private var autoTask: Task<Void, Never>?
 
+    @Published var activeProfile = Presets.activeProfile
+    /// fila de vídeos: edita um depois do outro
+    @Published var queueTotal = 0
+    @Published var queueDone = 0
+
     init() {
-        if let last = Presets.last() { params = last }
+        if let start = Presets.startParams() { params = start }
         presets = Presets.all()
         refreshProjects()
     }
@@ -150,6 +155,8 @@ final class Studio: ObservableObject {
     /// vídeo gravado, juntado ou escolhido: vira um projeto novo e é analisado
     func loadFile(_ url: URL) async {
         reset()
+        // vídeo novo começa no perfil escolhido (estilo, logo, cores, trilha, efeitos)
+        if !activeProfile.isEmpty, let p = Presets.params(activeProfile) { params = p }
         let id = "p" + String(Int(Date().timeIntervalSince1970)) + "_" + String(UUID().uuidString.prefix(4))
         let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
         let dst = ProjectStore.dir(id).appendingPathComponent("original.\(ext)")
@@ -224,7 +231,36 @@ final class Studio: ObservableObject {
         params.logoPos = "auto"; params.logoScale = 1; params.sfxSkip = []
     }
 
-    func setProgress(_ s: String, _ p: Double) { stage = s; progress = p; BackgroundWork.shared.update(p, s) }
+    func setProgress(_ s: String, _ p: Double) {
+        let q = queueTotal > 0 ? "Vídeo \(queueDone + 1) de \(queueTotal) · " : ""
+        stage = q + s; progress = p; BackgroundWork.shared.update(p, q + s)
+    }
+
+    /// fila: cada vídeo vira um projeto, é analisado e editado no perfil escolhido, um depois do outro
+    func processQueue(_ items: [PhotosPickerItem]) async {
+        guard !items.isEmpty, queueTotal == 0 else { return }
+        BackgroundWork.askNotifications()
+        queueTotal = items.count; queueDone = 0
+        var ok = 0
+        var failed: [Int] = []
+        for (k, it) in items.enumerated() {
+            queueDone = k
+            if k > 0 { closeProject() }
+            guard let m = try? await it.loadTransferable(type: PickedMovie.self) else { failed.append(k + 1); continue }
+            await loadFile(m.url)
+            guard prepared else { failed.append(k + 1); continue }
+            await createVersion(label: activeProfile.isEmpty ? "" : activeProfile)
+            if current != nil && errorMessage == nil { ok += 1 } else { failed.append(k + 1) }
+            saveProject()
+        }
+        queueDone = queueTotal
+        let total = queueTotal
+        queueTotal = 0
+        refreshProjects()
+        let msg = "Fila pronta: \(ok) de \(total) vídeo(s) editado(s)" + (failed.isEmpty ? "." : ". Não deu certo: vídeo(s) \(failed.map(String.init).joined(separator: ", ")).") + " Estão todos em Meus vídeos."
+        chat.append(ChatMessage(fromUser: false, text: msg))
+        BackgroundWork.notify("Fila pronta", msg)
+    }
 
     func prepare() async {
         guard let src = sourceURL else { return }
@@ -238,8 +274,10 @@ final class Studio: ObservableObject {
             let audio = try await AudioAnalysis.load(from: src)
             samples16k = audio.samples
             setProgress("Transcrevendo a fala", 0.05)
-            let words = try await Transcriber.transcribe(audio) { p in Task { @MainActor in self.setProgress("Transcrevendo a fala", 0.05 + 0.55 * p) } }
-            guard !words.isEmpty else { throw IrixError.noSpeech }
+            let heard = try await Transcriber.transcribe(audio) { p in Task { @MainActor in self.setProgress("Transcrevendo a fala", 0.05 + 0.55 * p) } }
+            guard !heard.isEmpty else { throw IrixError.noSpeech }
+            // o que você já corrigiu antes sai certo sozinho
+            let (words, vocabFixes) = Vocabulary.apply(heard)
             let transcript = Transcript(words: words, duration: audio.duration)
             setProgress("Analisando conteúdo e ritmo", 0.62)
             let sem = await Task.detached { Semantic.analyze(transcript) }.value
@@ -265,7 +303,7 @@ final class Studio: ObservableObject {
             burnedText = bt.detected
             tr = transcript; an = finished; vision = vd; hooks = finished.hooks
             let faces = vd.frames.filter { $0.face != nil }.count
-            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do IRIX ficam desligadas (peça \"com legenda\" para forçar)." : "")"
+            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(vocabFixes > 0 ? " Dicionário: \(vocabFixes) correção(ões) suas aplicadas." : "")\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do IRIX ficam desligadas (peça \"com legenda\" para forçar)." : "")"
             prepared = true
             setProgress("Análise concluída", 1)
             saveProject()
@@ -577,7 +615,12 @@ final class Studio: ObservableObject {
         q.brollSkip = cur.brollSkip; q.extraMedia = cur.extraMedia; q.sfxSkip = cur.sfxSkip; q.sfxManual = cur.sfxManual; q.preservePhrases = cur.preservePhrases
         params = q
     }
-    func deletePreset(_ name: String) { Presets.delete(name); presets = Presets.all() }
+    func deletePreset(_ name: String) { Presets.delete(name); presets = Presets.all(); activeProfile = Presets.activeProfile }
+    /// escolhe o perfil dos próximos vídeos ("" = últimas escolhas)
+    func setProfile(_ name: String) {
+        activeProfile = name; Presets.activeProfile = name
+        if sourceURL == nil, let p = Presets.startParams() { params = p }
+    }
 
     func variants(base: EditParams) async {
         for s in ["A", "B", "C"] {
@@ -892,6 +935,7 @@ final class Studio: ObservableObject {
         guard ev.wi >= 0 else { return }
         let new = text.trimmingCharacters(in: .whitespaces)
         screenEdit(new.isEmpty ? "remover legenda \"\(ev.text)\"" : "legenda \"\(ev.text)\" → \"\(new)\"") { $0.captionEdits[String(ev.wi)] = new }
+        if !new.isEmpty { Vocabulary.learn(old: ev.text, new: new) }
         live { $0.setCaption(wi: ev.wi, text: new) }
     }
 
@@ -1008,15 +1052,35 @@ final class Studio: ObservableObject {
         live { $0.removeBrollItem(file: b.file, at: b.outStart) }
     }
 
-    func saveToPhotos() async {
-        guard let url = current?.url else { return }
+    /// identificador na galeria do último vídeo salvo (para abrir direto no Instagram)
+    private var savedAsset: (url: URL, id: String)?
+
+    @discardableResult
+    func saveToPhotos() async -> String? {
+        guard let url = current?.url else { return nil }
+        if savedToPhotos, let s = savedAsset, s.url == url { return s.id }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return }
+        guard status == .authorized || status == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return nil }
+        var newId: String?
         do {
-            try await PHPhotoLibrary.shared().performChanges { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            try await PHPhotoLibrary.shared().performChanges {
+                newId = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)?.placeholderForCreatedAsset?.localIdentifier
+            }
             savedToPhotos = true
+            if let newId { savedAsset = (url, newId) }
+            return newId
         } catch {
             errorMessage = "Não consegui salvar: \(error.localizedDescription)"
+            return nil
         }
+    }
+
+    /// copia o texto do post, salva o vídeo na galeria e abre o Instagram já com ele; devolve false se o Instagram não abriu
+    func postToInstagram(text: String) async -> Bool {
+        UIPasteboard.general.string = text
+        guard let id = await saveToPhotos(),
+              let enc = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let ig = URL(string: "instagram://library?LocalIdentifier=\(enc)") else { return false }
+        return await UIApplication.shared.open(ig)
     }
 }

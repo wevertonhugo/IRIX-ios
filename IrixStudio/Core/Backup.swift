@@ -159,3 +159,34 @@ struct BackupSection: View {
         }
     }
 }
+
+/// dicionário de correções (aprende quando você corrige uma legenda)
+struct VocabularyView: View {
+    @State private var list = Vocabulary.all()
+    @State private var from = ""
+    @State private var to = ""
+    var body: some View {
+        List {
+            Section {
+                TextField("Como o app escreve (ex.: Cassie)", text: $from)
+                TextField("Como deve ficar (ex.: Cassi)", text: $to)
+                Button("Adicionar") { Vocabulary.add(from, to); from = ""; to = ""; list = Vocabulary.all() }
+                    .disabled(from.trimmingCharacters(in: .whitespaces).isEmpty || to.trimmingCharacters(in: .whitespaces).isEmpty)
+            } footer: { Text("Quando você corrige uma palavra na legenda (na tela ou pedindo no chat), ela entra aqui sozinha e já sai certa nos próximos vídeos.") }
+            Section("Correções guardadas (\(list.count))") {
+                if list.isEmpty { Text("Nenhuma ainda.").foregroundStyle(.secondary) }
+                ForEach(list) { e in
+                    HStack {
+                        Text(e.from).foregroundStyle(.secondary)
+                        Image(systemName: "arrow.right").font(.caption)
+                        Text(e.to).fontWeight(.semibold)
+                        Spacer()
+                        if e.hits > 0 { Text("\(e.hits)×").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                .onDelete { idx in for i in idx { Vocabulary.remove(list[i].from) }; list = Vocabulary.all() }
+            }
+        }
+        .navigationTitle("Dicionário")
+    }
+}

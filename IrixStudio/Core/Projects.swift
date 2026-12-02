@@ -17,9 +17,22 @@ extension EditParams {
         return try? JSONDecoder().decode(EditParams.self, from: merged)
     }
 
+    /// logo e trilha ficam na pasta do app; numa instalação nova (ou backup restaurado) o caminho absoluto muda
+    var relocated: EditParams {
+        var p = self
+        func fix(_ path: String?) -> String? {
+            guard let path else { return nil }
+            if FileManager.default.fileExists(atPath: path) { return path }
+            let alt = IrixSettings.mediaDir.appendingPathComponent((path as NSString).lastPathComponent).path
+            return FileManager.default.fileExists(atPath: alt) ? alt : path
+        }
+        p.logoPath = fix(p.logoPath); p.musicPath = fix(p.musicPath)
+        return p
+    }
+
     /// só as escolhas de estilo (tira o que é de um vídeo específico)
     var styleOnly: EditParams {
-        var p = self
+        var p = self.relocated
         p.hookSid = nil; p.hookRange = nil; p.hookRangeText = ""; p.captionEdits = [:]; p.textFixes = [:]; p.dropRanges = []; p.cutGaps = []
         p.forceDrop = []; p.forceKeep = []; p.manualBroll = []; p.brollSkip = []; p.extraMedia = []; p.sfxSkip = []; p.sfxManual = []
         p.preservePhrases = []; p.targetDuration = nil; p.qaGamma = 1; p.captionShift = 0; p.brollSeed = 0
@@ -45,11 +58,23 @@ enum Presets {
         if let d = try? JSONEncoder().encode(list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { try? d.write(to: url) }
     }
     static func delete(_ name: String) {
+        if activeProfile == name { activeProfile = "" }
         if let d = try? JSONEncoder().encode(all().filter { $0.name != name }) { try? d.write(to: url) }
     }
-    static func params(_ name: String) -> EditParams? { all().first { $0.name == name }.flatMap { EditParams.lenient($0.params) } }
+    static func params(_ name: String) -> EditParams? { all().first { $0.name == name }.flatMap { EditParams.lenient($0.params)?.relocated } }
     static func remember(_ p: EditParams) { if let d = try? JSONEncoder().encode(p.styleOnly) { try? d.write(to: lastURL) } }
-    static func last() -> EditParams? { (try? Data(contentsOf: lastURL)).flatMap { EditParams.lenient($0) } }
+    static func last() -> EditParams? { (try? Data(contentsOf: lastURL)).flatMap { EditParams.lenient($0)?.relocated } }
+
+    /// perfil escolhido para os vídeos novos (uma predefinição, ex.: "Gestão" ou "Pessoal"); vazio = últimas escolhas
+    static var activeProfile: String {
+        get { UserDefaults.standard.string(forKey: "perfil_ativo") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "perfil_ativo") }
+    }
+    /// opções com que um vídeo novo começa
+    static func startParams() -> EditParams? {
+        if !activeProfile.isEmpty, let p = params(activeProfile) { return p }
+        return last()
+    }
 }
 
 // MARK: projetos guardados ("Meus vídeos")
@@ -161,8 +186,7 @@ final class BackgroundWork: @unchecked Sendable {
     @MainActor func begin(_ title: String) {
         end(success: true)
         legacy = UIApplication.shared.beginBackgroundTask(withName: "irix") { [weak self] in self?.endLegacy() }
-        if #available(iOS 26.0, *) {
-            let id = "com.weverton.irixstudio.render.\(UUID().uuidString.prefix(8))"
+        if #available(iOS 26.0, *), let id = Self.taskIdentifier() {
             let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: DispatchQueue.main) { [weak self] t in
                 guard let ct = t as? BGContinuedProcessingTask else { t.setTaskCompleted(success: false); return }
                 ct.progress.totalUnitCount = 100
@@ -175,6 +199,21 @@ final class BackgroundWork: @unchecked Sendable {
                 try? BGTaskScheduler.shared.submit(req)
             }
         }
+    }
+
+    /// o iOS só aceita tarefa de segundo plano com identificador que comece pelo identificador do app e caiba num
+    /// padrão liberado no Info.plist. O SideStore troca o identificador do app (acrescenta o seu time, ex.:
+    /// com.weverton.irixstudio.ABC123); o padrão "com.weverton.irixstudio.*" cobre esse caso. Se nada casar, a tarefa
+    /// não é registrada (registrar fora da lista fecha o app) e fica valendo o tempo extra comum + a retomada.
+    static func taskIdentifier() -> String? {
+        guard let bundle = Bundle.main.bundleIdentifier,
+              let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] else { return nil }
+        let id = bundle + ".render." + String(UUID().uuidString.prefix(8))
+        for pattern in allowed {
+            if pattern == id { return id }
+            if pattern.hasSuffix(".*"), id.hasPrefix(String(pattern.dropLast(1))) { return id }
+        }
+        return nil
     }
 
     @MainActor func update(_ p: Double, _ s: String) {

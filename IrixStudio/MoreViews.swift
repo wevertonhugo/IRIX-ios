@@ -38,6 +38,32 @@ struct ProjectsList: View {
     }
 }
 
+/// perfil dos próximos vídeos (um kit por Instagram: estilo, logo, cores, legenda, trilha e efeitos)
+struct ProfilePicker: View {
+    @ObservedObject var studio: Studio
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Perfil dos próximos vídeos").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip("Últimas escolhas", "")
+                    ForEach(studio.presets) { pr in chip(pr.name, pr.name) }
+                }
+            }
+            if studio.presets.isEmpty {
+                Text("Crie um perfil para cada Instagram: abra um vídeo, ajuste estilo, logo, cores, legenda, trilha e efeitos, e em Predefinições toque em Salvar atuais (ex.: \"Gestão\" e \"Pessoal\"). Depois é só escolher aqui antes de abrir o vídeo.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private func chip(_ title: String, _ key: String) -> some View {
+        Button { studio.setProfile(key) } label: {
+            Label(title, systemImage: studio.activeProfile == key ? "checkmark.circle.fill" : "circle")
+                .font(.callout.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
+                .background(studio.activeProfile == key ? irixAccent : Color.white.opacity(0.1), in: Capsule())
+        }.buttonStyle(.plain)
+    }
+}
+
 /// predefinições: aplicar, salvar as opções atuais, apagar
 struct PresetsBar: View {
     @ObservedObject var studio: Studio
@@ -60,11 +86,12 @@ struct PresetsBar: View {
                 }
             }
             Text(studio.presets.isEmpty ? "Ajuste as opções e toque em Salvar atuais para criar uma predefinição (ex.: \"Reels pessoal\", \"Reels gestão\"). As últimas escolhas já ficam lembradas." :
-                    "Toque para aplicar. Segure para apagar. As últimas escolhas ficam lembradas quando você abre o app.").font(.caption2).foregroundStyle(.secondary)
+                    "Toque para aplicar neste vídeo. Segure para apagar. Perfil dos vídeos novos: \(studio.activeProfile.isEmpty ? "últimas escolhas" : studio.activeProfile) (troque na tela inicial).").font(.caption2).foregroundStyle(.secondary)
         }
         .alert("Nome da predefinição", isPresented: $naming) {
             TextField("Ex.: Reels pessoal", text: $name)
             Button("Salvar") { studio.savePreset(name); applied = name.trimmingCharacters(in: .whitespaces) }
+            Button("Salvar e usar como perfil") { studio.savePreset(name); applied = name.trimmingCharacters(in: .whitespaces); studio.setProfile(applied) }
             Button("Cancelar", role: .cancel) {}
         } message: { Text("Guarda estilo, legendas, cortes, cor, áudio, B-roll, logo, trilha e efeitos.") }
     }
@@ -77,10 +104,23 @@ struct PostTextSheet: View {
     @State private var text = ""
     @State private var loading = false
     @State private var copied = false
+    @State private var shareVideo = false
+    @State private var igMsg = ""
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
                 if loading { ProgressView("Escrevendo…").padding() }
+                Button {
+                    Task {
+                        let ok = await studio.postToInstagram(text: text)
+                        copied = true
+                        if ok { igMsg = "Texto copiado. No Instagram, escolha Reels e cole o texto na legenda." }
+                        else { igMsg = "Não consegui abrir o Instagram direto. Texto copiado: escolha o Instagram na lista para enviar o vídeo."; shareVideo = true }
+                    }
+                } label: { Label("Postar no Instagram", systemImage: "paperplane.fill").frame(maxWidth: .infinity).padding(10)
+                    .background(LinearGradient(colors: [.purple, .pink, .orange], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white) }
+                    .disabled(loading || text.isEmpty)
+                if !igMsg.isEmpty { Text(igMsg).font(.caption).foregroundStyle(.secondary) }
                 TextEditor(text: $text).font(.callout).scrollContentBackground(.hidden).padding(8)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 HStack {
@@ -98,9 +138,17 @@ struct PostTextSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
             .task { if text.isEmpty { await make(ai: studio.settings.llm != nil) } }
+            .sheet(isPresented: $shareVideo) { if let u = studio.current?.url { ActivitySheet(items: [u]) } }
         }
     }
     private func make(ai: Bool) async { loading = true; copied = false; text = await studio.postText(useAI: ai); loading = false }
+}
+
+/// folha de compartilhar do iPhone (para mandar o vídeo ao Instagram quando não dá para abrir direto)
+struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 /// opções para trocar um B-roll

@@ -321,6 +321,37 @@ final class PipelineTests: XCTestCase {
         } else { print("ATUALIZACAO sem rede no simulador") }
     }
 
+    /// dicionário aprende com a correção e aplica nos próximos vídeos; perfil vira o ponto de partida; tarefa de segundo plano
+    func testVocabularyProfilesBackground() {
+        let saved = Vocabulary.all()
+        defer { Vocabulary.save(saved) }
+        Vocabulary.save([])
+        XCTAssertEqual(Vocabulary.learn(old: "o convênio Cassie cobre", new: "o convênio Cassi cobre").first?.to, "Cassi")
+        XCTAssertEqual(Vocabulary.learn(old: "injeção de anti vegf hoje", new: "injeção de anti-VEGF hoje").first?.from, "anti vegf")
+        XCTAssertTrue(Vocabulary.learn(old: "então vamos", new: "Então vamos").isEmpty, "maiúscula de começo de frase não é vocabulário")
+        XCTAssertTrue(Vocabulary.learn(old: "uma frase inteira que eu escrevi", new: "outra coisa completamente diferente aqui agora").isEmpty)
+        XCTAssertEqual(Vocabulary.learn(old: "no cbv", new: "no CBV").first?.to, "CBV")
+        let w = [Word(text: "A", start: 0, end: 0.2), Word(text: "Cassie", start: 0.2, end: 0.6), Word(text: "e", start: 0.6, end: 0.7),
+                 Word(text: "anti", start: 0.7, end: 0.9), Word(text: "vegf.", start: 0.9, end: 1.3), Word(text: "cbv", start: 1.3, end: 1.6)]
+        let (out, n) = Vocabulary.apply(w)
+        XCTAssertEqual(n, 3)
+        XCTAssertEqual(out.map(\.text), ["A", "Cassi", "e", "anti-VEGF.", "CBV"])
+        XCTAssertEqual(out[3].start, 0.7, accuracy: 0.001); XCTAssertEqual(out[3].end, 1.3, accuracy: 0.001)
+        // perfil
+        let oldActive = Presets.activeProfile
+        defer { Presets.activeProfile = oldActive; Presets.delete("Teste perfil") }
+        var p = EditParams(); p.style = "B"
+        Presets.save("Teste perfil", p)
+        Presets.activeProfile = "Teste perfil"
+        XCTAssertEqual(Presets.startParams()?.style, "B")
+        Presets.delete("Teste perfil")
+        XCTAssertEqual(Presets.activeProfile, "")
+        // identificador da tarefa de segundo plano casa com o app
+        let id = BackgroundWork.taskIdentifier()
+        print("BGTASK id=\(id ?? "nil") bundle=\(Bundle.main.bundleIdentifier ?? "-")")
+        XCTAssertNotNil(id)
+    }
+
     func testTopoViral() async throws {
         // palavras que viram imagem
         let tr0 = transcript()

@@ -336,6 +336,9 @@ struct SettingsView: View {
                     Text("Chaves grátis: coverr.co/developers e developers.giphy.com. Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels, Coverr, NASA, GIPHY) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
                 BackupSection(onRestore: onRestore)
+                Section("Legendas") {
+                    NavigationLink { VocabularyView() } label: { Label("Dicionário de correções (\(Vocabulary.all().count))", systemImage: "character.book.closed") }
+                }
                 Section("Revisor") {
                     Toggle("Revisão completa (re-transcreve o vídeo final e corrige sozinho)", isOn: $s.qaAuto)
                 }

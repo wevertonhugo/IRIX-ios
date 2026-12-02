@@ -57,6 +57,7 @@ enum Chat {
         for m in groups(#"(troc|troq|substitu|corrij|mud|alter)\w*[^"“”']{0,30}"# + Q + #"\s*(por|para|pra)\s*"# + Q, raw, ci: true) {
             guard let old = m[2], let new = m[4] else { continue }
             used.formUnion([old, new])
+            Vocabulary.learn(old: old, new: new)
             var hits = 0
             if let tl {
                 for ev in tl.captions where ev.wi >= 0 && ev.text.lowercased().contains(old.lowercased()) {
