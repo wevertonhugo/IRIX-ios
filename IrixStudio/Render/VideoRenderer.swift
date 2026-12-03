@@ -10,6 +10,7 @@ final class FrameRenderer {
     let outStarts: [Double]
     let orientation: CGImagePropertyOrientation
     let captions: CaptionRenderer
+    let cards: CardRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
     let brollOrientation: [Int: CGImagePropertyOrientation]
@@ -33,10 +34,12 @@ final class FrameRenderer {
                 } else { spans.append((b.outStart, b.outEnd, p)) }
             }
         }
+        for c in tl.cards ?? [] where c.push > 0.005 { spans.append((c.start, c.end, c.push)) }
         pushSpans = spans.filter { $0.push > 0 }
         self.outStarts = tl.clipOutStarts()
         self.orientation = orientation
         self.captions = CaptionRenderer(tl)
+        self.cards = CardRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         if let bg = tl.bg, bg.hasPrefix("image:") {
@@ -380,6 +383,7 @@ final class FrameRenderer {
             let bar = CIImage(color: CIColor(color: c)).cropped(to: CGRect(x: 0, y: H - bh, width: W * CGFloat(max(0, min(1, t / tl.duration))), height: bh))
             img = bar.composited(over: track.composited(over: img))
         }
+        if let cv = cards.overlay(at: t) { img = cv.composited(over: img) }
         if let ov = captions.overlay(at: t) { img = ov.composited(over: img) }
         return img.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }

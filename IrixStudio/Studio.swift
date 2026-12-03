@@ -454,7 +454,27 @@ final class Studio: ObservableObject {
                 }
                 tl.title = t
             }
+            if p.cards {
+                setProgress("\(vid): Criando os cartões animados", 0.07)
+                let cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, log: &notes)
+                if !cards.isEmpty {
+                    // o cartão manda no topo: imagens automáticas que cruzam com ele saem
+                    tl.broll.removeAll { b in !b.manual && b.react == nil && cards.contains { b.outStart < $0.end + 0.2 && $0.start < b.outEnd + 0.2 } }
+                    tl.cards = cards
+                    tl.cardColor = p.cardColor
+                    MotionCards.applyPush(&tl, vision: vision)
+                    notes.append("Cartões animados: " + cards.map { "\($0.kind) \"\($0.title.isEmpty ? $0.items.joined(separator: ", ") : $0.title)\"" }.joined(separator: "; "))
+                }
+            }
             tl.sfx = SFXPlanner.plan(tr, an, plan, tl)
+            if p.sfx != "off", let cs = tl.cards {
+                for c in cs {
+                    let kind = c.kind == "comando" ? "typing" : c.kind == "numero" && c.title.range(of: #"R\$|REAIS|MIL"#, options: .regularExpression) != nil ? "cash" : "swoosh"
+                    tl.sfx.removeAll { abs($0.t - c.start) < 0.45 }
+                    tl.sfx.append(SfxEvent(t: (max(0, c.start - 0.04) * 1000).rounded() / 1000, kind: kind, gainDb: ((p.sfxLevelDb + (SFXPlanner.baseGain[kind] ?? -6)) * 10).rounded() / 10, reason: "cartão animado"))
+                }
+                tl.sfx.sort { $0.t < $1.t }
+            }
             if !p.sfxSkip.isEmpty {
                 let tl0 = tl
                 tl.sfx = tl.sfx.filter { e in guard let st = tl0.outToSrc(e.t) else { return true }; return p.sfxSkip.allSatisfy { abs(st - $0) > 0.35 } }

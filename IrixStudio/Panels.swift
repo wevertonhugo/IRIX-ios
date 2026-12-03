@@ -272,6 +272,13 @@ struct ExtrasOptions: View {
             }
             Divider()
             Toggle("Barra de progresso no topo", isOn: $studio.params.progressBar)
+            Toggle("Cartões animados no topo (estilo motion)", isOn: $studio.params.cards)
+            if studio.params.cards {
+                Picker("Cor dos cartões", selection: $studio.params.cardColor) {
+                    Text("Laranja").tag("#FF7A1A"); Text("Amarelo").tag("#FFD500"); Text("Verde").tag("#2EE59D"); Text("Azul").tag("#3DA5FF"); Text("Rosa").tag("#FF4FA3"); Text("Branco").tag("#FFFFFF")
+                }
+                Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
+            }
             Toggle("Figurinhas animadas (✅ ❌ 📌 💡 ⚠️) quando você fala", isOn: $studio.params.stickers)
             Picker("Transições entre frases", selection: $studio.params.transitions) {
                 Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch")

@@ -201,6 +201,8 @@ enum Chat {
         if has(t, "(musica|trilha) mais alta", #"aument\w* (a )?(musica|trilha)"#) { p.musicLevelDb = min(-12, p.musicLevelDb + 4); ch.append(String(format: "trilha em %.0f dB", p.musicLevelDb)) }
         if has(t, "(musica|trilha) mais baixa", #"(abaix|diminu)\w* (a )?(musica|trilha)"#) { p.musicLevelDb = max(-36, p.musicLevelDb - 4); ch.append(String(format: "trilha em %.0f dB", p.musicLevelDb)) }
 
+        if has(t, "sem cart(oes|ao)", #"(tir|remov)\w* (os )?cart(oes|ao)"#) { p.cards = false; ch.append("sem cartões animados") }
+        else if has(t, "cart(oes|ao) animad", "com cart(oes|ao)", "estilo motion", "motion design") { p.cards = true; ch.append("cartões animados no topo") }
         if has(t, "sem efeitos? sonoros?", "sem whoosh") { p.sfx = "off"; ch.append("sem efeitos sonoros") }
         else if has(t, "com efeitos? sonoros?", #"adicion\w* efeitos? sonoros?"#) { p.sfx = "on"; ch.append("com efeitos sonoros sutis") }
 

@@ -172,6 +172,8 @@ struct EditParams: Codable {
     var progressBar = false                 // barra fina no topo mostrando quanto falta
     var retouch = 0.0                       // retoque da pele no rosto (0 a 1)
     var faceLight = false                   // luz suave no rosto
+    var cards = false                       // cartões animados no topo (estilo motion), criados pela fala
+    var cardColor = "#FF7A1A"
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
     var transitions = "off"                 // off | auto | flash | zoom | glitch
     var reactPath: String? = nil            // vídeo ou foto que você comenta (reagir)
@@ -382,6 +384,8 @@ struct Timeline: Codable {
     var retouch: Double? = nil              // retoque da pele (0 a 1)
     var faceLight: Bool? = nil              // luz no rosto
     var stickers: [StickerEvent]? = nil     // figurinhas animadas
+    var cards: [MotionCard]? = nil          // cartões animados no topo
+    var cardColor: String? = nil
     var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho
     var broll: [BrollItem] = []
     var logo: LogoPlacement? = nil

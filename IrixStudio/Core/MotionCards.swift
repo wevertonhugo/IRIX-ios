@@ -1,0 +1,453 @@
+import Foundation
+import UIKit
+import CoreImage
+
+// MARK: cartões animados no topo (estilo "motion"), criados a partir da fala
+
+struct MotionCard: Codable, Equatable {
+    var kind: String            // titulo | numero | lista | comando | icone
+    var start: Double           // tempo no vídeo final
+    var end: Double
+    var title: String = ""      // texto principal (no "numero", é o valor grande)
+    var highlight: String = ""  // palavra(s) do título na cor de destaque
+    var sub: String = ""        // linha de baixo
+    var top: String = ""        // linha pequena de cima (numero)
+    var tag: String = ""        // etiqueta (HOJE, ANTES, DICA…)
+    var items: [String] = []    // lista
+    var icon: String = ""       // símbolo do iPhone (SF Symbol)
+    var push: Double = 0.16     // quanto o vídeo desce (fração da altura)
+}
+
+enum MotionCards {
+    static let band = 0.33          // altura do cartão (fração da altura do vídeo)
+    static let topMargin = 0.032
+    static let defaultColor = "#FF7A1A"
+
+    /// ícones que a IA pode escolher (nome em português → SF Symbol)
+    static let icons: [String: String] = [
+        "dinheiro": "dollarsign.circle.fill", "tempo": "clock.fill", "saude": "heart.fill", "coracao": "heart.fill", "olho": "eye.fill",
+        "alerta": "exclamationmark.triangle.fill", "ideia": "lightbulb.fill", "ia": "cpu.fill", "certo": "checkmark.seal.fill", "errado": "xmark.octagon.fill",
+        "grafico": "chart.line.uptrend.xyaxis", "pessoas": "person.2.fill", "pessoa": "person.fill", "treino": "dumbbell.fill", "comida": "fork.knife",
+        "celular": "iphone", "video": "video.fill", "camera": "camera.fill", "som": "waveform", "estrela": "star.fill", "calendario": "calendar",
+        "seguranca": "shield.fill", "hospital": "cross.case.fill", "seringa": "syringe.fill", "remedio": "pills.fill", "livro": "book.fill",
+        "alvo": "target", "fogo": "flame.fill", "foguete": "paperplane.fill", "edicao": "scissors", "animacao": "sparkles", "musica": "music.note",
+        "pergunta": "questionmark.circle.fill", "casa": "house.fill", "trabalho": "briefcase.fill", "estudo": "graduationcap.fill", "beleza": "wand.and.stars",
+        "agua": "drop.fill", "sono": "moon.fill", "ranking": "trophy.fill", "lista": "list.bullet", "mensagem": "bubble.left.fill", "lupa": "magnifyingglass",
+    ]
+    static func symbol(_ key: String) -> String {
+        let k = TextUtil.stripAccents(key.lowercased().trimmingCharacters(in: .whitespaces))
+        if let s = icons[k] { return s }
+        if UIImage(systemName: key) != nil { return key }
+        return "sparkles"
+    }
+    static func iconFor(_ text: String) -> String {
+        let t = TextUtil.stripAccents(text.lowercased())
+        let rules: [(String, String)] = [(#"r\$|reais|dinheiro|lucro|custo|grana|pagar|preco"#, "dinheiro"), (#"minuto|hora|tempo|rapido|dias?\b"#, "tempo"),
+                                         (#"\bia\b|inteligencia|chatgpt|claude|gemini|sistema"#, "ia"), (#"treino|academia|musculo"#, "treino"),
+                                         (#"olho|visao|enxerg"#, "olho"), (#"saude|paciente|hospital|cirurgia"#, "hospital"), (#"erro|cuidado|atencao|perigo"#, "alerta"),
+                                         (#"dica|ideia|segredo|truque"#, "ideia"), (#"video|edicao|editar|reels"#, "edicao"), (#"pessoas|clientes|equipe|time\b"#, "pessoas")]
+        for (re, k) in rules where t.range(of: re, options: .regularExpression) != nil { return icons[k]! }
+        return "sparkles"
+    }
+
+    // MARK: planejamento
+
+    /// escolhe os momentos e o conteúdo dos cartões (IA grátis; sem IA, regras simples)
+    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, log: inout [String]) async -> [MotionCard] {
+        let sents = an.sentences.sorted { $0.start < $1.start }.filter { tl.mapTime($0.start + 0.05) != nil }
+        guard sents.count >= 2 else { return [] }
+        var raw: [(Int, MotionCard)] = []
+        if let llm {
+            do { raw = try await askAI(llm, sents, duration: tl.duration) }
+            catch { log.append("Cartões: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
+        }
+        if raw.isEmpty { raw = rules(sents) }
+        return place(raw, sents, tl)
+    }
+
+    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double) async throws -> [(Int, MotionCard)] {
+        let want = max(2, min(7, Int((duration / 11).rounded())))
+        let list = sents.enumerated().map { "\($0.offset): \($0.element.text)" }.joined(separator: "\n")
+        let sys = """
+        Você é editor de vídeos curtos (Reels) e cria cartões animados que aparecem no topo da tela enquanto a pessoa fala, como num vídeo de motion design.
+        Escolha \(want) frases (pelos números) que ganham mais com um cartão visual e, para cada uma, crie o cartão. Tipos:
+        - "titulo": título curto de impacto (até 4 palavras) com uma palavra de destaque; "texto" opcional (até 5 palavras).
+        - "numero": quando a frase tem número, valor ou quantidade. "titulo" = o valor grande como foi dito (ex.: "MILHARES", "R$ 500", "80%"), "acima" = 1 a 3 palavras antes do valor, "texto" = 1 a 3 palavras depois.
+        - "lista": quando a frase enumera coisas. "itens" = 2 a 4 itens de 1 a 3 palavras; "titulo" opcional curto.
+        - "comando": quando a pessoa pede algo a uma IA ou a um sistema. "titulo" = o pedido como frase curta (até 7 palavras), escrito como se fosse digitado.
+        - "icone": ideia simples que um ícone representa bem. "titulo" até 3 palavras.
+        Use só o que a pessoa disse: não invente números, nomes nem promessas. Varie os tipos. "etiqueta" opcional de 1 palavra em maiúsculas (HOJE, ANTES, DEPOIS, DICA, ERRO, PASSO 1…).
+        "icone" = uma destas chaves: \(icons.keys.sorted().joined(separator: ", ")).
+        Responda {"cartoes":[{"frase":0,"tipo":"titulo","etiqueta":"","titulo":"","destaque":"","texto":"","acima":"","itens":[],"icone":""}]}
+        """
+        let out = try await llm.completeJSON(system: sys, user: "Frases do vídeo:\n" + list)
+        let arr = (out["cartoes"] as? [[String: Any]]) ?? []
+        var res: [(Int, MotionCard)] = []
+        for d in arr {
+            let idx = (d["frase"] as? Int) ?? Int("\(d["frase"] ?? "")") ?? -1
+            guard idx >= 0, idx < sents.count else { continue }
+            func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            var kind = s("tipo").lowercased()
+            if !["titulo", "numero", "lista", "comando", "icone"].contains(kind) { kind = "titulo" }
+            var c = MotionCard(kind: kind, start: 0, end: 0)
+            c.title = s("titulo"); c.highlight = s("destaque"); c.sub = s("texto"); c.top = s("acima"); c.tag = s("etiqueta").uppercased()
+            c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 }
+            c.icon = s("icone").isEmpty ? iconFor(sents[idx].text + " " + c.title) : symbol(s("icone"))
+            if kind == "lista" && c.items.count < 2 { c.kind = "titulo" }
+            if c.title.isEmpty && c.kind != "lista" { continue }
+            res.append((idx, c))
+        }
+        return res
+    }
+
+    static let stop: Set<String> = ["a", "o", "as", "os", "um", "uma", "de", "da", "do", "das", "dos", "e", "é", "que", "com", "em", "no", "na", "nos", "nas", "pra", "para",
+                                    "por", "se", "eu", "você", "voce", "ele", "ela", "isso", "esse", "essa", "isto", "aqui", "lá", "mais", "muito", "tem", "ter", "vai", "vou",
+                                    "então", "entao", "mas", "também", "tambem", "só", "so", "já", "ja", "me", "te", "seu", "sua", "meu", "minha", "como", "quando", "porque", "ao", "à"]
+
+    /// sem IA: números viram cartão de número; a frase mais forte vira título
+    static func rules(_ sents: [Sentence]) -> [(Int, MotionCard)] {
+        var out: [(Int, MotionCard)] = []
+        for (i, s) in sents.enumerated() {
+            if let r = s.text.range(of: #"(R\$\s?)?\d+([.,]\d+)?\s?(%|mil|milhões|milhoes|reais|minutos|horas|dias|vezes|kg)?"#, options: .regularExpression) {
+                let value = String(s.text[r]).trimmingCharacters(in: .whitespaces).uppercased()
+                guard value.count >= 1 else { continue }
+                let before = s.text[..<r.lowerBound].split(separator: " ").suffix(2).joined(separator: " ")
+                var c = MotionCard(kind: "numero", start: 0, end: 0, title: value)
+                c.top = before.lowercased(); c.icon = iconFor(s.text)
+                out.append((i, c))
+            }
+        }
+        let byScore = sents.enumerated().sorted { $0.element.score > $1.element.score }
+        for (i, s) in byScore.prefix(4) where !out.contains(where: { $0.0 == i }) {
+            let words = s.text.split(separator: " ").map { String($0).trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty && !stop.contains($0.lowercased()) }
+            guard words.count >= 1 else { continue }
+            let title = words.prefix(3).joined(separator: " ")
+            var c = MotionCard(kind: s.text.contains("?") ? "icone" : "titulo", start: 0, end: 0, title: title)
+            c.highlight = words.prefix(3).max { $0.count < $1.count } ?? ""
+            c.icon = s.text.contains("?") ? icons["pergunta"]! : iconFor(s.text)
+            out.append((i, c))
+        }
+        return out
+    }
+
+    /// tempos no vídeo final, sem encostar no título do gancho nem na tela final, um cartão por vez
+    static func place(_ raw: [(Int, MotionCard)], _ sents: [Sentence], _ tl: Timeline) -> [MotionCard] {
+        var out: [MotionCard] = []
+        let busy: [(Double, Double)] = [tl.title.map { ($0.start, $0.end) }, tl.cta.map { ($0.start, $0.end) }].compactMap { $0 }
+        for (i, c0) in raw.sorted(by: { sents[$0.0].start < sents[$1.0].start }) {
+            let s = sents[i]
+            guard let a0 = tl.mapTime(s.start + 0.02) else { continue }
+            let a = max(0.15, a0)
+            var e = (tl.mapTime(s.end - 0.02) ?? a + 3) + 0.5
+            let want = c0.kind == "lista" ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "comando" ? 3.6 : 3.0
+            e = min(max(e, a + want), a + 6, tl.duration - 0.2)
+            guard e - a >= 1.8 else { continue }
+            if busy.contains(where: { a < $0.1 + 0.3 && $0.0 < e + 0.3 }) { continue }
+            if let last = out.last {
+                if a < last.end + 0.8 { continue }
+                if a - last.start < 4 { continue }
+            }
+            var c = c0; c.start = (a * 1000).rounded() / 1000; c.end = (e * 1000).rounded() / 1000
+            out.append(c)
+        }
+        return out
+    }
+
+    /// quanto o vídeo desce para o rosto ficar abaixo do cartão
+    static func applyPush(_ tl: inout Timeline, vision: VisionData?) {
+        guard var cards = tl.cards else { return }
+        let starts = tl.clipOutStarts()
+        for k in cards.indices {
+            var tops: [Double] = []
+            if let vision {
+                for (c, o) in zip(tl.clips, starts) {
+                    let a = max(cards[k].start, o), e = min(cards[k].end, o + c.duration)
+                    guard a < e else { continue }
+                    let z = max(c.zoomStart, c.zoomEnd)
+                    for f in vision.window(c.srcIn + (a - o), c.srcIn + (e - o)) {
+                        if let face = f.face { let (t0, t1) = TimelineBuilder.faceOutBox(tl, c, face, z: z); tops.append(t0 - 0.3 * (t1 - t0)) }
+                    }
+                }
+            }
+            let head = tops.isEmpty ? 0.2 : tops.min()!
+            let need = topMargin + band + 0.015 - head
+            cards[k].push = max(0, min(0.4, need))
+        }
+        tl.cards = cards
+    }
+}
+
+// MARK: desenho (pré-montado uma vez; a cada quadro só move, aumenta e esmaece)
+
+final class CardRenderer {
+    struct Layer { var img: CIImage; var appear: Double; var anim: String; var reveal: CGFloat = 0; var dur: Double = 0.3 }
+    struct Built { var card: MotionCard; var panel: CIImage; var layers: [Layer]; var origin: CGPoint }
+    private var built: [Built] = []
+    let W: CGFloat, H: CGFloat
+    let accent: UIColor
+
+    init(_ tl: Timeline) {
+        W = CGFloat(tl.width); H = CGFloat(tl.height)
+        accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
+        for c in tl.cards ?? [] { if let b = build(c) { built.append(b) } }
+    }
+
+    var isEmpty: Bool { built.isEmpty }
+
+    static func ease(_ x: Double) -> Double { let v = max(0, min(1, x)); return 1 - pow(1 - v, 3) }
+    static func alpha(_ img: CIImage, _ a: Double) -> CIImage {
+        a >= 0.999 ? img : img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(max(0, a)))])
+    }
+
+    func overlay(at t: Double) -> CIImage? {
+        guard let b = built.first(where: { t >= $0.card.start && t < $0.card.end }) else { return nil }
+        let u = t - b.card.start, left = b.card.end - t
+        let inE = Self.ease(u / 0.32), outE = min(1, left / 0.25)
+        let total = inE * outE
+        var img = Self.alpha(b.panel, total)
+        for l in b.layers {
+            let e = Self.ease((u - l.appear) / l.dur)
+            guard e > 0.001 else { continue }
+            var li = l.img
+            let ex = li.extent
+            switch l.anim {
+            case "pop":
+                let s = 0.82 + 0.18 * e + 0.05 * sin(.pi * e)
+                li = li.transformed(by: CGAffineTransform(translationX: -ex.midX, y: -ex.midY).concatenating(CGAffineTransform(scaleX: s, y: s)).concatenating(CGAffineTransform(translationX: ex.midX, y: ex.midY)))
+            case "grow":
+                li = li.cropped(to: CGRect(x: ex.minX, y: ex.minY, width: ex.width * e, height: ex.height))
+            case "type":
+                let r = max(0, min(1, (u - l.appear) / max(0.2, l.dur)))
+                li = li.cropped(to: CGRect(x: ex.minX, y: ex.minY, width: r >= 1 ? ex.width : max(1, l.reveal * r), height: ex.height))
+            case "slide":
+                li = li.transformed(by: CGAffineTransform(translationX: -CGFloat(1 - e) * 40, y: 0))
+            default:   // sobe e aparece
+                li = li.transformed(by: CGAffineTransform(translationX: 0, y: -CGFloat(1 - e) * 26))
+            }
+            img = Self.alpha(li, (l.anim == "type" ? 1 : e) * total).composited(over: img)
+        }
+        let dy = CGFloat(1 - inE) * H * 0.025
+        return img.transformed(by: CGAffineTransform(translationX: b.origin.x, y: b.origin.y + dy))
+    }
+
+    // MARK: montagem
+
+    private func font(_ size: CGFloat, _ w: UIFont.Weight = .heavy) -> UIFont { UIFont.systemFont(ofSize: size, weight: w) }
+    private func anton(_ size: CGFloat) -> UIFont { CaptionRenderer.uiFont("Anton", size: size) }
+
+    /// desenha num retângulo do cartão (coordenadas de cima para baixo) e devolve a camada já no lugar (coordenadas do Core Image)
+    private func layer(_ r: CGRect, ph: CGFloat, _ draw: (CGContext, CGSize) -> Void) -> CIImage? {
+        guard r.width >= 1, r.height >= 1 else { return nil }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+        let ui = UIGraphicsImageRenderer(size: r.size, format: fmt).image { ctx in draw(ctx.cgContext, r.size) }
+        guard let cg = ui.cgImage else { return nil }
+        return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: r.minX, y: ph - r.maxY))
+    }
+
+    private func attributed(_ text: String, highlight: String, font f: UIFont, color: UIColor = .white, align: NSTextAlignment = .left) -> NSAttributedString {
+        let para = NSMutableParagraphStyle(); para.alignment = align; para.lineHeightMultiple = 0.92
+        let s = NSMutableAttributedString(string: text, attributes: [.font: f, .foregroundColor: color, .paragraphStyle: para, .kern: f.pointSize * 0.01])
+        let h = highlight.trimmingCharacters(in: .whitespaces)
+        if !h.isEmpty, let r = text.range(of: h, options: [.caseInsensitive, .diacriticInsensitive]) {
+            s.addAttribute(.foregroundColor, value: accent, range: NSRange(r, in: text))
+        }
+        return s
+    }
+
+    /// maior fonte em que o texto cabe na largura e no número de linhas
+    private func fit(_ text: String, highlight: String = "", width: CGFloat, maxSize: CGFloat, lines: Int, make: (CGFloat) -> UIFont, align: NSTextAlignment = .left) -> (NSAttributedString, CGSize) {
+        var size = maxSize
+        while true {
+            let a = attributed(text, highlight: highlight, font: make(size), align: align)
+            let r = a.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            let words = text.split(separator: " ")
+            let longest = words.map { (String($0) as NSString).size(withAttributes: [.font: make(size)]).width }.max() ?? 0
+            if (r.height <= make(size).lineHeight * CGFloat(lines) * 1.02 && longest <= width) || size < 14 { return (a, CGSize(width: min(width, ceil(r.width)), height: ceil(r.height))) }
+            size *= 0.92
+        }
+    }
+
+    private func symbolImage(_ name: String, size: CGFloat, color: UIColor) -> UIImage? {
+        let cfg = UIImage.SymbolConfiguration(pointSize: size, weight: .bold)
+        return (UIImage(systemName: name, withConfiguration: cfg) ?? UIImage(systemName: "sparkles", withConfiguration: cfg))?.withTintColor(color, renderingMode: .alwaysOriginal)
+    }
+
+    private func build(_ c: MotionCard) -> Built? {
+        let pw = (W * 0.92).rounded(), ph = (H * CGFloat(MotionCards.band)).rounded()
+        let pad = pw * 0.06
+        let origin = CGPoint(x: (W - pw) / 2, y: H - H * CGFloat(MotionCards.topMargin) - ph)
+        let acc = accent
+        // fundo do cartão: escuro com brilho na cor de destaque
+        guard let panel = layer(CGRect(x: 0, y: 0, width: pw, height: ph), ph: ph, { g, s in
+            let rect = CGRect(origin: .zero, size: s).insetBy(dx: 2, dy: 2)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: s.height * 0.09)
+            g.saveGState(); path.addClip()
+            let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(red: 0.13, green: 0.09, blue: 0.07, alpha: 0.97).cgColor, UIColor(red: 0.04, green: 0.035, blue: 0.035, alpha: 0.97).cgColor] as CFArray, locations: [0, 1])!
+            g.drawLinearGradient(bg, start: .zero, end: CGPoint(x: 0, y: s.height), options: [])
+            let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [acc.withAlphaComponent(0.28).cgColor, acc.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
+            g.drawRadialGradient(glow, startCenter: CGPoint(x: s.width * 0.88, y: s.height * 0.1), startRadius: 0, endCenter: CGPoint(x: s.width * 0.88, y: s.height * 0.1), endRadius: s.width * 0.55, options: [])
+            // grade sutil (fundo "tecnológico")
+            g.setStrokeColor(UIColor.white.withAlphaComponent(0.035).cgColor); g.setLineWidth(1)
+            var x: CGFloat = 0; while x < s.width { g.move(to: CGPoint(x: x, y: 0)); g.addLine(to: CGPoint(x: x, y: s.height)); x += s.width / 14 }
+            var y: CGFloat = 0; while y < s.height { g.move(to: CGPoint(x: 0, y: y)); g.addLine(to: CGPoint(x: s.width, y: y)); y += s.width / 14 }
+            g.strokePath()
+            g.restoreGState()
+            g.setStrokeColor(acc.withAlphaComponent(0.45).cgColor); g.setLineWidth(2.5)
+            g.addPath(path.cgPath); g.strokePath()
+        }) else { return nil }
+
+        var layers: [CardRenderer.Layer] = []
+        func add(_ img: CIImage?, _ appear: Double, _ anim: String, reveal: CGFloat = 0, dur: Double = 0.3) {
+            if let img { layers.append(.init(img: img, appear: appear, anim: anim, reveal: reveal, dur: dur)) }
+        }
+        var y = pad * 0.8
+        // etiqueta
+        if !c.tag.isEmpty {
+            let f = font(ph * 0.06, .bold)
+            let tw = (c.tag as NSString).size(withAttributes: [.font: f, .kern: f.pointSize * 0.15]).width
+            let r = CGRect(x: pad, y: y, width: tw + ph * 0.13, height: ph * 0.1)
+            add(layer(r, ph: ph) { g, s in
+                let p = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s).insetBy(dx: 1.5, dy: 1.5), cornerRadius: s.height / 2)
+                g.setFillColor(acc.withAlphaComponent(0.14).cgColor); g.addPath(p.cgPath); g.fillPath()
+                g.setStrokeColor(acc.withAlphaComponent(0.8).cgColor); g.setLineWidth(2); g.addPath(p.cgPath); g.strokePath()
+                g.setFillColor(acc.cgColor); g.fillEllipse(in: CGRect(x: s.height * 0.36, y: s.height * 0.4, width: s.height * 0.2, height: s.height * 0.2))
+                (c.tag as NSString).draw(at: CGPoint(x: s.height * 0.75, y: (s.height - f.lineHeight) / 2), withAttributes: [.font: f, .foregroundColor: UIColor.white, .kern: f.pointSize * 0.15])
+            }, 0.05, "slide")
+            y = r.maxY + ph * 0.04
+        }
+        let inner = pw - 2 * pad
+
+        switch c.kind {
+        case "numero":
+            let iconW = ph * 0.3
+            let textW = inner - iconW - pad * 0.5
+            if !c.top.isEmpty {
+                let f = font(ph * 0.075, .semibold)
+                let r = CGRect(x: pad, y: y, width: textW, height: f.lineHeight * 1.1)
+                add(layer(r, ph: ph) { _, s in (c.top as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: UIColor.white.withAlphaComponent(0.7)]) }, 0.12, "up")
+                y = r.maxY
+            }
+            let (a, sz) = fit(c.title.uppercased(), width: textW, maxSize: ph * 0.34, lines: 1, make: anton)
+            let rv = CGRect(x: pad, y: y, width: textW, height: sz.height)
+            add(layer(rv, ph: ph) { _, s in a.draw(in: CGRect(origin: .zero, size: s)) }, 0.2, "pop", dur: 0.35)
+            y = rv.maxY + ph * 0.01
+            if !c.sub.isEmpty {
+                let f = font(ph * 0.07, .heavy)
+                let r = CGRect(x: pad, y: y, width: textW, height: f.lineHeight * 1.1)
+                add(layer(r, ph: ph) { _, s in (c.sub.uppercased() as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: acc, .kern: f.pointSize * 0.12]) }, 0.42, "up")
+            }
+            let ri = CGRect(x: pw - pad - iconW, y: (ph - iconW) / 2 + (c.tag.isEmpty ? 0 : ph * 0.05), width: iconW, height: iconW)
+            add(layer(ri, ph: ph) { g, s in
+                g.setShadow(offset: .zero, blur: s.width * 0.25, color: acc.withAlphaComponent(0.8).cgColor)
+                self.symbolImage(c.icon, size: s.width * 0.62, color: acc)?.draw(in: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.12, dy: s.width * 0.12))
+            }, 0.3, "pop", dur: 0.4)
+
+        case "lista":
+            if !c.title.isEmpty {
+                let f = font(ph * 0.07, .heavy)
+                let r = CGRect(x: pad, y: y, width: inner, height: f.lineHeight * 1.15)
+                add(layer(r, ph: ph) { _, s in (c.title.uppercased() as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: acc, .kern: f.pointSize * 0.1]) }, 0.08, "up")
+                y = r.maxY + ph * 0.02
+            }
+            let n = max(1, c.items.count)
+            let gap = ph * 0.03
+            let rh = min(ph * 0.2, (ph - y - pad * 0.7 - gap * CGFloat(n - 1)) / CGFloat(n))
+            let dur = c.end - c.start
+            let step = min(0.7, max(0.3, (dur * 0.55) / Double(n)))
+            for (k, it) in c.items.enumerated() {
+                let r = CGRect(x: pad, y: y + CGFloat(k) * (rh + gap), width: inner, height: rh)
+                let ic = MotionCards.iconFor(it) == "sparkles" ? c.icon : MotionCards.iconFor(it)
+                add(layer(r, ph: ph) { g, s in
+                    let p = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: s.height * 0.28)
+                    g.setFillColor(UIColor.white.withAlphaComponent(0.07).cgColor); g.addPath(p.cgPath); g.fillPath()
+                    g.setStrokeColor(UIColor.white.withAlphaComponent(0.08).cgColor); g.setLineWidth(1.5); g.addPath(p.cgPath); g.strokePath()
+                    let isz = s.height * 0.5
+                    self.symbolImage(ic, size: isz * 0.8, color: acc)?.draw(in: CGRect(x: s.height * 0.3, y: (s.height - isz) / 2, width: isz, height: isz))
+                    let f = self.font(s.height * 0.4, .bold)
+                    (it as NSString).draw(in: CGRect(x: s.height * 0.3 + isz + s.height * 0.3, y: (s.height - f.lineHeight) / 2, width: s.width * 0.62, height: f.lineHeight), withAttributes: [.font: f, .foregroundColor: UIColor.white])
+                    // barrinhas de nível
+                    let bw = s.height * 0.09
+                    for j in 0..<5 {
+                        let bh = s.height * (0.18 + 0.1 * CGFloat(j))
+                        g.setFillColor(acc.withAlphaComponent(j <= (k + 2) % 5 ? 1 : 0.25).cgColor)
+                        g.fill(CGRect(x: s.width - s.height * 0.3 - CGFloat(5 - j) * bw * 1.6, y: s.height * 0.7 - bh, width: bw, height: bh))
+                    }
+                }, 0.18 + Double(k) * step, "slide", dur: 0.3)
+            }
+
+        case "comando":
+            let bh = ph * 0.22
+            let by = c.tag.isEmpty ? (ph - bh) / 2 - ph * 0.04 : max(y + ph * 0.04, (ph - bh) / 2)
+            let bar = CGRect(x: pad * 0.7, y: by, width: pw - pad * 1.4, height: bh)
+            add(layer(bar, ph: ph) { g, s in
+                let p = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s).insetBy(dx: 1.5, dy: 1.5), cornerRadius: s.height / 2)
+                g.setFillColor(UIColor.white.withAlphaComponent(0.08).cgColor); g.addPath(p.cgPath); g.fillPath()
+                g.setStrokeColor(acc.withAlphaComponent(0.7).cgColor); g.setLineWidth(2.5); g.addPath(p.cgPath); g.strokePath()
+                let isz = s.height * 0.46
+                g.setFillColor(acc.cgColor); g.fillEllipse(in: CGRect(x: s.height * 0.22, y: (s.height - s.height * 0.62) / 2, width: s.height * 0.62, height: s.height * 0.62))
+                self.symbolImage("sparkles", size: isz * 0.7, color: .white)?.draw(in: CGRect(x: s.height * 0.22 + (s.height * 0.62 - isz) / 2, y: (s.height - isz) / 2, width: isz, height: isz))
+                g.setFillColor(acc.cgColor); g.fillEllipse(in: CGRect(x: s.width - s.height * 0.84, y: (s.height - s.height * 0.62) / 2, width: s.height * 0.62, height: s.height * 0.62))
+                self.symbolImage("arrow.up", size: isz * 0.7, color: .black)?.draw(in: CGRect(x: s.width - s.height * 0.84 + (s.height * 0.62 - isz) / 2, y: (s.height - isz) / 2, width: isz, height: isz))
+            }, 0.0, "up", dur: 0.28)
+            let tx = bar.minX + bh * 1.0, tw = bar.width - bh * 2.0
+            let (a, sz) = fit(c.title, width: tw, maxSize: bh * 0.38, lines: 1, make: { self.font($0, .semibold) })
+            let tr = CGRect(x: tx, y: bar.midY - sz.height / 2, width: tw, height: sz.height)
+            let typeDur = min(1.4, max(0.5, Double(c.title.count) * 0.045))
+            add(layer(tr, ph: ph) { _, s in a.draw(in: CGRect(origin: .zero, size: s)) }, 0.3, "type", reveal: sz.width, dur: typeDur)
+            // "feito" depois de digitar
+            let f = font(ph * 0.06, .bold)
+            let done = "feito"
+            let dw = (done as NSString).size(withAttributes: [.font: f]).width + ph * 0.17
+            let dr = CGRect(x: bar.maxX - dw, y: bar.maxY + ph * 0.05, width: dw, height: ph * 0.1)
+            add(layer(dr, ph: ph) { g, s in
+                let p = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: s.height / 2)
+                g.setFillColor(UIColor(red: 0.1, green: 0.55, blue: 0.3, alpha: 0.9).cgColor); g.addPath(p.cgPath); g.fillPath()
+                self.symbolImage("checkmark", size: s.height * 0.4, color: .white)?.draw(in: CGRect(x: s.height * 0.25, y: s.height * 0.25, width: s.height * 0.5, height: s.height * 0.5))
+                (done as NSString).draw(at: CGPoint(x: s.height * 0.85, y: (s.height - f.lineHeight) / 2), withAttributes: [.font: f, .foregroundColor: UIColor.white])
+            }, 0.45 + typeDur, "pop", dur: 0.3)
+
+        case "icone":
+            let isz = ph * 0.38
+            let total = isz + ph * 0.05 + ph * 0.22
+            let iy = max(y, (ph - total) / 2)
+            let ri = CGRect(x: (pw - isz) / 2, y: iy, width: isz, height: isz)
+            add(layer(ri, ph: ph) { g, s in
+                let p = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.06, dy: s.width * 0.06), cornerRadius: s.width * 0.24)
+                g.saveGState(); g.setShadow(offset: .zero, blur: s.width * 0.12, color: acc.withAlphaComponent(0.9).cgColor)
+                g.setFillColor(UIColor(red: 0.18, green: 0.12, blue: 0.09, alpha: 1).cgColor); g.addPath(p.cgPath); g.fillPath(); g.restoreGState()
+                g.setStrokeColor(acc.cgColor); g.setLineWidth(3); g.addPath(p.cgPath); g.strokePath()
+                self.symbolImage(c.icon, size: s.width * 0.42, color: acc)?.draw(in: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.25, dy: s.width * 0.25))
+            }, 0.08, "pop", dur: 0.4)
+            let (a, sz) = fit(c.title, highlight: c.highlight, width: inner, maxSize: ph * 0.17, lines: 1, make: { self.font($0, .heavy) }, align: .center)
+            let rt = CGRect(x: pad, y: ri.maxY + ph * 0.05, width: inner, height: sz.height)
+            add(layer(rt, ph: ph) { _, s in a.draw(in: CGRect(origin: .zero, size: s)) }, 0.3, "up")
+
+        default:    // titulo
+            let iconW = ph * 0.24
+            let textW = inner - iconW - pad * 0.4
+            let (a, sz) = fit(c.title.uppercased(), highlight: c.highlight.uppercased(), width: textW, maxSize: ph * 0.3, lines: 2, make: anton)
+            let subH: CGFloat = c.sub.isEmpty ? 0 : ph * 0.11
+            let block = sz.height + ph * 0.05 + subH
+            let ty = max(y, (ph - block) / 2 + (c.tag.isEmpty ? 0 : ph * 0.04))
+            let rt = CGRect(x: pad, y: ty, width: textW, height: sz.height)
+            add(layer(rt, ph: ph) { _, s in a.draw(in: CGRect(origin: .zero, size: s)) }, 0.12, "pop", dur: 0.35)
+            let br = CGRect(x: pad, y: rt.maxY + ph * 0.015, width: min(sz.width, textW * 0.6), height: ph * 0.022)
+            add(layer(br, ph: ph) { g, s in
+                let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [acc.cgColor, acc.withAlphaComponent(0.1).cgColor] as CFArray, locations: [0, 1])!
+                g.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: s.height / 2).cgPath); g.clip()
+                g.drawLinearGradient(gr, start: .zero, end: CGPoint(x: s.width, y: 0), options: [])
+            }, 0.35, "grow", dur: 0.45)
+            if !c.sub.isEmpty {
+                let f = font(ph * 0.075, .semibold)
+                let r = CGRect(x: pad, y: br.maxY + ph * 0.03, width: textW, height: f.lineHeight * 1.15)
+                add(layer(r, ph: ph) { _, s in (c.sub as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: UIColor.white.withAlphaComponent(0.75)]) }, 0.45, "up")
+            }
+            let ri = CGRect(x: pw - pad - iconW, y: (ph - iconW) / 2, width: iconW, height: iconW)
+            add(layer(ri, ph: ph) { g, s in
+                g.setShadow(offset: .zero, blur: s.width * 0.3, color: acc.withAlphaComponent(0.7).cgColor)
+                self.symbolImage(c.icon, size: s.width * 0.6, color: acc)?.draw(in: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.14, dy: s.width * 0.14))
+            }, 0.25, "pop", dur: 0.4)
+        }
+        return Built(card: c, panel: panel, layers: layers, origin: origin)
+    }
+}

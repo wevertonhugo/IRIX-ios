@@ -1,6 +1,7 @@
 import XCTest
 import AVFoundation
 import UIKit
+import CoreImage
 @testable import IrixStudio
 
 final class PipelineTests: XCTestCase {
@@ -693,6 +694,36 @@ final class PipelineTests: XCTestCase {
         let (cg, _) = try await gen.image(at: CMTime(seconds: 3, preferredTimescale: 600))
         let small = UIGraphicsImageRenderer(size: CGSize(width: 270, height: 480)).image { _ in UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: 0, width: 270, height: 480)) }
         print("FRAME_slides_BEGIN\n" + small.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "\nFRAME_END")
+    }
+
+    func testMotionCards() throws {
+        var tl = Timeline(sourceWidth: 1080, sourceHeight: 1920, width: 1080, height: 1920, fps: 30, clips: [])
+        tl.cards = [
+            MotionCard(kind: "titulo", start: 0, end: 4, title: "Nível de edição das IAs", highlight: "IAs", sub: "feito no iPhone", tag: "HOJE", icon: MotionCards.symbol("ia")),
+            MotionCard(kind: "numero", start: 5, end: 9, title: "milhares", sub: "de reais", top: "gastava", tag: "ANTES", icon: MotionCards.symbol("dinheiro")),
+            MotionCard(kind: "lista", start: 10, end: 15, title: "o que muda", items: ["Animações", "Nível de edição", "Efeito sonoro"], icon: MotionCards.symbol("animacao")),
+            MotionCard(kind: "comando", start: 16, end: 20, title: "troca minha roupa por um smoking", icon: "sparkles"),
+            MotionCard(kind: "icone", start: 21, end: 25, title: "Custo mínimo", highlight: "mínimo", icon: MotionCards.symbol("dinheiro")),
+        ]
+        let r = CardRenderer(tl)
+        XCTAssertFalse(r.isEmpty)
+        XCTAssertNil(r.overlay(at: 4.5))
+        let ctx = CIContext()
+        var tiles: [UIImage] = []
+        for t in [0.15, 3.5, 7.9, 14.5, 16.6, 19.5, 24] {
+            let ov = try XCTUnwrap(r.overlay(at: t))
+            let bg = CIImage(color: CIColor(red: 0.35, green: 0.4, blue: 0.45)).cropped(to: CGRect(x: 0, y: 0, width: 1080, height: 1920))
+            let img = ov.composited(over: bg).cropped(to: CGRect(x: 0, y: 1920 * 0.6, width: 1080, height: 1920 * 0.4))
+            let cg = try XCTUnwrap(ctx.createCGImage(img, from: img.extent))
+            tiles.append(UIImage(cgImage: cg))
+        }
+        let tw: CGFloat = 360, th: CGFloat = 256
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * 2, height: th * 4)).image { _ in
+            for (k, im) in tiles.enumerated() { im.draw(in: CGRect(x: CGFloat(k % 2) * tw, y: CGFloat(k / 2) * th, width: tw, height: th)) }
+        }
+        print("FRAME_cards_BEGIN\n" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "\nFRAME_END")
+        let rr = MotionCards.rules([Sentence(id: 0, text: "Eu gastava 5 mil reais por mês", start: 0, end: 2, wordIdx: []), Sentence(id: 1, text: "Hoje faço tudo com inteligência artificial", start: 2, end: 4, wordIdx: [], score: 2)])
+        XCTAssertTrue(rr.contains { $0.1.kind == "numero" && $0.1.title.contains("5") })
     }
 }
 
