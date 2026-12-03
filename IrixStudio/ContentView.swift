@@ -61,6 +61,7 @@ struct ContentView: View {
     @State private var queueItems: [PhotosPickerItem] = []
     @State private var shareURL: URL?
     @State private var showTextEdit = false
+    @State private var showCards = false
     @State private var showNarration = false
     @State private var showIdeas = false
     @State private var showAgenda = false
@@ -132,6 +133,7 @@ struct ContentView: View {
                             Button { studio.player?.pause(); askClips = true } label: { Label("Vários Reels deste vídeo (melhores trechos)", systemImage: "scissors.badge.ellipsis").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         }
                         Button { studio.player?.pause(); showCarousel = true } label: { Label("Carrossel com os melhores momentos", systemImage: "rectangle.stack").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
+                        Button { studio.player?.pause(); showCards = true } label: { Label(((studio.liveTl ?? v.timeline).cards ?? []).isEmpty ? "Cartões animados (criar)" : "Editar os cartões animados (\((studio.liveTl ?? v.timeline).cards?.count ?? 0))", systemImage: "rectangle.on.rectangle.angled").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         Button { studio.player?.pause(); showTextEdit = true } label: { Label("Editar pelo texto (e traduzir legendas)", systemImage: "text.badge.minus").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
                         HStack(spacing: 10) {
                             Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
@@ -186,6 +188,7 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) { SettingsView(onRestore: { studio.refreshProjects() }) }
             .sheet(isPresented: $showPost) { PostTextSheet(studio: studio) }
             .sheet(isPresented: $showTextEdit) { TextEditSheet(studio: studio) }
+            .sheet(isPresented: $showCards) { CardsEditSheet(studio: studio) }
             .sheet(isPresented: $showNarration) { NarrationSheet(studio: studio) }
             .sheet(isPresented: $showReport) { ReportSheet(studio: studio) }
             .sheet(isPresented: $showCarousel) { CarouselSheet(studio: studio) }

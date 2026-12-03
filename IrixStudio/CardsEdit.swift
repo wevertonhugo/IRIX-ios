@@ -1,0 +1,107 @@
+import SwiftUI
+import AVFoundation
+
+/// editar os cartões animados: texto, destaque, etiqueta, tipo, ícone, tempo; apagar e criar
+struct CardsEditSheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var cards: [MotionCard] = []
+    @State private var loaded = false
+
+    static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone")]
+    static let iconKeys = MotionCards.icons.keys.sorted()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if cards.isEmpty {
+                    Section { Text("Este vídeo ainda não tem cartões. Pause o vídeo no ponto desejado e toque em \"Novo cartão aqui\".").foregroundStyle(.secondary) }
+                }
+                ForEach($cards.indices, id: \.self) { k in cardSection(k) }
+                Section {
+                    Button { addHere() } label: { Label("Novo cartão aqui (\(String(format: "%.1f", now)) s)", systemImage: "plus.rectangle.on.rectangle") }
+                } footer: {
+                    Text("Ao concluir, a prévia mostra os cartões na hora. Para gravar no vídeo final, toque em Salvar vídeo. Os seus cartões ficam guardados nas próximas edições deste vídeo.")
+                }
+            }
+            .navigationTitle("Cartões animados").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Concluir") { save() }.bold() }
+            }
+            .onAppear {
+                guard !loaded else { return }
+                loaded = true
+                cards = (studio.editTl?.cards ?? []).sorted { $0.start < $1.start }
+            }
+        }
+    }
+
+    private var now: Double { max(0, studio.player?.currentTime().seconds ?? 0) }
+
+    @ViewBuilder private func cardSection(_ k: Int) -> some View {
+        Section {
+            Picker("Tipo", selection: $cards[k].kind) { ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) } }
+            TextField("Etiqueta (ex.: DICA, HOJE)", text: Binding(get: { cards[k].tag }, set: { cards[k].tag = $0.uppercased() }))
+            switch cards[k].kind {
+            case "lista":
+                TextField("Título da lista (opcional)", text: $cards[k].title)
+                TextField("Itens separados por vírgula", text: Binding(get: { cards[k].items.joined(separator: ", ") },
+                                                                    set: { cards[k].items = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 } }), axis: .vertical)
+            case "numero":
+                TextField("Texto pequeno de cima (ex.: gastava)", text: $cards[k].top)
+                TextField("Valor grande (ex.: MILHARES, R$ 500, 80%)", text: $cards[k].title)
+                TextField("Texto de baixo (ex.: de reais)", text: $cards[k].sub)
+            case "comando":
+                TextField("O que aparece sendo digitado", text: $cards[k].title, axis: .vertical)
+            default:
+                TextField("Título", text: $cards[k].title, axis: .vertical)
+                TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
+                TextField("Texto de baixo (opcional)", text: $cards[k].sub)
+            }
+            if cards[k].kind != "comando" {
+                Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
+                                                   set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
+                    ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
+                }
+            }
+            Stepper(String(format: "Começa em %.1f s", cards[k].start), value: Binding(get: { cards[k].start }, set: { v in
+                let d = cards[k].end - cards[k].start
+                cards[k].start = max(0, (v * 10).rounded() / 10); cards[k].end = cards[k].start + d
+            }), step: 0.5)
+            Stepper(String(format: "Duração %.1f s", cards[k].end - cards[k].start), value: Binding(get: { cards[k].end - cards[k].start }, set: { v in
+                cards[k].end = cards[k].start + max(1.5, min(10, v))
+            }), step: 0.5)
+            HStack {
+                Button { studio.player?.seek(to: CMTime(seconds: cards[k].start + 0.6, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) } label: { Label("Ver no vídeo", systemImage: "play.rectangle") }
+                Spacer()
+                Button(role: .destructive) { cards.remove(at: k) } label: { Label("Apagar", systemImage: "trash") }
+            }.buttonStyle(.borderless)
+        } header: {
+            Text(String(format: "Cartão %d · %.1f s", k + 1, cards[k].start))
+        }
+    }
+
+    private func addHere() {
+        let t = (now * 10).rounded() / 10
+        var c = MotionCard(kind: "titulo", start: t, end: t + 3, title: "Seu título", tag: "", icon: MotionCards.icons["ideia"]!)
+        let pushes = (studio.editTl?.cards ?? []).map(\.push)
+        c.push = pushes.isEmpty ? 0.16 : pushes.reduce(0, +) / Double(pushes.count)
+        cards.append(c)
+        cards.sort { $0.start < $1.start }
+    }
+
+    private func save() {
+        // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty) }.sorted { $0.start < $1.start }
+        for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
+        if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
+        let final = list
+        studio.screenEdit("cartões animados editados") { $0.cards = true; $0.cardsManual = final }
+        studio.live { t in
+            t.cards = final
+            if t.cardColor == nil { t.cardColor = studio.params.cardColor }
+        }
+        dismiss()
+    }
+}
