@@ -328,7 +328,7 @@ enum Broll {
                        : isPhotos ? [(con.queries + con.tags.sorted()).joined(separator: " ")] : Array(rotated.prefix(3))
                 for q in qs {
                     let found: [BrollCandidate]
-                    do { found = try await src.search(q, lang: "en").filter { !usedIds.contains($0.id) && !(sig($0).map(usedSigs.contains) ?? false) && ($0.duration == 0 || $0.duration >= dur + 0.5) } }
+                    do { found = try await src.safeSearch(q, lang: "en").filter { !usedIds.contains($0.id) && !(sig($0).map(usedSigs.contains) ?? false) && ($0.duration == 0 || $0.duration >= dur + 0.5) } }
                     catch { log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(90))))"); dead.insert(src.name); break }
                     for c in found {
                         let rel = isLocal ? LocalLibrarySource.relevance(c.tags, con, sentWords) : BrollConcepts.relevance(c.tags, con.tags, q)
@@ -389,7 +389,7 @@ enum Broll {
         for src in sources where !(src is LocalLibrarySource) {
             for (q, lang) in tries {
                 if lang == "pt" && !(src is PixabaySource || src is GiphySource || src is PhotoLibrarySource) { continue }
-                guard let res = try? await src.search(q, lang: lang) else { break }
+                guard let res = try? await src.safeSearch(q, lang: lang) else { break }
                 for (rank, c) in res.prefix(12).enumerated() where !seen.contains("\(c.provider):\(c.id)") && (c.duration == 0 || c.duration >= dur + 0.2) {
                     seen.insert("\(c.provider):\(c.id)")
                     let rel = con.map { BrollConcepts.relevance(c.tags, $0.tags, q) } ?? 0.6
@@ -432,7 +432,7 @@ enum Broll {
                 for src in sources where !(src is LocalLibrarySource) {
                     for (q, lang) in tries {
                         if lang == "pt" && !(src is PixabaySource || src is GiphySource) { continue }
-                        guard let res = try? await src.search(q, lang: lang), let c = res.first(where: { !$0.thumb.isEmpty || $0.kind == "image" }) else { continue }
+                        guard let res = try? await src.safeSearch(q, lang: lang), let c = res.first(where: { !$0.thumb.isEmpty || $0.kind == "image" }) else { continue }
                         let url = c.kind == "image" ? (c.url ?? c.thumb) : c.thumb
                         guard !url.isEmpty else { continue }
                         let dst = IrixSettings.cacheDir.appendingPathComponent("vs_\(BrollNet.sha(url)).jpg")
@@ -548,7 +548,7 @@ enum Broll {
                 for src in sources where !dead.contains(src.name) {
                     if lang == "pt" && !(src is PixabaySource || src is GiphySource || src is LocalLibrarySource || src is PhotoLibrarySource) { continue }   // só o Pixabay entende português
                     let res: [BrollCandidate]
-                    do { res = try await src.search(q, lang: lang).filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.3) } }
+                    do { res = try await src.safeSearch(q, lang: lang).filter { !usedIds.contains($0.id) && ($0.duration == 0 || $0.duration >= dur + 0.3) } }
                     catch { dead.insert(src.name); log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(80))))"); continue }
                     for (rank, c) in res.prefix(20).enumerated() {
                         var rel: Double
@@ -617,7 +617,7 @@ enum Broll {
         outer: for src in sources {
             for (q, lang, exp) in tries {
                 let found: [BrollCandidate]
-                do { found = try await src.search(q, lang: lang).filter { $0.duration == 0 || $0.duration >= minDur } }
+                do { found = try await src.safeSearch(q, lang: lang).filter { $0.duration == 0 || $0.duration >= minDur } }
                 catch { log.append("B-roll: \(src.name) indisponível (\(String(error.localizedDescription.prefix(80))))"); break }
                 for c in found {
                     let sc = BrollConcepts.relevance(c.tags, exp.union(words), q)

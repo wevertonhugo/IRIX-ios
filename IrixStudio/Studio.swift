@@ -1254,6 +1254,21 @@ final class Studio: ObservableObject {
         return PostText.heuristic(tr, an, v)
     }
 
+    /// pedido em palavras para o B-roll (um, vários ou todos); refaz a versão atual com a mudança
+    func brollCommand(_ text: String) async -> String {
+        guard let cur = current, let tl = editTl else { return "Abra um vídeo editado primeiro." }
+        guard let r = await BrollAI.interpret(text, tl: tl, sentences: an?.sentences ?? [], llm: settings.llm) else {
+            return settings.llm == nil ? "Não entendi. Sem IA ligada, eu entendo: \"trocar todos por …\", \"sem textos\", \"mais imagens\", \"menos imagens\", \"sem B-roll\"." : "A IA não entendeu o pedido. Tente dizer quais imagens (pelo tempo ou pelo assunto) e o que fazer."
+        }
+        var p = cur.params
+        for c in changes where c.screen { c.apply(&p) }
+        changes.removeAll { $0.screen }
+        r.apply(&p)
+        liveTask?.cancel(); liveTl = nil
+        await createVersion(with: p, inPlace: cur.id, chatLabel: r.label)
+        return r.message
+    }
+
     func removeBroll(_ b: BrollItem) {
         screenEdit(String(format: "remover B-roll \"%@\" (%.1fs)", b.query, b.outStart)) { p in
             if b.manual {

@@ -63,10 +63,28 @@ struct BrollPanel: View {
     @State private var query = ""
     @State private var dur = 3.0
     @State private var swap: TimelineEditor.AltItem?
+    @State private var ask = ""
+    @State private var asking = false
+    @State private var answer = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("B-roll e mídias").font(.headline)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    TextField("Peça à IA (ex.: troca todos por imagens de hospital)", text: $ask, axis: .vertical).lineLimit(1...3).textFieldStyle(.roundedBorder)
+                    Button { send(ask) } label: { Image(systemName: asking ? "hourglass" : "sparkles").font(.title3) }.disabled(ask.trimmingCharacters(in: .whitespaces).isEmpty || asking || studio.busy)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(["Trocar os que não combinam com a fala", "Imagens mais sérias e profissionais", "Sem textos na tela", "Mais imagens", "Menos imagens"], id: \.self) { s in
+                            Button(s) { send(s) }.font(.caption).padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.1), in: Capsule()).buttonStyle(.plain).disabled(asking || studio.busy)
+                        }
+                    }
+                }
+                if !answer.isEmpty { Text(answer).font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(10).background(irixAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             if v.timeline.broll.isEmpty { Text("Nenhum B-roll nesta versão.").font(.caption).foregroundStyle(.secondary) }
             ForEach(Array(v.timeline.broll.enumerated()), id: \.offset) { _, b in
                 HStack(alignment: .top) {
@@ -104,6 +122,17 @@ struct BrollPanel: View {
         }
         .padding()
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func send(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        asking = true; answer = "Pensando e refazendo o vídeo…"
+        studio.player?.pause()
+        Task {
+            let r = await studio.brollCommand(t)
+            answer = r; asking = false; ask = ""
+        }
     }
 }
 
