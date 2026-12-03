@@ -157,6 +157,7 @@ final class Studio: ObservableObject {
         reset()
         // vídeo novo começa no perfil escolhido (estilo, logo, cores, trilha, efeitos)
         if !activeProfile.isEmpty, let p = Presets.params(activeProfile) { params = p }
+        params.cardsManual = nil      // cartões editados valem só para o vídeo em que foram feitos
         let id = "p" + String(Int(Date().timeIntervalSince1970)) + "_" + String(UUID().uuidString.prefix(4))
         let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
         let dst = ProjectStore.dir(id).appendingPathComponent("original.\(ext)")
@@ -227,7 +228,7 @@ final class Studio: ObservableObject {
         tr = nil; an = nil; vision = nil; samples16k = []; source48k = nil; savedToPhotos = false; windDetected = nil
         // logo e mídias valem só para o vídeo atual
         params.hookSid = nil; params.captionEdits = [:]; params.textFixes = [:]; params.dropRanges = []; params.cutGaps = []
-        params.forceDrop = []; params.forceKeep = []; params.manualBroll = []; params.brollSkip = []; params.extraMedia = []; params.logoPath = nil
+        params.forceDrop = []; params.forceKeep = []; params.manualBroll = []; params.brollSkip = []; params.extraMedia = []; params.logoPath = nil; params.cardsManual = nil
         params.logoPos = "auto"; params.logoScale = 1; params.sfxSkip = []
     }
 
@@ -1141,7 +1142,7 @@ final class Studio: ObservableObject {
             p.dropRanges = []; p.cutGaps = []; p.forceKeep = []; p.targetDuration = nil; p.hookRange = nil; p.hookRangeText = ""
             p.forceDrop = all.filter { !c.sids.contains($0) }
             p.hookSid = c.sids.first
-            p.manualBroll = []; p.brollSkip = []; p.sfxSkip = []; p.sfxManual = []
+            p.manualBroll = []; p.brollSkip = []; p.sfxSkip = []; p.sfxManual = []; p.cardsManual = nil
             await createVersion(label: String(format: "Corte %d · nota %.1f", k + 1, c.score), with: p, chatLabel: "corte \(k + 1)")
         }
     }

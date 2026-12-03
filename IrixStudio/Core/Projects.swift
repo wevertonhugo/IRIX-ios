@@ -34,7 +34,7 @@ extension EditParams {
     var styleOnly: EditParams {
         var p = self.relocated
         p.hookSid = nil; p.hookRange = nil; p.hookRangeText = ""; p.captionEdits = [:]; p.textFixes = [:]; p.dropRanges = []; p.cutGaps = []
-        p.forceDrop = []; p.forceKeep = []; p.manualBroll = []; p.brollSkip = []; p.extraMedia = []; p.sfxSkip = []; p.sfxManual = []
+        p.forceDrop = []; p.forceKeep = []; p.manualBroll = []; p.brollSkip = []; p.extraMedia = []; p.sfxSkip = []; p.sfxManual = []; p.cardsManual = nil
         p.preservePhrases = []; p.targetDuration = nil; p.qaGamma = 1; p.captionShift = 0; p.brollSeed = 0
         if let m = p.musicPath, !FileManager.default.fileExists(atPath: m) { p.musicPath = nil; p.musicCredit = "" }
         if let l = p.logoPath, !FileManager.default.fileExists(atPath: l) { p.logoPath = nil }
