@@ -693,7 +693,7 @@ final class PipelineTests: XCTestCase {
         gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
         let (cg, _) = try await gen.image(at: CMTime(seconds: 3, preferredTimescale: 600))
         let small = UIGraphicsImageRenderer(size: CGSize(width: 270, height: 480)).image { _ in UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: 0, width: 270, height: 480)) }
-        print("FRAME_slides_BEGIN\n" + small.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "\nFRAME_END")
+        print("FRAME_slides_BEGIN" + small.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "\nFRAME_END")
     }
 
     func testMotionCards() throws {
@@ -721,7 +721,7 @@ final class PipelineTests: XCTestCase {
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * 2, height: th * 4)).image { _ in
             for (k, im) in tiles.enumerated() { im.draw(in: CGRect(x: CGFloat(k % 2) * tw, y: CGFloat(k / 2) * th, width: tw, height: th)) }
         }
-        print("FRAME_cards_BEGIN\n" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "\nFRAME_END")
+        print("FRAME_cards_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "\nFRAME_END")
         let rr = MotionCards.rules([Sentence(id: 0, text: "Eu gastava 5 mil reais por mês", start: 0, end: 2, wordIdx: []), Sentence(id: 1, text: "Hoje faço tudo com inteligência artificial", start: 2, end: 4, wordIdx: [], score: 2)])
         XCTAssertTrue(rr.contains { $0.1.kind == "numero" && $0.1.title.contains("5") })
     }
