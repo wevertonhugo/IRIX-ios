@@ -275,7 +275,7 @@ struct ExtrasOptions: View {
             Toggle("Cartões animados no topo (estilo motion)", isOn: $studio.params.cards)
             if studio.params.cards {
                 Picker("Cor dos cartões", selection: $studio.params.cardColor) {
-                    Text("Laranja").tag("#FF7A1A"); Text("Amarelo").tag("#FFD500"); Text("Verde").tag("#2EE59D"); Text("Azul").tag("#3DA5FF"); Text("Rosa").tag("#FF4FA3"); Text("Branco").tag("#FFFFFF")
+                    Text("Laranja").tag("#FF7A1A"); Text("Amarelo").tag("#FFD500"); Text("Verde").tag("#2EE59D"); Text("Azul").tag("#3DA5FF"); Text("Roxo").tag("#8B5CFF"); Text("Rosa").tag("#FF4FA3"); Text("Vermelho").tag("#FF3B30"); Text("Branco").tag("#FFFFFF")
                 }
                 Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
             }

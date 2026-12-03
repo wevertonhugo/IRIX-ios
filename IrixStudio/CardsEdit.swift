@@ -7,6 +7,8 @@ struct CardsEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cards: [MotionCard] = []
     @State private var loaded = false
+    @State private var color = MotionCards.defaultColor
+    static let palette: [(String, String)] = [("#FF7A1A", "Laranja"), ("#FFD500", "Amarelo"), ("#2EE59D", "Verde"), ("#3DA5FF", "Azul"), ("#8B5CFF", "Roxo"), ("#FF4FA3", "Rosa"), ("#FF3B30", "Vermelho"), ("#FFFFFF", "Branco")]
 
     static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone")]
     static let iconKeys = MotionCards.icons.keys.sorted()
@@ -17,6 +19,23 @@ struct CardsEditSheet: View {
                 if cards.isEmpty {
                     Section { Text("Este vídeo ainda não tem cartões. Pause o vídeo no ponto desejado e toque em \"Novo cartão aqui\".").foregroundStyle(.secondary) }
                 }
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Self.palette, id: \.0) { hex, name in
+                                Button { color = hex } label: {
+                                    VStack(spacing: 4) {
+                                        Circle().fill(Color(uiColor: CaptionRenderer.color(hex: hex) ?? .orange)).frame(width: 34, height: 34)
+                                            .overlay(Circle().stroke(Color.white, lineWidth: color.uppercased() == hex ? 3 : 0))
+                                        Text(name).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.vertical, 4)
+                    }
+                    ColorPicker("Outra cor", selection: Binding(get: { Color(uiColor: CaptionRenderer.color(hex: color) ?? .orange) },
+                                                                 set: { color = Self.hex($0) }), supportsOpacity: false)
+                } header: { Text("Cor dos cartões") } footer: { Text("Vale para todos os cartões deste vídeo: destaque, ícones, etiqueta, linha e brilho.") }
                 ForEach($cards.indices, id: \.self) { k in cardSection(k) }
                 Section {
                     Button { addHere() } label: { Label("Novo cartão aqui (\(String(format: "%.1f", now)) s)", systemImage: "plus.rectangle.on.rectangle") }
@@ -33,6 +52,7 @@ struct CardsEditSheet: View {
                 guard !loaded else { return }
                 loaded = true
                 cards = (studio.editTl?.cards ?? []).sorted { $0.start < $1.start }
+                color = (studio.editTl?.cardColor ?? studio.params.cardColor).uppercased()
             }
         }
     }
@@ -82,6 +102,12 @@ struct CardsEditSheet: View {
         }
     }
 
+    static func hex(_ c: Color) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(max(0, min(1, r)) * 255), Int(max(0, min(1, g)) * 255), Int(max(0, min(1, b)) * 255))
+    }
+
     private func addHere() {
         let t = (now * 10).rounded() / 10
         var c = MotionCard(kind: "titulo", start: t, end: t + 3, title: "Seu título", tag: "", icon: MotionCards.icons["ideia"]!)
@@ -96,11 +122,11 @@ struct CardsEditSheet: View {
         var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty) }.sorted { $0.start < $1.start }
         for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
-        let final = list
-        studio.screenEdit("cartões animados editados") { $0.cards = true; $0.cardsManual = final }
+        let final = list, col = color
+        studio.screenEdit("cartões animados editados") { $0.cards = true; $0.cardsManual = final; $0.cardColor = col }
         studio.live { t in
             t.cards = final
-            if t.cardColor == nil { t.cardColor = studio.params.cardColor }
+            t.cardColor = col
         }
         dismiss()
     }
