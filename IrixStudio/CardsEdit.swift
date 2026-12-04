@@ -12,7 +12,10 @@ struct CardsEditSheet: View {
 
     static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone"),
                                             ("grafico", "Gráfico de barras"), ("checklist", "Checklist"), ("editor", "Linha do tempo (editor)"),
-                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D")]
+                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D"),
+                                            ("ui_prompt", "Painel: comando digitado"), ("ui_analise", "Painel: análise da edição"), ("ui_chat", "Painel: chat com a IA"),
+                                            ("ui_audio", "Painel: áudio"), ("ui_conteudo", "Painel: conteúdo"), ("ui_camadas", "Painel: camadas"),
+                                            ("frase", "Frase com desfoque"), ("notificacao", "Notificação no topo")]
     static let iconKeys = MotionCards.icons.keys.sorted()
 
     var body: some View {
@@ -97,12 +100,28 @@ struct CardsEditSheet: View {
                 itemsField(k, "3 widgets: Rótulo: valor; separados por ponto e vírgula", sep: ";")
             case "orbita":
                 itemsField(k, "Nomes nas telas, separados por vírgula")
+            case "ui_prompt":
+                TextField("Comando digitado (ex.: edita esse vídeo)", text: $cards[k].title)
+                itemsField(k, "Caixa ao lado: 3 palavras, a do meio grande (ex.: APENAS, 1, PROMPT)")
+            case "ui_chat":
+                TextField("Mensagem digitada", text: $cards[k].title)
+            case "ui_analise":
+                Text("Usa os números reais da edição (duração bruta e final, cortes, erros).").font(.caption).foregroundStyle(.secondary)
+            case "ui_audio", "ui_conteudo":
+                TextField("Rótulo do painel", text: $cards[k].title)
+            case "ui_camadas":
+                itemsField(k, "Camadas separadas por vírgula (ex.: CORTE, MOTION, SOM)")
+            case "frase":
+                TextField("Frase", text: $cards[k].title, axis: .vertical)
+            case "notificacao":
+                TextField("Nome", text: $cards[k].title)
+                TextField("Mensagem", text: $cards[k].sub, axis: .vertical)
             default:
                 TextField("Título", text: $cards[k].title, axis: .vertical)
                 TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
             }
-            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) {
+            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) {
                 Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
                                                    set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
                     ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
@@ -147,8 +166,8 @@ struct CardsEditSheet: View {
 
     private func save() {
         // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
-        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro"].contains($0.kind)) }.map { c -> MotionCard in
-            var c = c; if FxRenderer.kinds.contains(c.kind) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro"].contains($0.kind) && !$0.kind.hasPrefix("ui_")) }.map { c -> MotionCard in
+            var c = c; if FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
         }.sorted { $0.start < $1.start }
         for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }

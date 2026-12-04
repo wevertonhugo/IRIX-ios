@@ -308,6 +308,10 @@ struct ExtrasOptions: View {
                 }
                 Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
             }
+            Toggle("Estilo editor ao vivo (janela, painéis e barra no topo)", isOn: $studio.params.liveUI)
+            if studio.params.liveUI {
+                Text("O vídeo encolhe para uma janela \"PRÉVIA\" e painéis se montam em volta: comando digitado, análise com os números reais da edição (duração, cortes, erros), chat, áudio, conteúdo e camadas. Também entram a barra \"EDITANDO AO VIVO\", frases com desfoque, notificações e o flash na cor do tema.").font(.caption2).foregroundStyle(.secondary)
+            }
             Toggle("Efeitos especiais (holofote, documentário, vidro, órbita)", isOn: $studio.params.fx)
             if studio.params.fx {
                 Text("A IA escolhe até 2 momentos fortes: texto neon atrás da sua cabeça, você em preto e branco com frases atrás, widgets de vidro em volta ou telas girando ao seu redor. Usam o recorte da pessoa, então a edição fica um pouco mais lenta.").font(.caption2).foregroundStyle(.secondary)

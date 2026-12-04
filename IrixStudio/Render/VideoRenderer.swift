@@ -12,6 +12,7 @@ final class FrameRenderer {
     let captions: CaptionRenderer
     let cards: CardRenderer
     let fx: FxRenderer
+    let liveUI: LiveUIRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
     let brollOrientation: [Int: CGImagePropertyOrientation]
@@ -42,6 +43,7 @@ final class FrameRenderer {
         self.captions = CaptionRenderer(tl)
         self.cards = CardRenderer(tl)
         self.fx = FxRenderer(tl)
+        self.liveUI = LiveUIRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         if let bg = tl.bg, bg.hasPrefix("image:") {
@@ -377,6 +379,7 @@ final class FrameRenderer {
         } else if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
         img = grade(img.composited(over: black))
         if !fx.isEmpty, broll == nil, fx.active(t) { img = fx.apply(img, t: t) }
+        if !liveUI.isEmpty { img = liveUI.apply(img, t: t) }
         if let lg = logoImage, t >= (tl.title?.hideLogoUntil ?? -1) { img = lg.composited(over: img) }
         if let hex = tl.progressBar, tl.duration > 0 {
             // barra de progresso no topo
@@ -395,7 +398,7 @@ final class FrameRenderer {
     func cutTransition(_ img: CIImage, clip k: Int, t: Double) -> CIImage {
         let c = tl.clips[k]
         let kind = c.transitionIn
-        guard ["flash", "zoom", "glitch", "pontos"].contains(kind) else { return img }
+        guard ["flash", "zoom", "glitch", "pontos", "cor"].contains(kind) else { return img }
         let d = max(0.08, c.transitionDur)
         let since = t - outStarts[k]
         guard since >= 0, since < d else { return img }
@@ -411,6 +414,9 @@ final class FrameRenderer {
             return p > 0.15 ? dots : px
         case "flash":
             return CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.85 * p)).cropped(to: frame).composited(over: img)
+        case "cor":
+            let col = CIColor(color: CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange)
+            return CIImage(color: CIColor(red: col.red, green: col.green, blue: col.blue, alpha: min(1, 1.1 * p))).cropped(to: frame).composited(over: img)
         case "zoom":
             let s = 1 + 0.18 * p
             let z = img.transformed(by: CGAffineTransform(translationX: -W / 2, y: -H / 2).concatenating(CGAffineTransform(scaleX: s, y: s)).concatenating(CGAffineTransform(translationX: W / 2, y: H / 2)))

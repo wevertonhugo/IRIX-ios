@@ -759,5 +759,36 @@ final class PipelineTests: XCTestCase {
         let d = MotionCards.chartData(["A: 2,3 mi", "B: 512 mil", "C: 80"])
         XCTAssertEqual(d[0].1, 2_300_000, accuracy: 1); XCTAssertEqual(d[1].1, 512_000, accuracy: 1)
     }
+
+    func testLiveUI() throws {
+        var tl = Timeline(sourceWidth: 1080, sourceHeight: 1920, width: 1080, height: 1920, fps: 30, clips: [])
+        tl.liveHud = true
+        tl.cards = [
+            MotionCard(kind: "ui_prompt", start: 0, end: 5, title: "edita esse vídeo", items: ["APENAS", "1", "PROMPT"]),
+            MotionCard(kind: "ui_analise", start: 6, end: 11, top: "102.4|57.0|29|7|22"),
+            MotionCard(kind: "ui_chat", start: 12, end: 17, title: "edita esse vídeo pra mim"),
+            MotionCard(kind: "ui_audio", start: 18, end: 22),
+            MotionCard(kind: "ui_conteudo", start: 23, end: 27),
+            MotionCard(kind: "ui_camadas", start: 28, end: 32),
+            MotionCard(kind: "frase", start: 33, end: 36, title: "Ela trocou o editor por um arquivo no Claude."),
+            MotionCard(kind: "notificacao", start: 37, end: 40, title: "Dr Dorval", sub: "Não estou conseguindo fazer conteúdo"),
+        ]
+        let r = LiveUIRenderer(tl)
+        XCTAssertFalse(r.isEmpty)
+        let ctx = CIContext()
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let bg = CIFilter(name: "CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 1080, y: 1920),
+                                                                  "inputColor0": CIColor(red: 0.5, green: 0.42, blue: 0.35), "inputColor1": CIColor(red: 0.2, green: 0.45, blue: 0.3)])!.outputImage!.cropped(to: frame)
+        var tiles: [UIImage] = []
+        for t in [3.4, 4.7, 10.5, 15.5, 20.5, 26.0, 31.0, 35.0, 38.5, 0.25] {
+            let img = r.apply(bg, t: t)
+            tiles.append(UIImage(cgImage: try XCTUnwrap(ctx.createCGImage(img, from: frame))))
+        }
+        let tw: CGFloat = 180, th: CGFloat = 320
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * 5, height: th * 2)).image { _ in
+            for (k, im) in tiles.enumerated() { im.draw(in: CGRect(x: CGFloat(k % 5) * tw, y: CGFloat(k / 5) * th, width: tw, height: th)) }
+        }
+        print("FRAME_live_BEGIN" + sheet.jpegData(compressionQuality: 0.75)!.base64EncodedString() + "\nFRAME_END")
+    }
 }
 

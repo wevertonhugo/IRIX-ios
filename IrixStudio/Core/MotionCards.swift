@@ -75,22 +75,35 @@ enum MotionCards {
     // MARK: planejamento
 
     /// escolhe os momentos e o conteúdo dos cartões (IA grátis; sem IA, regras simples)
-    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, fx: Bool = false, onlyFx: Bool = false, log: inout [String]) async -> [MotionCard] {
+    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, fx: Bool = false, onlyFx: Bool = false, live: Bool = false, log: inout [String]) async -> [MotionCard] {
         let sents = an.sentences.sorted { $0.start < $1.start }.filter { tl.mapTime($0.start + 0.05) != nil }
         guard sents.count >= 2 else { return [] }
         var raw: [(Int, MotionCard)] = []
         if let llm {
-            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx, onlyFx: onlyFx) }
+            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx, onlyFx: onlyFx, live: live) }
             catch { log.append("Cartões: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
         }
-        if onlyFx { raw = raw.filter { FxRenderer.kinds.contains($0.1.kind) } }
+        if onlyFx { raw = raw.filter { FxRenderer.kinds.contains($0.1.kind) || LiveUIRenderer.kinds.contains($0.1.kind) } }
+        if live && raw.filter({ LiveUIRenderer.kinds.contains($0.1.kind) }).count < 2 { raw += liveRules(sents, avoid: Set(raw.map(\.0))) }
         if fx && !raw.contains(where: { FxRenderer.kinds.contains($0.1.kind) }) { raw += fxRules(sents, avoid: Set(raw.map(\.0))) }
         if raw.isEmpty && !onlyFx { raw = rules(sents) }
         if !raw.isEmpty { log.append("Cartões/efeitos pedidos: " + raw.map { $0.1.kind }.joined(separator: ", ")) }
         return place(raw, sents, tl)
     }
 
-    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double, fx: Bool = false, onlyFx: Bool = false) async throws -> [(Int, MotionCard)] {
+    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double, fx: Bool = false, onlyFx: Bool = false, live: Bool = false) async throws -> [(Int, MotionCard)] {
+        let livePart = live ? """
+        Estilo "editor ao vivo" (painéis em tela cheia com o vídeo numa janela; use 2 a 4 no vídeo, em momentos diferentes):
+        - "ui_prompt": quando a pessoa fala de pedir, mandar um comando ou "um prompt". "titulo" = o comando digitado (até 6 palavras); "itens" = 3 palavras da caixa ao lado, a do meio é o número grande (ex.: ["APENAS", "1", "PROMPT"]).
+        - "ui_analise": quando fala de cortar, revisar, tirar erros, tempo ou resultado; mostra a análise com os números reais da edição. Sem campos.
+        - "ui_chat": quando fala de mandar mensagem, pedir para a IA ou explicar como funciona. "titulo" = a mensagem digitada (até 7 palavras).
+        - "ui_audio": quando fala de som, música, voz ou efeito sonoro. "titulo" = rótulo curto (ex.: "EFEITO SONORO").
+        - "ui_conteudo": quando fala de conteúdo, publicar, YouTube, Reels ou resultado final. "titulo" = 1 ou 2 palavras.
+        - "ui_camadas": quando fala de etapas ou do que foi feito no vídeo. "itens" = 3 camadas curtas (ex.: CORTE, MOTION, SOM).
+        - "frase": frase de virada dita pela pessoa, mostrada grande com o fundo desfocado. "titulo" = a frase (até 10 palavras).
+        - "notificacao": quando cita um comentário, mensagem ou alguém. "titulo" = nome curto; "texto" = a mensagem (até 12 palavras).
+        """ : ""
+
         let fxPart = fx ? """
         Efeitos especiais de tela cheia (no máximo 2 no vídeo, em frases fortes, nunca no primeiro segundo):
         - "holofote": frase de impacto vira título neon gigante ATRÁS da cabeça da pessoa. "titulo" = 1 a 3 palavras.
@@ -99,11 +112,12 @@ enum MotionCards {
         - "orbita": quando a pessoa cita apps, ferramentas ou etapas; telas de celular giram em volta dela. "itens" = 3 a 5 nomes curtos.
         """ : ""
 
-        let want = onlyFx ? 2 : max(3, min(8, Int((duration / 10).rounded())))
+        let want = onlyFx ? (live ? (fx ? 6 : 4) : 2) : max(3, min(8, Int((duration / 10).rounded()))) + (live ? 3 : 0)
+        let only = onlyFx ? (live && fx ? " e use SOMENTE os efeitos especiais e os tipos do editor ao vivo" : live ? " e use SOMENTE os tipos do editor ao vivo (ui_..., frase, notificacao)" : " e use SOMENTE os efeitos especiais (holofote, documentario, vidro, orbita)") : (fx ? ", incluindo 1 ou 2 efeitos especiais" : "") + (live && !onlyFx ? ", incluindo 2 a 4 tipos do editor ao vivo" : "")
         let list = sents.enumerated().map { "\($0.offset): \($0.element.text)" }.joined(separator: "\n")
         let sys = """
         Você é editor de vídeos curtos (Reels) e cria cartões animados que aparecem no topo da tela enquanto a pessoa fala, como num vídeo de motion design.
-        Escolha \(want) frases (pelos números)\(onlyFx ? " e use SOMENTE os efeitos especiais (holofote, documentario, vidro, orbita)" : fx ? ", incluindo 1 ou 2 efeitos especiais" : "") que ganham mais com um cartão visual e, para cada uma, crie o cartão. Tipos:
+        Escolha \(want) frases (pelos números)\(only) que ganham mais com um cartão visual e, para cada uma, crie o cartão. Tipos:
         - "titulo": título curto de impacto (até 4 palavras) com uma palavra de destaque; "texto" opcional (até 5 palavras).
         - "numero": quando a frase tem número, valor ou quantidade. "titulo" = o valor grande como foi dito (ex.: "MILHARES", "R$ 500", "80%"), "acima" = 1 a 3 palavras antes do valor, "texto" = 1 a 3 palavras depois.
         - "lista": quando a frase enumera coisas. "itens" = 2 a 4 itens de 1 a 3 palavras; "titulo" opcional curto.
@@ -113,6 +127,7 @@ enum MotionCards {
         - "checklist": passos ou etapas que a pessoa cumpre ou ensina. "itens" = 3 a 5 passos curtos; "titulo" opcional.
         - "editor": quando a pessoa fala de editar, montar ou produzir algo. "titulo" curto (nome do painel); "itens" opcional = 3 a 5 nomes de trilhas (ex.: corte, legenda, zoom, som).
         \(fxPart)
+        \(livePart)
         Use só o que a pessoa disse: não invente números, nomes nem promessas. Varie os tipos. "etiqueta" opcional de 1 palavra em maiúsculas (HOJE, ANTES, DEPOIS, DICA, ERRO, PASSO 1…).
         "icone" = uma destas chaves: \(icons.keys.sorted().joined(separator: ", ")).
         Responda {"cartoes":[{"frase":0,"tipo":"titulo","etiqueta":"","titulo":"","destaque":"","texto":"","acima":"","itens":[],"icone":""}]}
@@ -125,14 +140,14 @@ enum MotionCards {
             guard idx >= 0, idx < sents.count else { continue }
             func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             var kind = s("tipo").lowercased()
-            if !["titulo", "numero", "lista", "comando", "icone", "grafico", "checklist", "editor"].contains(kind) && !(fx && FxRenderer.kinds.contains(kind)) { kind = "titulo" }
+            if !["titulo", "numero", "lista", "comando", "icone", "grafico", "checklist", "editor"].contains(kind) && !(fx && FxRenderer.kinds.contains(kind)) && !(live && LiveUIRenderer.kinds.contains(kind)) { kind = "titulo" }
             var c = MotionCard(kind: kind, start: 0, end: 0)
             c.title = s("titulo"); c.highlight = s("destaque"); c.sub = s("texto"); c.top = s("acima"); c.tag = s("etiqueta").uppercased()
             c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 }
             c.icon = s("icone").isEmpty ? iconFor(sents[idx].text + " " + c.title) : symbol(s("icone"))
             c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(kind == "grafico" ? 6 : kind == "orbita" ? 5 : 4).map { $0 }
             if ["lista", "grafico", "checklist", "documentario", "orbita"].contains(kind) && c.items.count < 2 { c.kind = c.title.isEmpty ? "titulo" : (fx && kind == "documentario" ? "holofote" : "titulo") }
-            if c.title.isEmpty && !["lista", "grafico", "checklist", "documentario", "orbita", "editor", "vidro"].contains(c.kind) { continue }
+            if c.title.isEmpty && !["lista", "grafico", "checklist", "documentario", "orbita", "editor", "vidro", "ui_analise", "ui_prompt", "ui_chat", "ui_audio", "ui_conteudo", "ui_camadas"].contains(c.kind) { continue }
             res.append((idx, c))
         }
         return res
@@ -141,6 +156,31 @@ enum MotionCards {
     static let stop: Set<String> = ["a", "o", "as", "os", "um", "uma", "de", "da", "do", "das", "dos", "e", "é", "que", "com", "em", "no", "na", "nos", "nas", "pra", "para",
                                     "por", "se", "eu", "você", "voce", "ele", "ela", "isso", "esse", "essa", "isto", "aqui", "lá", "mais", "muito", "tem", "ter", "vai", "vou",
                                     "então", "entao", "mas", "também", "tambem", "só", "so", "já", "ja", "me", "te", "seu", "sua", "meu", "minha", "como", "quando", "porque", "ao", "à"]
+
+    /// números reais da edição guardados no cartão de análise: "bruto|final|cortes|erros|pausas"
+    static func stats(_ s: String) -> (raw: Double, final: Double, cuts: Int, errors: Int, pauses: Int) {
+        let p = s.split(separator: "|").map(String.init)
+        func d(_ i: Int, _ def: Double) -> Double { i < p.count ? Double(p[i]) ?? def : def }
+        return (d(0, 100), d(1, 57), Int(d(2, 29)), Int(d(3, 3)), Int(d(4, 20)))
+    }
+
+    /// sem IA (ou se ela escolher pouco): painéis do editor ao vivo por palavras da fala
+    static func liveRules(_ sents: [Sentence], avoid: Set<Int>) -> [(Int, MotionCard)] {
+        var out: [(Int, MotionCard)] = []
+        let rules: [(String, String)] = [(#"prompt|comando|pedi|pede|pedir|manda"#, "ui_prompt"), (#"cort|erro|revis|tempo|minuto|segundo|result"#, "ui_analise"),
+                                         (#"mensagem|conversa|chat|funciona|explica"#, "ui_chat"), (#"som|musica|áudio|audio|voz|efeito"#, "ui_audio"),
+                                         (#"conteudo|conteúdo|youtube|reels|post|publica"#, "ui_conteudo"), (#"etapa|passo|camada|motion"#, "ui_camadas")]
+        var used = Set<String>()
+        for (i, s) in sents.enumerated() where i > 0 && !avoid.contains(i) {
+            let t = TextUtil.stripAccents(s.text.lowercased())
+            if let (_, k) = rules.first(where: { t.range(of: $0.0, options: .regularExpression) != nil && !used.contains($0.1) }) {
+                used.insert(k); out.append((i, MotionCard(kind: k, start: 0, end: 0)))
+            }
+            if out.count >= 3 { break }
+        }
+        if !used.contains("ui_analise"), sents.count > 3 { out.append((sents.count * 2 / 3, MotionCard(kind: "ui_analise", start: 0, end: 0))) }
+        return out
+    }
 
     /// sem IA (ou se a IA não escolher nenhum efeito): a frase mais forte vira holofote; com número, widgets de vidro
     static func fxRules(_ sents: [Sentence], avoid: Set<Int>) -> [(Int, MotionCard)] {
@@ -198,11 +238,12 @@ enum MotionCards {
             guard let a0 = tl.mapTime(s.start + 0.02) else { continue }
             let a = max(0.15, a0)
             var e = (tl.mapTime(s.end - 0.02) ?? a + 3) + 0.5
-            let want: Double = ["lista", "checklist"].contains(c0.kind) ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "grafico" ? 4 : c0.kind == "editor" ? 4.5 : c0.kind == "comando" ? 3.6 : FxRenderer.kinds.contains(c0.kind) ? 4 : 3.0
+            let want: Double = ["ui_analise", "ui_prompt", "ui_chat"].contains(c0.kind) ? 5 : ["ui_audio", "ui_conteudo", "ui_camadas"].contains(c0.kind) ? 4 : c0.kind == "frase" ? 2.6 : c0.kind == "notificacao" ? 3 : ["lista", "checklist"].contains(c0.kind) ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "grafico" ? 4 : c0.kind == "editor" ? 4.5 : c0.kind == "comando" ? 3.6 : FxRenderer.kinds.contains(c0.kind) ? 4 : 3.0
             e = min(max(e, a + want), a + 6, tl.duration - 0.2)
             guard e - a >= 1.8 else { continue }
             if busy.contains(where: { a < $0.1 + 0.3 && $0.0 < e + 0.3 }) { continue }
             if FxRenderer.kinds.contains(c0.kind) && out.filter({ FxRenderer.kinds.contains($0.kind) }).count >= 2 { continue }
+            if LiveUIRenderer.kinds.contains(c0.kind) && out.filter({ LiveUIRenderer.kinds.contains($0.kind) }).count >= 5 { continue }
             if let last = out.last {
                 if a < last.end + 0.8 { continue }
                 if a - last.start < 4 { continue }
@@ -231,7 +272,7 @@ enum MotionCards {
             }
             let head = tops.isEmpty ? 0.2 : tops.min()!
             let need = topMargin + band + 0.015 - head
-            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) ? 0 : max(0, min(0.4, need))
+            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) ? 0 : max(0, min(0.4, need))
         }
         tl.cards = cards
     }
@@ -249,7 +290,7 @@ final class CardRenderer {
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
-        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
+        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
     var isEmpty: Bool { built.isEmpty }

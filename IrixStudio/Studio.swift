@@ -455,11 +455,17 @@ final class Studio: ObservableObject {
                 }
                 tl.title = t
             }
-            if p.cards || p.fx {
+            if p.cards || p.fx || p.liveUI {
                 setProgress("\(vid): Criando os cartões animados", 0.07)
                 var cards: [MotionCard]
                 if let m = p.cardsManual { cards = m.filter { $0.start < tl.duration - 0.5 }.map { var c = $0; c.end = min(c.end, tl.duration); return c } }
-                else { cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, fx: p.fx, onlyFx: !p.cards, log: &notes) }
+                else { cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, fx: p.fx, onlyFx: !p.cards, live: p.liveUI, log: &notes) }
+                // números reais da edição para o painel de análise
+                let errs = plan.decisions.filter { $0.action == "drop" || $0.action == "remove_range" || $0.action == "remove_filler" }.count
+                let cutsN = max(0, tl.clips.count - 1)
+                let statStr = String(format: "%.1f|%.1f|%d|%d|%d", tr.duration, tl.duration, cutsN, errs, max(0, cutsN - errs))
+                for k in cards.indices where cards[k].kind == "ui_analise" { cards[k].top = statStr }
+                if !p.liveUI { cards.removeAll { LiveUIRenderer.kinds.contains($0.kind) } }
                 if !cards.isEmpty {
                     // o cartão manda no topo: imagens automáticas que cruzam com ele saem
                     tl.broll.removeAll { b in !b.manual && b.react == nil && cards.contains { b.outStart < $0.end + 0.2 && $0.start < b.outEnd + 0.2 } }
@@ -468,6 +474,12 @@ final class Studio: ObservableObject {
                     MotionCards.applyPush(&tl, vision: vision)
                     notes.append("Cartões animados: " + cards.map { "\($0.kind) \"\($0.title.isEmpty ? $0.items.joined(separator: ", ") : $0.title)\"" }.joined(separator: "; "))
                 }
+            }
+            if p.liveUI {
+                tl.liveHud = true
+                if tl.cardColor == nil { tl.cardColor = p.cardColor }
+                var n = 0
+                for k in tl.clips.indices where ["flash", "zoom", "glitch"].contains(tl.clips[k].transitionIn) { n += 1; if n % 3 == 1 { tl.clips[k].transitionIn = "cor"; tl.clips[k].transitionDur = 0.16 } }
             }
             tl.sfx = SFXPlanner.plan(tr, an, plan, tl)
             if p.sfx != "off", let cs = tl.cards {

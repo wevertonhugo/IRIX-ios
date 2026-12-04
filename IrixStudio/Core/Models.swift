@@ -175,6 +175,7 @@ struct EditParams: Codable {
     var cards = true                        // cartões animados no topo (estilo motion), criados pela fala
     var cardColor = "#FF7A1A"
     var fx = true                           // efeitos especiais com profundidade (holofote, documentário, vidro, órbita)
+    var liveUI = false                      // estilo editor ao vivo: janela, painéis e barra no topo
     var cardsManual: [MotionCard]? = nil    // cartões que você editou (substituem os da IA)
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
     var transitions = "off"                 // off | auto | flash | zoom | glitch
@@ -388,6 +389,7 @@ struct Timeline: Codable {
     var stickers: [StickerEvent]? = nil     // figurinhas animadas
     var cards: [MotionCard]? = nil          // cartões animados no topo
     var cardColor: String? = nil
+    var liveHud: Bool? = nil                // barra "editando ao vivo" no topo
     var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho
     var broll: [BrollItem] = []
     var logo: LogoPlacement? = nil
