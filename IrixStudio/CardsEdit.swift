@@ -12,10 +12,7 @@ struct CardsEditSheet: View {
 
     static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone"),
                                             ("grafico", "Gráfico de barras"), ("checklist", "Checklist"), ("editor", "Linha do tempo (editor)"),
-                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D"),
-                                            ("ui_prompt", "Painel: comando digitado"), ("ui_analise", "Painel: análise da edição"), ("ui_chat", "Painel: chat com a IA"),
-                                            ("ui_audio", "Painel: áudio"), ("ui_conteudo", "Painel: conteúdo"), ("ui_camadas", "Painel: camadas"),
-                                            ("frase", "Frase com desfoque"), ("notificacao", "Notificação no topo")]
+                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D")]
     static let iconKeys = MotionCards.icons.keys.sorted()
 
     var body: some View {
