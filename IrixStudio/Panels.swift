@@ -769,6 +769,9 @@ struct SettingsView: View {
                     NavigationLink { ReportForm() } label: { Label("Algo deu errado? Gerar relatório", systemImage: "ladybug") }
                     Text("Siri e Atalhos: diga \"Gravar no IRIX\" ou \"Nova ideia no IRIX\". No app Atalhos você pode pôr esses atalhos na Tela de Início ou no botão de Ação.").font(.caption2).foregroundStyle(.secondary)
                 }
+                Section {
+                    RawSaveToggle()
+                } header: { Text("Gravação") } footer: { Text("Quando você grava pelo IRIX, o vídeo original vai para o álbum \"IRIX · Gravações\" nas Fotos, antes de qualquer corte.") }
                 Section("Legendas") {
                     NavigationLink { VocabularyView() } label: { Label("Dicionário de correções (\(Vocabulary.all().count))", systemImage: "character.book.closed") }
                 }
@@ -807,4 +810,9 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
     }
+}
+
+struct RawSaveToggle: View {
+    @AppStorage("salvar_bruto") private var on = true
+    var body: some View { Toggle("Salvar a gravação inteira, sem cortes, nas Fotos", isOn: $on) }
 }

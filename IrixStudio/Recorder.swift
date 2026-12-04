@@ -81,6 +81,7 @@ struct TeleprompterView: View {
     @AppStorage("tp_place") private var place = "direita"
     @AppStorage("tp_back") private var backdrop = 0.0
     @AppStorage("tp_speed") private var speed = 40.0
+    @AppStorage("salvar_bruto") private var saveRaw = true
     @AppStorage("tp_scroll") private var scrollMode = "auto"
     // câmera
     @AppStorage("tp_zoom") private var zoom = 1.0
@@ -141,7 +142,15 @@ struct TeleprompterView: View {
         .onChange(of: cam.finished) { _, url in
             guard let url else { return }
             dismiss()
-            Task { await studio.loadFile(url) }
+            Task {
+                // cópia do vídeo inteiro, sem cortes, nas Fotos (antes de o IRIX mexer no arquivo)
+                if saveRaw {
+                    let copy = FileManager.default.temporaryDirectory.appendingPathComponent("IRIX_bruto_\(Int(Date().timeIntervalSince1970)).\(url.pathExtension.isEmpty ? "mov" : url.pathExtension)")
+                    try? FileManager.default.copyItem(at: url, to: copy)
+                    Task.detached { await Studio.saveRawToPhotos(copy) }
+                }
+                await studio.loadFile(url)
+            }
         }
         .onChange(of: bgPick) { _, it in
             Task {

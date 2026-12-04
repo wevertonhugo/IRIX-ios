@@ -1284,6 +1284,30 @@ final class Studio: ObservableObject {
     private var savedAsset: (url: URL, id: String)?
 
     @discardableResult
+    /// guarda a gravação original (sem cortes) num álbum "IRIX · Gravações" nas Fotos
+    nonisolated static func saveRawToPhotos(_ url: URL) async {
+        let st = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard st == .authorized || st == .limited else {
+            if await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized {
+                try? await PHPhotoLibrary.shared().performChanges { _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
+            }
+            try? FileManager.default.removeItem(at: url); return
+        }
+        let name = "IRIX · Gravações"
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                guard let ph = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)?.placeholderForCreatedAsset else { return }
+                let found = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+                var album: PHAssetCollection?
+                found.enumerateObjects { c, _, stop in if c.localizedTitle == name { album = c; stop.pointee = true } }
+                if let album { PHAssetCollectionChangeRequest(for: album)?.addAssets([ph] as NSArray) }
+                else { PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name).addAssets([ph] as NSArray) }
+            }
+            IrixLog.add("gravação original salva nas Fotos (\(name))")
+        } catch { IrixLog.add("não salvou a gravação original: \(error.localizedDescription)") }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     func saveToPhotos() async -> String? {
         guard current != nil, let url = await deliverableURL() else { return nil }
         if savedToPhotos, let s = savedAsset, s.url == url { return s.id }

@@ -16,7 +16,7 @@ targets:
         CFBundleDisplayName: IRIX
         CFBundleDevelopmentRegion: pt-BR
         CFBundleLocalizations: [pt-BR]
-        CFBundleShortVersionString: "2.6.4"
+        CFBundleShortVersionString: "2.6.5"
         CFBundleVersion: "31"
         UILaunchScreen: {}
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
