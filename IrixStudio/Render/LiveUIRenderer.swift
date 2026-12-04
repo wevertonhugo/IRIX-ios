@@ -254,8 +254,8 @@ final class LiveUIRenderer {
                 g.setFillColor(acc.cgColor); g.fillEllipse(in: CGRect(origin: .zero, size: s))
                 self.sym("speaker.wave.2.fill", s.width * 0.4, .black)?.draw(in: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.22, dy: s.width * 0.22))
             }, CGRect(x: pnl.minX + pnl.height * 0.2, y: pnl.minY + pnl.height * 0.15, width: pnl.height * 0.7, height: pnl.height * 0.7), 0.5, "pop")
-            put(&b, text(title, UIFont.systemFont(ofSize: W * 0.045, weight: .black), .white), x: 0.07 + 0.105, y: 0.745, 0.65)
-            let wave = R(0.18, 0.8, 0.7, 0.035)
+            put(&b, text(title, UIFont.systemFont(ofSize: W * 0.045, weight: .black), .white), x: 0.29, y: 0.742, 0.65)
+            let wave = R(0.29, 0.8, 0.6, 0.035)
             add(&b, draw(wave.size) { g, s in
                 var x: CGFloat = 0
                 while x < s.width { let h = s.height * CGFloat(0.2 + 0.8 * abs(sin(Double(x) * 0.09) * cos(Double(x) * 0.023))); g.setFillColor(UIColor(red: 0.3, green: 0.9, blue: 0.6, alpha: 1).cgColor); g.fill(CGRect(x: x, y: (s.height - h) / 2, width: 3, height: h)); x += 6 }
@@ -288,8 +288,9 @@ final class LiveUIRenderer {
             put(&b, text("● CAMADAS", mono(W * 0.026, .bold), acc, kern: 2), x: 0.64, y: 0.18, 0.4)
             let items = c.items.isEmpty ? ["CORTE", "MOTION", "SOM"] : Array(c.items.prefix(4))
             for (k, it) in items.enumerated() {
-                put(&b, chip(it.uppercased()), x: 0.64, y: 0.235 + CGFloat(k) * 0.055, 0.5 + Double(k) * 0.12)
-                put(&b, chip(it.uppercased(), color: green, icon: "checkmark.circle.fill"), x: 0.64, y: 0.235 + CGFloat(k) * 0.055, 1.0 + Double(k) * 0.45, "pop")
+                let done = 1.0 + Double(k) * 0.45
+                put(&b, chip(it.uppercased(), icon: "circle"), x: 0.64, y: 0.235 + CGFloat(k) * 0.055, 0.5 + Double(k) * 0.12, "up", vanish: done)
+                put(&b, chip(it.uppercased(), color: green, icon: "checkmark.circle.fill"), x: 0.64, y: 0.235 + CGFloat(k) * 0.055, done, "pop")
             }
             let ed = R(0.07, 0.68, 0.86, 0.15)
             add(&b, box(ed.size), ed, 0.4, "draw")
@@ -480,6 +481,7 @@ final class LiveUIRenderer {
                 let mask = mk.img.transformed(by: CGAffineTransform(scaleX: r.width / mk.size.width, y: r.height / mk.size.height).concatenating(CGAffineTransform(translationX: r.minX, y: r.minY)))
                 v = v.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: mask])
             }
+            v = v.cropped(to: r)
             let tilt = CGFloat(sin(.pi * min(1, m * 1.0)) * (m < 0.999 ? 1 : 0)) * r.width * 0.05
             if tilt > 0.5 {
                 v = v.applyingFilter("CIPerspectiveTransform", parameters: [
@@ -500,7 +502,7 @@ final class LiveUIRenderer {
             let s = max(r.width / W, r.height / H)
             var th = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
             th = th.transformed(by: CGAffineTransform(translationX: r.midX - th.extent.midX, y: r.midY - th.extent.midY)).cropped(to: r)
-            if j != 1 { th = th.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.4, kCIInputBrightnessKey: -0.15]) }
+            if j != 1 { th = th.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.6]) }
             out = a(th, e).composited(over: out)
         }
         // cursor clicando

@@ -39,11 +39,12 @@ final class PipelineTests: XCTestCase {
         let an = analysis(tr)
         XCTAssertTrue(an.sentences[0].has("false_start"), "comentário de gravação deveria ser detectado")
         XCTAssertTrue(an.sentences.contains { $0.has("retake") }, "regravação deveria ser detectada")
-        let plan = Director.buildPlan(tr, an, EditParams(), vision: nil)
+        var pc = EditParams(); pc.removeFillers = true        // limpeza só quando pedida
+        let plan = Director.buildPlan(tr, an, pc, vision: nil)
         let dropped = plan.decisions.filter { $0.action == "drop" }
         XCTAssertGreaterThanOrEqual(dropped.count, 2)
         XCTAssertFalse(plan.order.contains(0))
-        var p = EditParams(); p.style = "B"
+        var p = EditParams(); p.style = "B"; p.removeFillers = true
         let planB = Director.buildPlan(tr, an, p, vision: nil)
         let tl = TimelineBuilder.build(tr, an, planB, vision: nil, version: "v1")
         XCTAssertGreaterThan(tl.clips.count, 1)
