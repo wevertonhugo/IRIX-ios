@@ -540,11 +540,11 @@ struct EditorOptions: View {
                     Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 } else {
                 Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: p.retakesStrict)
-                Toggle("Remover vícios de linguagem (tipo, né, então)", isOn: Binding(get: { studio.params.removeFillers == true }, set: { studio.params.removeFillers = $0 ? true : nil }))
+                Toggle("Remover vícios de linguagem e repetições (ãh, tipo, né, frases refeitas)", isOn: Binding(get: { studio.params.removeFillers == true }, set: { studio.params.removeFillers = $0 ? true : nil }))
                 Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 Toggle("Preservar a pausa antes da frase final", isOn: p.keepPauseBeforeFinal)
                 Toggle("Destacar a frase final", isOn: p.highlightFinal)
-                Text("Tudo o que você falou fica no vídeo. Saem só regravações, comentários de gravação e hesitações (\"ãh\", \"hum\").").font(.caption2).foregroundStyle(.secondary)
+                Text("Com as duas opções desligadas, nenhuma palavra sai: o IRIX corta só as pausas. \"Escolher a melhor parte\" tira as regravações; \"Remover vícios\" tira também ãh, hum, tipo, né e frases refeitas.").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             group("Imagem e cor") {

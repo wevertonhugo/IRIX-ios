@@ -148,6 +148,8 @@ enum Director {
         let swaps = chooseTakes(an, vision: vision)
         let keptBySwap = Set(swaps.values.map(\.0))
         let whole = params.cutMode == "inteiro"
+        // palavras e frases só saem se você marcar "remover vícios de linguagem"; sem isso, só as pausas são cortadas
+        let clean = params.removeFillers == true || params.retakesStrict     // "escolher a melhor parte" também libera tirar as regravações
         let (strict, bestTakes) = params.retakesStrict && !whole ? strictRetakes(tr, an, vision: vision) : ([:], Set<Int>())
 
         for s in an.sentences {
@@ -155,7 +157,7 @@ enum Director {
             if pres { preserved.insert(s.id) }
             if params.forceDrop.contains(s.id) {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Removida manualmente na timeline", ref: s.id))
-            } else if whole {
+            } else if whole || !clean {
                 kept.append(s.id)
             } else if !pres, let why = strict[s.id] {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: why, ref: s.id))
@@ -243,7 +245,7 @@ enum Director {
         }
 
         // muletas: "ãh/hum" saem pelo estilo; "tipo/né/então" só se você pedir
-        if st.removeFillers && !whole {
+        if st.removeFillers && !whole && params.removeFillers == true {
             for sid in order {
                 for wi in S[sid]!.fillerWordIdx {
                     let w = tr.words[wi]
