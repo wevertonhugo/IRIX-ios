@@ -172,9 +172,9 @@ struct EditParams: Codable {
     var progressBar = false                 // barra fina no topo mostrando quanto falta
     var retouch = 0.0                       // retoque da pele no rosto (0 a 1)
     var faceLight = false                   // luz suave no rosto
-    var cards = false                       // cartões animados no topo (estilo motion), criados pela fala
+    var cards = true                        // cartões animados no topo (estilo motion), criados pela fala
     var cardColor = "#FF7A1A"
-    var fx = false                          // efeitos especiais com profundidade (holofote, documentário, vidro, órbita)
+    var fx = true                           // efeitos especiais com profundidade (holofote, documentário, vidro, órbita)
     var cardsManual: [MotionCard]? = nil    // cartões que você editou (substituem os da IA)
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
     var transitions = "off"                 // off | auto | flash | zoom | glitch
