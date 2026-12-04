@@ -10,7 +10,9 @@ struct CardsEditSheet: View {
     @State private var color = MotionCards.defaultColor
     static let palette: [(String, String)] = [("#FF7A1A", "Laranja"), ("#FFD500", "Amarelo"), ("#2EE59D", "Verde"), ("#3DA5FF", "Azul"), ("#8B5CFF", "Roxo"), ("#FF4FA3", "Rosa"), ("#FF3B30", "Vermelho"), ("#FFFFFF", "Branco")]
 
-    static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone")]
+    static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone"),
+                                            ("grafico", "Gráfico de barras"), ("checklist", "Checklist"), ("editor", "Linha do tempo (editor)"),
+                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D")]
     static let iconKeys = MotionCards.icons.keys.sorted()
 
     var body: some View {
@@ -74,12 +76,33 @@ struct CardsEditSheet: View {
                 TextField("Texto de baixo (ex.: de reais)", text: $cards[k].sub)
             case "comando":
                 TextField("O que aparece sendo digitado", text: $cards[k].title, axis: .vertical)
+            case "grafico":
+                TextField("Título do gráfico", text: $cards[k].title)
+                itemsField(k, "Barras: Rótulo: valor, separadas por ponto e vírgula (ex.: Papai: 2,3 mi; Duelo: 512 mil)", sep: ";")
+            case "checklist":
+                TextField("Título (opcional)", text: $cards[k].title)
+                itemsField(k, "Passos separados por vírgula")
+            case "editor":
+                TextField("Nome do painel (ex.: IRIX renderiza)", text: $cards[k].title)
+                itemsField(k, "Trilhas separadas por vírgula (opcional)")
+            case "holofote":
+                TextField("Texto neon (1 a 3 palavras)", text: $cards[k].title)
+            case "documentario":
+                itemsField(k, "Frases curtas separadas por vírgula (ex.: UM VÍDEO., 7 EFEITOS.)")
+                TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
+                TextField("Rótulo pequeno do topo (opcional)", text: $cards[k].sub)
+            case "vidro":
+                TextField("Número ou palavra grande", text: $cards[k].title)
+                TextField("Legenda do número", text: $cards[k].sub)
+                itemsField(k, "3 widgets: Rótulo: valor; separados por ponto e vírgula", sep: ";")
+            case "orbita":
+                itemsField(k, "Nomes nas telas, separados por vírgula")
             default:
                 TextField("Título", text: $cards[k].title, axis: .vertical)
                 TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
             }
-            if cards[k].kind != "comando" {
+            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) {
                 Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
                                                    set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
                     ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
@@ -102,6 +125,11 @@ struct CardsEditSheet: View {
         }
     }
 
+    private func itemsField(_ k: Int, _ hint: String, sep: Character = ",") -> some View {
+        TextField(hint, text: Binding(get: { cards[k].items.joined(separator: sep == ";" ? "; " : ", ") },
+                                      set: { cards[k].items = $0.split(separator: sep).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(7).map { $0 } }), axis: .vertical)
+    }
+
     static func hex(_ c: Color) -> String {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -119,7 +147,9 @@ struct CardsEditSheet: View {
 
     private func save() {
         // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
-        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty) }.sorted { $0.start < $1.start }
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro"].contains($0.kind)) }.map { c -> MotionCard in
+            var c = c; if FxRenderer.kinds.contains(c.kind) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
+        }.sorted { $0.start < $1.start }
         for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
         let final = list, col = color

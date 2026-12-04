@@ -308,9 +308,13 @@ struct ExtrasOptions: View {
                 }
                 Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
             }
+            Toggle("Efeitos especiais (holofote, documentário, vidro, órbita)", isOn: $studio.params.fx)
+            if studio.params.fx {
+                Text("A IA escolhe até 2 momentos fortes: texto neon atrás da sua cabeça, você em preto e branco com frases atrás, widgets de vidro em volta ou telas girando ao seu redor. Usam o recorte da pessoa, então a edição fica um pouco mais lenta.").font(.caption2).foregroundStyle(.secondary)
+            }
             Toggle("Figurinhas animadas (✅ ❌ 📌 💡 ⚠️) quando você fala", isOn: $studio.params.stickers)
             Picker("Transições entre frases", selection: $studio.params.transitions) {
-                Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch")
+                Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch"); Text("Pontinhos").tag("pontos")
             }
             Text("As transições entram só quando muda de frase, no máximo a cada 3 s.").font(.caption2).foregroundStyle(.secondary)
         }

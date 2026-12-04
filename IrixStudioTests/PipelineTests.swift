@@ -725,5 +725,39 @@ final class PipelineTests: XCTestCase {
         let rr = MotionCards.rules([Sentence(id: 0, text: "Eu gastava 5 mil reais por mês", start: 0, end: 2, wordIdx: []), Sentence(id: 1, text: "Hoje faço tudo com inteligência artificial", start: 2, end: 4, wordIdx: [], score: 2)])
         XCTAssertTrue(rr.contains { $0.1.kind == "numero" && $0.1.title.contains("5") })
     }
+
+    func testFxAndNewCards() throws {
+        var tl = Timeline(sourceWidth: 1080, sourceHeight: 1920, width: 1080, height: 1920, fps: 30, clips: [])
+        tl.cards = [
+            MotionCard(kind: "grafico", start: 0, end: 5, title: "Meus Reels mais vistos", items: ["Papai: 2,3 mi", "Duelo: 512 mil", "7 vezes: 369 mil", "Ao vivo: 302 mil", "3D: 141 mil"]),
+            MotionCard(kind: "checklist", start: 6, end: 11, title: "O IRIX está editando", items: ["Achou o seu rosto", "Recortou você do fundo", "Corrigiu a cor", "Renderizou em Full HD"]),
+            MotionCard(kind: "editor", start: 12, end: 17, title: "IRIX renderiza"),
+            MotionCard(kind: "holofote", start: 18, end: 22, title: "Edit IA"),
+            MotionCard(kind: "documentario", start: 23, end: 27, highlight: "zero apps.", sub: "Uma série de IA sem código", items: ["Um vídeo.", "7 efeitos.", "Zero apps."]),
+            MotionCard(kind: "vidro", start: 28, end: 32, title: "7", sub: "Reels mais vistos", items: ["Visualizações: 2,3 mi", "Agora: editando", "HD"]),
+            MotionCard(kind: "orbita", start: 33, end: 37, items: ["Editor", "Vídeo", "Legenda", "Áudio", "Capa"]),
+        ]
+        let cr = CardRenderer(tl), fr = FxRenderer(tl)
+        XCTAssertFalse(fr.isEmpty)
+        let ctx = CIContext()
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let bg = CIFilter(name: "CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 0, y: 1920),
+                                                                  "inputColor0": CIColor(red: 0.3, green: 0.25, blue: 0.2), "inputColor1": CIColor(red: 0.55, green: 0.6, blue: 0.65)])!.outputImage!.cropped(to: frame)
+        var tiles: [UIImage] = []
+        for t in [4.0, 10.5, 15.0, 20.0, 26.5, 31.0, 35.0, 18.25] {
+            var img = bg
+            if fr.active(t) { img = fr.apply(img, t: t) }
+            if let ov = cr.overlay(at: t) { img = ov.composited(over: img) }
+            let cg = try XCTUnwrap(ctx.createCGImage(img, from: frame))
+            tiles.append(UIImage(cgImage: cg))
+        }
+        let tw: CGFloat = 180, th: CGFloat = 320
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * 4, height: th * 2)).image { _ in
+            for (k, im) in tiles.enumerated() { im.draw(in: CGRect(x: CGFloat(k % 4) * tw, y: CGFloat(k / 4) * th, width: tw, height: th)) }
+        }
+        print("FRAME_fx_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "\nFRAME_END")
+        let d = MotionCards.chartData(["A: 2,3 mi", "B: 512 mil", "C: 80"])
+        XCTAssertEqual(d[0].1, 2_300_000, accuracy: 1); XCTAssertEqual(d[1].1, 512_000, accuracy: 1)
+    }
 }
 

@@ -459,7 +459,7 @@ final class Studio: ObservableObject {
                 setProgress("\(vid): Criando os cartões animados", 0.07)
                 var cards: [MotionCard]
                 if let m = p.cardsManual { cards = m.filter { $0.start < tl.duration - 0.5 }.map { var c = $0; c.end = min(c.end, tl.duration); return c } }
-                else { cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, log: &notes) }
+                else { cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, fx: p.fx, log: &notes) }
                 if !cards.isEmpty {
                     // o cartão manda no topo: imagens automáticas que cruzam com ele saem
                     tl.broll.removeAll { b in !b.manual && b.react == nil && cards.contains { b.outStart < $0.end + 0.2 && $0.start < b.outEnd + 0.2 } }

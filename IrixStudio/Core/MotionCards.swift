@@ -50,22 +50,52 @@ enum MotionCards {
         return "sparkles"
     }
 
+    /// "Rótulo: valor" → (rótulo, número para a barra, valor como foi escrito)
+    static func chartData(_ items: [String]) -> [(String, Double, String)] {
+        var out: [(String, Double, String)] = []
+        for it in items.prefix(7) {
+            let parts = it.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            let label = parts.first ?? it, val = parts.count > 1 ? parts[1] : ""
+            var num = -1.0
+            if let r = val.range(of: #"\d+([.,]\d+)?"#, options: .regularExpression) {
+                let raw = String(val[r])
+                if raw.contains(","), !raw.contains(".") { num = Double(raw.replacingOccurrences(of: ",", with: ".")) ?? -1 }
+                else if raw.contains("."), raw.split(separator: ".").last?.count == 3 { num = Double(raw.replacingOccurrences(of: ".", with: "")) ?? -1 }
+                else { num = Double(raw) ?? -1 }
+                let low = val.lowercased()
+                if low.contains("bi") { num *= 1_000_000_000 } else if low.contains("mil") || low.hasSuffix("k") { num *= 1_000 } else if low.contains("mi") { num *= 1_000_000 }
+            }
+            out.append((label, num, val))
+        }
+        if out.allSatisfy({ $0.1 < 0 }) { let n = out.count; out = out.enumerated().map { ($0.element.0, Double(n - $0.offset), $0.element.2) } }
+        else { out = out.map { ($0.0, max(0, $0.1), $0.2) } }
+        return out
+    }
+
     // MARK: planejamento
 
     /// escolhe os momentos e o conteúdo dos cartões (IA grátis; sem IA, regras simples)
-    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, log: inout [String]) async -> [MotionCard] {
+    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, fx: Bool = false, log: inout [String]) async -> [MotionCard] {
         let sents = an.sentences.sorted { $0.start < $1.start }.filter { tl.mapTime($0.start + 0.05) != nil }
         guard sents.count >= 2 else { return [] }
         var raw: [(Int, MotionCard)] = []
         if let llm {
-            do { raw = try await askAI(llm, sents, duration: tl.duration) }
+            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx) }
             catch { log.append("Cartões: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
         }
         if raw.isEmpty { raw = rules(sents) }
         return place(raw, sents, tl)
     }
 
-    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double) async throws -> [(Int, MotionCard)] {
+    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double, fx: Bool = false) async throws -> [(Int, MotionCard)] {
+        let fxPart = fx ? """
+        Efeitos especiais de tela cheia (no máximo 2 no vídeo, em frases fortes, nunca no primeiro segundo):
+        - "holofote": frase de impacto vira título neon gigante ATRÁS da cabeça da pessoa. "titulo" = 1 a 3 palavras.
+        - "documentario": tom de revelação; a pessoa fica em preto e branco e frases grandes aparecem atrás dela. "itens" = 2 a 4 frases curtíssimas (até 3 palavras cada, ex.: "UM VÍDEO.", "7 EFEITOS."); "destaque" = uma palavra para colorir; "texto" = rótulo pequeno do topo (opcional).
+        - "vidro": widgets de vidro em volta da pessoa. "titulo" = número ou palavra grande; "texto" = legenda dele; "itens" = 3 "Rótulo: valor" (ex.: "Visualizações: 2,3 mi", "Agora: editando", "HD").
+        - "orbita": quando a pessoa cita apps, ferramentas ou etapas; telas de celular giram em volta dela. "itens" = 3 a 5 nomes curtos.
+        """ : ""
+
         let want = max(2, min(7, Int((duration / 11).rounded())))
         let list = sents.enumerated().map { "\($0.offset): \($0.element.text)" }.joined(separator: "\n")
         let sys = """
@@ -76,6 +106,10 @@ enum MotionCards {
         - "lista": quando a frase enumera coisas. "itens" = 2 a 4 itens de 1 a 3 palavras; "titulo" opcional curto.
         - "comando": quando a pessoa pede algo a uma IA ou a um sistema. "titulo" = o pedido como frase curta (até 7 palavras), escrito como se fosse digitado.
         - "icone": ideia simples que um ícone representa bem. "titulo" até 3 palavras.
+        - "grafico": quando a pessoa compara quantidades ou fala de resultados. "itens" = 3 a 6 barras "Rótulo: valor" (valor só se foi dito; senão só o rótulo, do maior para o menor); "titulo" curto.
+        - "checklist": passos ou etapas que a pessoa cumpre ou ensina. "itens" = 3 a 5 passos curtos; "titulo" opcional.
+        - "editor": quando a pessoa fala de editar, montar ou produzir algo. "titulo" curto (nome do painel); "itens" opcional = 3 a 5 nomes de trilhas (ex.: corte, legenda, zoom, som).
+        \(fxPart)
         Use só o que a pessoa disse: não invente números, nomes nem promessas. Varie os tipos. "etiqueta" opcional de 1 palavra em maiúsculas (HOJE, ANTES, DEPOIS, DICA, ERRO, PASSO 1…).
         "icone" = uma destas chaves: \(icons.keys.sorted().joined(separator: ", ")).
         Responda {"cartoes":[{"frase":0,"tipo":"titulo","etiqueta":"","titulo":"","destaque":"","texto":"","acima":"","itens":[],"icone":""}]}
@@ -88,13 +122,14 @@ enum MotionCards {
             guard idx >= 0, idx < sents.count else { continue }
             func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             var kind = s("tipo").lowercased()
-            if !["titulo", "numero", "lista", "comando", "icone"].contains(kind) { kind = "titulo" }
+            if !["titulo", "numero", "lista", "comando", "icone", "grafico", "checklist", "editor"].contains(kind) && !(fx && FxRenderer.kinds.contains(kind)) { kind = "titulo" }
             var c = MotionCard(kind: kind, start: 0, end: 0)
             c.title = s("titulo"); c.highlight = s("destaque"); c.sub = s("texto"); c.top = s("acima"); c.tag = s("etiqueta").uppercased()
             c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 }
             c.icon = s("icone").isEmpty ? iconFor(sents[idx].text + " " + c.title) : symbol(s("icone"))
-            if kind == "lista" && c.items.count < 2 { c.kind = "titulo" }
-            if c.title.isEmpty && c.kind != "lista" { continue }
+            c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(kind == "grafico" ? 6 : kind == "orbita" ? 5 : 4).map { $0 }
+            if ["lista", "grafico", "checklist", "documentario", "orbita"].contains(kind) && c.items.count < 2 { c.kind = c.title.isEmpty ? "titulo" : (fx && kind == "documentario" ? "holofote" : "titulo") }
+            if c.title.isEmpty && !["lista", "grafico", "checklist", "documentario", "orbita", "editor", "vidro"].contains(c.kind) { continue }
             res.append((idx, c))
         }
         return res
@@ -139,10 +174,11 @@ enum MotionCards {
             guard let a0 = tl.mapTime(s.start + 0.02) else { continue }
             let a = max(0.15, a0)
             var e = (tl.mapTime(s.end - 0.02) ?? a + 3) + 0.5
-            let want = c0.kind == "lista" ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "comando" ? 3.6 : 3.0
+            let want: Double = ["lista", "checklist"].contains(c0.kind) ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "grafico" ? 4 : c0.kind == "editor" ? 4.5 : c0.kind == "comando" ? 3.6 : FxRenderer.kinds.contains(c0.kind) ? 4 : 3.0
             e = min(max(e, a + want), a + 6, tl.duration - 0.2)
             guard e - a >= 1.8 else { continue }
             if busy.contains(where: { a < $0.1 + 0.3 && $0.0 < e + 0.3 }) { continue }
+            if FxRenderer.kinds.contains(c0.kind) && out.filter({ FxRenderer.kinds.contains($0.kind) }).count >= 2 { continue }
             if let last = out.last {
                 if a < last.end + 0.8 { continue }
                 if a - last.start < 4 { continue }
@@ -171,7 +207,7 @@ enum MotionCards {
             }
             let head = tops.isEmpty ? 0.2 : tops.min()!
             let need = topMargin + band + 0.015 - head
-            cards[k].push = max(0, min(0.4, need))
+            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) ? 0 : max(0, min(0.4, need))
         }
         tl.cards = cards
     }
@@ -180,7 +216,7 @@ enum MotionCards {
 // MARK: desenho (pré-montado uma vez; a cada quadro só move, aumenta e esmaece)
 
 final class CardRenderer {
-    struct Layer { var img: CIImage; var appear: Double; var anim: String; var reveal: CGFloat = 0; var dur: Double = 0.3 }
+    struct Layer { var img: CIImage; var appear: Double; var anim: String; var reveal: CGFloat = 0; var dur: Double = 0.3; var vanish: Double = .infinity }
     struct Built { var card: MotionCard; var panel: CIImage; var layers: [Layer]; var origin: CGPoint }
     private var built: [Built] = []
     let W: CGFloat, H: CGFloat
@@ -189,7 +225,7 @@ final class CardRenderer {
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
-        for c in tl.cards ?? [] { if let b = build(c) { built.append(b) } }
+        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
     var isEmpty: Bool { built.isEmpty }
@@ -206,6 +242,7 @@ final class CardRenderer {
         let total = inE * outE
         var img = Self.alpha(b.panel, total)
         for l in b.layers {
+            if u >= l.vanish { continue }
             let e = Self.ease((u - l.appear) / l.dur)
             guard e > 0.001 else { continue }
             var li = l.img
@@ -219,12 +256,18 @@ final class CardRenderer {
             case "type":
                 let r = max(0, min(1, (u - l.appear) / max(0.2, l.dur)))
                 li = li.cropped(to: CGRect(x: ex.minX, y: ex.minY, width: r >= 1 ? ex.width : max(1, l.reveal * r), height: ex.height))
+            case "rise":
+                li = li.cropped(to: CGRect(x: ex.minX, y: ex.minY, width: ex.width, height: ex.height * e))
+            case "sweep":
+                li = li.transformed(by: CGAffineTransform(translationX: l.reveal * CGFloat(max(0, min(1, (u - l.appear) / max(0.2, l.dur)))), y: 0))
+            case "show":
+                break
             case "slide":
                 li = li.transformed(by: CGAffineTransform(translationX: -CGFloat(1 - e) * 40, y: 0))
             default:   // sobe e aparece
                 li = li.transformed(by: CGAffineTransform(translationX: 0, y: -CGFloat(1 - e) * 26))
             }
-            img = Self.alpha(li, (l.anim == "type" ? 1 : e) * total).composited(over: img)
+            img = Self.alpha(li, (["type", "sweep", "rise", "show"].contains(l.anim) ? 1 : e) * total).composited(over: img)
         }
         let dy = CGFloat(1 - inE) * H * 0.025
         return img.transformed(by: CGAffineTransform(translationX: b.origin.x, y: b.origin.y + dy))
@@ -297,8 +340,8 @@ final class CardRenderer {
         }) else { return nil }
 
         var layers: [CardRenderer.Layer] = []
-        func add(_ img: CIImage?, _ appear: Double, _ anim: String, reveal: CGFloat = 0, dur: Double = 0.3) {
-            if let img { layers.append(.init(img: img, appear: appear, anim: anim, reveal: reveal, dur: dur)) }
+        func add(_ img: CIImage?, _ appear: Double, _ anim: String, reveal: CGFloat = 0, dur: Double = 0.3, vanish: Double = .infinity) {
+            if let img { layers.append(.init(img: img, appear: appear, anim: anim, reveal: reveal, dur: dur, vanish: vanish)) }
         }
         var y = pad * 0.8
         // etiqueta
@@ -405,6 +448,119 @@ final class CardRenderer {
                 self.symbolImage("checkmark", size: s.height * 0.4, color: .white)?.draw(in: CGRect(x: s.height * 0.25, y: s.height * 0.25, width: s.height * 0.5, height: s.height * 0.5))
                 (done as NSString).draw(at: CGPoint(x: s.height * 0.85, y: (s.height - f.lineHeight) / 2), withAttributes: [.font: f, .foregroundColor: UIColor.white])
             }, 0.45 + typeDur, "pop", dur: 0.3)
+
+        case "grafico":
+            // barras crescendo, com o valor em cima
+            if !c.title.isEmpty {
+                let f = anton(ph * 0.12)
+                let r = CGRect(x: pad, y: y, width: inner, height: f.lineHeight)
+                add(layer(r, ph: ph) { _, s in self.attributed(c.title, highlight: c.highlight, font: f).draw(in: CGRect(origin: .zero, size: s)) }, 0.08, "up")
+                y = r.maxY + ph * 0.02
+            }
+            let data = MotionCards.chartData(c.items)
+            let n = max(1, data.count)
+            let base = ph - pad * 0.55 - ph * 0.08
+            let top = y + ph * 0.09
+            let slot = inner / CGFloat(n), bw = slot * 0.62
+            let mx = max(0.0001, data.map(\.1).max() ?? 1)
+            for (k, d) in data.enumerated() {
+                let h = max(ph * 0.03, (base - top) * CGFloat(d.1 / mx))
+                let x = pad + CGFloat(k) * slot + (slot - bw) / 2
+                let br = CGRect(x: x, y: base - h, width: bw, height: h)
+                add(layer(br, ph: ph) { g, s in
+                    g.setFillColor((k == 0 ? acc : acc.withAlphaComponent(0.55)).cgColor)
+                    g.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), byRoundingCorners: [.topLeft, .topRight], cornerRadii: CGSize(width: bw * 0.18, height: bw * 0.18)).cgPath); g.fillPath()
+                }, 0.25 + Double(k) * 0.12, "rise", dur: 0.5)
+                let vf = font(min(ph * 0.06, slot * 0.22), .heavy)
+                let vr = CGRect(x: pad + CGFloat(k) * slot, y: br.minY - vf.lineHeight * 1.05, width: slot, height: vf.lineHeight)
+                let para = NSMutableParagraphStyle(); para.alignment = .center
+                add(layer(vr, ph: ph) { _, s in (d.2 as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: vf, .foregroundColor: UIColor.white, .paragraphStyle: para]) }, 0.6 + Double(k) * 0.12, "pop")
+                let lf = font(min(ph * 0.05, slot * 0.2), .semibold)
+                let lr = CGRect(x: pad + CGFloat(k) * slot, y: base + ph * 0.012, width: slot, height: lf.lineHeight)
+                add(layer(lr, ph: ph) { _, s in (d.0 as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: lf, .foregroundColor: UIColor.white.withAlphaComponent(0.75), .paragraphStyle: para]) }, 0.15, "up")
+            }
+            add(layer(CGRect(x: pad, y: base, width: inner, height: 2), ph: ph) { g, s in g.setFillColor(UIColor.white.withAlphaComponent(0.35).cgColor); g.fill(CGRect(origin: .zero, size: s)) }, 0.1, "grow", dur: 0.4)
+
+        case "checklist":
+            // passos que vão ganhando ✓
+            if !c.title.isEmpty {
+                let f = font(ph * 0.068, .heavy)
+                let r = CGRect(x: pad, y: y, width: inner, height: f.lineHeight * 1.1)
+                add(layer(r, ph: ph) { _, s in
+                                        (c.title as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: UIColor.white])
+                }, 0.05, "up")
+                y = r.maxY + ph * 0.015
+            }
+            let items = c.items.isEmpty ? ["Passo 1", "Passo 2", "Passo 3"] : c.items
+            let n = items.count
+            let rh = min(ph * 0.15, (ph - y - pad * 0.5) / CGFloat(n))
+            let dur = c.end - c.start
+            let step = min(0.9, max(0.35, (dur * 0.7) / Double(n)))
+            for (k, it) in items.enumerated() {
+                let ry = y + CGFloat(k) * rh
+                let cs = rh * 0.56
+                let cr = CGRect(x: pad, y: ry + (rh - cs) / 2, width: cs, height: cs)
+                let doneAt = 0.4 + Double(k) * step
+                add(layer(cr, ph: ph) { g, s in g.setStrokeColor(UIColor.white.withAlphaComponent(0.4).cgColor); g.setLineWidth(2.5); g.strokeEllipse(in: CGRect(origin: .zero, size: s).insetBy(dx: 2, dy: 2)) }, 0.1 + Double(k) * 0.08, "up")
+                add(layer(cr, ph: ph) { g, s in
+                    g.setFillColor(UIColor(red: 0.16, green: 0.78, blue: 0.42, alpha: 1).cgColor); g.fillEllipse(in: CGRect(origin: .zero, size: s).insetBy(dx: 1, dy: 1))
+                    self.symbolImage("checkmark", size: s.width * 0.45, color: .white)?.draw(in: CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.24, dy: s.width * 0.24))
+                }, doneAt, "pop", dur: 0.25)
+                let f = font(rh * 0.4, .bold)
+                let tr = CGRect(x: cr.maxX + pad * 0.5, y: ry + (rh - f.lineHeight) / 2, width: inner - cs - pad * 0.5, height: f.lineHeight)
+                add(layer(tr, ph: ph) { _, s in (it as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: UIColor.white.withAlphaComponent(0.45)]) }, 0.1 + Double(k) * 0.08, "up", vanish: doneAt + 0.1)
+                add(layer(tr, ph: ph) { _, s in (it as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: f, .foregroundColor: UIColor.white]) }, doneAt, "show")
+            }
+
+        case "editor":
+            // painel imitando um editor: trilhas enchendo, agulha andando e porcentagem subindo
+            let hf = UIFont.monospacedSystemFont(ofSize: ph * 0.05, weight: .semibold)
+            let head = (c.title.isEmpty ? "IRIX · EDITOR" : c.title.uppercased())
+            add(layer(CGRect(x: pad, y: y, width: inner, height: hf.lineHeight * 1.2), ph: ph) { g, s in
+                for (j, col) in [UIColor.systemRed, UIColor.systemYellow, UIColor.systemGreen].enumerated() { g.setFillColor(col.cgColor); g.fillEllipse(in: CGRect(x: CGFloat(j) * hf.lineHeight * 0.9, y: hf.lineHeight * 0.25, width: hf.lineHeight * 0.6, height: hf.lineHeight * 0.6)) }
+                (head as NSString).draw(at: CGPoint(x: hf.lineHeight * 3, y: 0), withAttributes: [.font: hf, .foregroundColor: UIColor.white.withAlphaComponent(0.8)])
+            }, 0.05, "up")
+            y += hf.lineHeight * 1.5
+            let tracks = c.items.isEmpty ? ["corte", "legenda", "zoom", "efeitos", "som"] : Array(c.items.prefix(5))
+            let pctH = ph * 0.12
+            let th = min(ph * 0.1, (ph - y - pad * 0.5 - pctH) / CGFloat(tracks.count))
+            let lw = inner * 0.22
+            let tw = inner - lw
+            let cols: [UIColor] = [acc, UIColor(red: 0.45, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.2, green: 0.75, blue: 0.6, alpha: 1), UIColor(red: 0.95, green: 0.4, blue: 0.55, alpha: 1), UIColor(white: 0.85, alpha: 1)]
+            let total = max(1.5, (c.end - c.start) * 0.75)
+            for (k, nm) in tracks.enumerated() {
+                let ry = y + CGFloat(k) * th
+                let lf = UIFont.monospacedSystemFont(ofSize: th * 0.42, weight: .medium)
+                add(layer(CGRect(x: pad, y: ry, width: lw, height: th), ph: ph) { _, s in (nm.lowercased() as NSString).draw(at: CGPoint(x: 0, y: (s.height - lf.lineHeight) / 2), withAttributes: [.font: lf, .foregroundColor: UIColor.white.withAlphaComponent(0.6)]) }, 0.1, "up")
+                add(layer(CGRect(x: pad + lw, y: ry + th * 0.15, width: tw, height: th * 0.7), ph: ph) { g, s in
+                    var x: CGFloat = 0, j = 0
+                    while x < s.width {
+                        let w = s.width * CGFloat([0.16, 0.22, 0.12, 0.28, 0.18][(j + k) % 5])
+                        g.setFillColor(cols[k % cols.count].withAlphaComponent(k == 4 ? 0.5 : 0.9).cgColor)
+                        if k == 4 {
+                            var xx = x; while xx < min(s.width, x + w - 3) { let hh = s.height * CGFloat(0.2 + 0.8 * abs(sin(Double(xx) * 0.13))); g.fill(CGRect(x: xx, y: (s.height - hh) / 2, width: 2, height: hh)); xx += 4 }
+                        } else {
+                            g.addPath(UIBezierPath(roundedRect: CGRect(x: x, y: 0, width: max(4, w - 4), height: s.height), cornerRadius: s.height * 0.25).cgPath); g.fillPath()
+                        }
+                        x += w; j += 1
+                    }
+                }, 0.15 + Double(k) * 0.1, "grow", dur: total)
+            }
+            let tracksBottom = y + CGFloat(tracks.count) * th
+            add(layer(CGRect(x: pad + lw - 1, y: y - th * 0.2, width: 3, height: tracksBottom - y + th * 0.2), ph: ph) { g, s in g.setFillColor(UIColor.white.cgColor); g.fill(CGRect(origin: .zero, size: s)) }, 0.15, "sweep", reveal: tw, dur: total)
+            // porcentagem (imagens prontas de 0 a 100)
+            let pf = UIFont.monospacedDigitSystemFont(ofSize: pctH * 0.7, weight: .heavy)
+            let pr = CGRect(x: pad + inner * 0.6, y: tracksBottom + ph * 0.01, width: inner * 0.4, height: pctH)
+            let steps = 20
+            for k in 0...steps {
+                let at = 0.15 + total * Double(k) / Double(steps)
+                let para = NSMutableParagraphStyle(); para.alignment = .right
+                add(layer(pr, ph: ph) { _, s in ("\(k * 100 / steps)%" as NSString).draw(in: CGRect(origin: .zero, size: s), withAttributes: [.font: pf, .foregroundColor: k == steps ? acc : UIColor.white, .paragraphStyle: para]) },
+                    at, "show", vanish: k == steps ? .infinity : 0.15 + total * Double(k + 1) / Double(steps))
+            }
+            add(layer(CGRect(x: pad, y: tracksBottom + ph * 0.045, width: inner * 0.55, height: ph * 0.035), ph: ph) { g, s in
+                g.setFillColor(acc.cgColor); g.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: s.height / 2).cgPath); g.fillPath()
+            }, 0.15, "grow", dur: total)
 
         case "icone":
             let isz = ph * 0.38
