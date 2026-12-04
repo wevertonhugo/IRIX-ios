@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import AVFoundation
 
 /// editar os cartões animados: texto, destaque, etiqueta, tipo, ícone, tempo; apagar e criar
@@ -12,7 +13,9 @@ struct CardsEditSheet: View {
 
     static let kinds: [(String, String)] = [("titulo", "Título"), ("numero", "Número"), ("lista", "Lista"), ("comando", "Comando digitado"), ("icone", "Ícone"),
                                             ("grafico", "Gráfico de barras"), ("checklist", "Checklist"), ("editor", "Linha do tempo (editor)"),
-                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D")]
+                                            ("holofote", "Holofote (texto atrás de você)"), ("documentario", "Documentário (P&B)"), ("vidro", "Widgets de vidro"), ("orbita", "Órbita 3D"),
+                                            ("antes_depois", "Antes e depois"), ("riscado", "Frase riscada"), ("apps", "Ícones com notificação"), ("proibido", "Ícones proibidos"),
+                                            ("cta", "Botão com cursor e seta"), ("preco", "Etiqueta de preço"), ("selo", "Selo redondo"), ("objeto", "Objeto sobre a cabeça"), ("circulo", "Círculo desenhado")]
     static let iconKeys = MotionCards.icons.keys.sorted()
 
     var body: some View {
@@ -97,6 +100,30 @@ struct CardsEditSheet: View {
                 itemsField(k, "3 widgets: Rótulo: valor; separados por ponto e vírgula", sep: ";")
             case "orbita":
                 itemsField(k, "Nomes nas telas, separados por vírgula")
+            case "antes_depois":
+                TextField("Texto no DEPOIS (opcional)", text: $cards[k].title)
+                Text("As miniaturas usam o próprio vídeo: ANTES sem tratamento, DEPOIS editado.").font(.caption).foregroundStyle(.secondary)
+            case "riscado":
+                TextField("Frase que leva o risco", text: $cards[k].title, axis: .vertical)
+            case "apps", "proibido":
+                itemsField(k, "Nomes separados por vírgula")
+                PhotosPicker(selection: Binding(get: { [] }, set: { items in Task { await addLogos(k, items) } }), maxSelectionCount: 5, matching: .images) {
+                    Label("Usar imagens de logos (opcional)", systemImage: "photo.on.rectangle")
+                }
+                if cards[k].items.contains(where: { $0.hasPrefix("/") }) { Button("Voltar para ícones genéricos") { cards[k].items = cards[k].items.filter { !$0.hasPrefix("/") } }.font(.caption) }
+            case "cta":
+                TextField("Texto do botão (ex.: Saiba mais)", text: $cards[k].title)
+                TextField("Rabisco apontando (ex.: aqui)", text: $cards[k].sub)
+            case "preco":
+                TextField("Preço (ex.: R$ 37)", text: $cards[k].title)
+                TextField("Preço antigo riscado (opcional)", text: $cards[k].sub)
+            case "selo":
+                TextField("Número (ex.: 30)", text: $cards[k].title)
+                TextField("Texto pequeno (ex.: dias)", text: $cards[k].sub)
+            case "objeto":
+                TextField("Etiqueta (opcional, ex.: R$ 0,00)", text: $cards[k].sub)
+            case "circulo":
+                circleSliders(k)
             case "ui_prompt":
                 TextField("Comando digitado (ex.: edita esse vídeo)", text: $cards[k].title)
                 itemsField(k, "Caixa ao lado: 3 palavras, a do meio grande (ex.: APENAS, 1, PROMPT)")
@@ -118,7 +145,7 @@ struct CardsEditSheet: View {
                 TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
             }
-            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) {
+            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) && !(OverlayRenderer.kinds.contains(cards[k].kind) && cards[k].kind != "objeto") {
                 Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
                                                    set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
                     ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
@@ -139,6 +166,28 @@ struct CardsEditSheet: View {
         } header: {
             Text(String(format: "Cartão %d · %.1f s", k + 1, cards[k].start))
         }
+    }
+
+    private func circleSliders(_ k: Int) -> some View {
+        let v = (cards[k].items.first ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let cur = v.count == 4 ? v : [0.5, 0.62, 0.6, 0.09]
+        func bind(_ i: Int) -> Binding<Double> {
+            Binding(get: { cur[i] }, set: { nv in var c = cur; c[i] = nv; cards[k].items = [c.map { String(format: "%.3f", $0) }.joined(separator: ",")] })
+        }
+        return VStack(alignment: .leading) {
+            Text("Onde fica o círculo (veja na prévia depois de concluir)").font(.caption).foregroundStyle(.secondary)
+            HStack { Text("Lado").frame(width: 70, alignment: .leading); Slider(value: bind(0), in: 0.1...0.9) }
+            HStack { Text("Altura").frame(width: 70, alignment: .leading); Slider(value: bind(1), in: 0.05...0.95) }
+            HStack { Text("Largura").frame(width: 70, alignment: .leading); Slider(value: bind(2), in: 0.1...0.95) }
+            HStack { Text("Altura do traço").frame(width: 70, alignment: .leading); Slider(value: bind(3), in: 0.03...0.4) }
+        }
+    }
+
+    private func addLogos(_ k: Int, _ items: [PhotosPickerItem]) async {
+        var paths: [String] = []
+        for it in items { if let m = try? await it.loadTransferable(type: PickedMedia.self) { paths.append(m.url.path) } }
+        guard !paths.isEmpty, k < cards.count else { return }
+        cards[k].items = paths
     }
 
     private func itemsField(_ k: Int, _ hint: String, sep: Character = ",") -> some View {
@@ -163,8 +212,8 @@ struct CardsEditSheet: View {
 
     private func save() {
         // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
-        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro"].contains($0.kind) && !$0.kind.hasPrefix("ui_")) }.map { c -> MotionCard in
-            var c = c; if FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro", "antes_depois", "circulo", "objeto", "cta"].contains($0.kind) && !$0.kind.hasPrefix("ui_")) }.map { c -> MotionCard in
+            var c = c; if FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) || (OverlayRenderer.kinds.contains(c.kind) && !["antes_depois", "apps", "proibido"].contains(c.kind)) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
         }.sorted { $0.start < $1.start }
         for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
@@ -175,5 +224,83 @@ struct CardsEditSheet: View {
             t.cardColor = col
         }
         dismiss()
+    }
+}
+
+/// galeria de estilos de legenda: prévia de cada estilo com cada cor de destaque
+struct CaptionGallerySheet: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var color = "amarelo"
+    static let styles: [(String, String)] = [("karaoke", "Karaokê"), ("moderna", "Moderna"), ("impacto", "Impacto"), ("caixa", "Caixa"),
+                                             ("classica", "Clássica"), ("minima", "Mínima"), ("elegante", "Elegante")]
+    static let colors = ["amarelo", "verde", "rosa", "roxo", "ciano", "laranja", "branco"]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Self.colors, id: \.self) { c in
+                            Button { color = c } label: {
+                                Circle().fill(Color(uiColor: CaptionRenderer.highlights[c] ?? .yellow)).frame(width: 30, height: 30)
+                                    .overlay(Circle().stroke(Color.white, lineWidth: color == c ? 3 : 0))
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal)
+                }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    ForEach(Self.styles, id: \.0) { id, name in
+                        Button {
+                            studio.params.captionStyle = id; studio.params.captionHighlight = color; studio.params.captions = true
+                            dismiss()
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(uiImage: Self.preview(id, color)).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(studio.params.captionStyle == id ? irixAccent : .clear, lineWidth: 3))
+                                Text(name).font(.caption.weight(.semibold))
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }.padding()
+                Text("Toque num estilo para usar. Depois dá para mudar fonte, tamanho e posição nas opções de legenda.").font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            .navigationTitle("Estilos de legenda").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+        }
+    }
+
+    /// desenha uma amostra do estilo (sem precisar de vídeo)
+    static func preview(_ style: String, _ color: String) -> UIImage {
+        let size = CGSize(width: 360, height: 300)
+        guard let d = CaptionRenderer.defs[style] else { return UIImage() }
+        let acc = CaptionRenderer.highlights[color] ?? d.accent
+        let upper = ["karaoke", "moderna", "impacto"].contains(style)
+        let words = (upper ? "VOCÊ PRECISA DISSO" : style == "minima" ? "você precisa disso" : "Você precisa disso").split(separator: " ").map(String.init)
+        let fsz = min(64, 640 * CGFloat(d.rel) * 0.62)
+        let font = CaptionRenderer.uiFont(d.font, size: fsz)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let g = ctx.cgContext
+            let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(red: 0.25, green: 0.22, blue: 0.2, alpha: 1).cgColor, UIColor(red: 0.1, green: 0.12, blue: 0.14, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+            g.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            let para = NSMutableParagraphStyle(); para.alignment = .center
+            let text = NSMutableAttributedString()
+            for (i, w) in words.enumerated() {
+                let col: UIColor = (style == "karaoke" ? i <= 1 : i == 1) ? acc : d.prim
+                text.append(NSAttributedString(string: (i == 0 ? "" : " ") + w, attributes: [.font: font, .foregroundColor: col, .paragraphStyle: para]))
+            }
+            let r = text.boundingRect(with: CGSize(width: size.width - 40, height: 400), options: [.usesLineFragmentOrigin], context: nil)
+            let box = CGRect(x: 20, y: (size.height - r.height) / 2, width: size.width - 40, height: r.height)
+            if d.box {
+                g.setFillColor(UIColor.black.withAlphaComponent(0.6).cgColor)
+                g.fill(CGRect(x: (size.width - r.width) / 2 - 12, y: box.minY - 6, width: r.width + 24, height: r.height + 12))
+            } else if d.border > 0 {
+                let stroke = NSMutableAttributedString(attributedString: text)
+                stroke.addAttributes([.strokeColor: d.outline, .strokeWidth: d.border * 1.4, .foregroundColor: d.outline], range: NSRange(location: 0, length: stroke.length))
+                stroke.draw(with: box, options: [.usesLineFragmentOrigin], context: nil)
+            }
+            if d.shadow > 0 { g.setShadow(offset: CGSize(width: 0, height: 2), blur: CGFloat(d.shadow * 3), color: UIColor.black.withAlphaComponent(0.6).cgColor) }
+            text.draw(with: box, options: [.usesLineFragmentOrigin], context: nil)
+        }
     }
 }

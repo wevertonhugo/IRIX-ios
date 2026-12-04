@@ -791,5 +791,39 @@ final class PipelineTests: XCTestCase {
         }
         print("FRAME_live_BEGIN" + sheet.jpegData(compressionQuality: 0.75)!.base64EncodedString() + "\nFRAME_END")
     }
+
+    func testOverlays() throws {
+        var tl = Timeline(sourceWidth: 1080, sourceHeight: 1920, width: 1080, height: 1920, fps: 30, clips: [])
+        tl.cards = [
+            MotionCard(kind: "antes_depois", start: 0, end: 4, title: "editado"),
+            MotionCard(kind: "riscado", start: 5, end: 8, title: "já vou editar esse vídeo"),
+            MotionCard(kind: "apps", start: 9, end: 12, items: ["ChatGPT", "Claude", "CapCut", "Premiere"]),
+            MotionCard(kind: "proibido", start: 13, end: 16, items: ["Claude", "ChatGPT"]),
+            MotionCard(kind: "cta", start: 17, end: 21, title: "Saiba mais", sub: "aqui"),
+            MotionCard(kind: "preco", start: 22, end: 25, title: "R$ 37", sub: "R$ 97"),
+            MotionCard(kind: "selo", start: 26, end: 29, title: "30", sub: "dias"),
+            MotionCard(kind: "objeto", start: 30, end: 33, sub: "R$ 0,00", icon: "wallet.bifold.fill"),
+            MotionCard(kind: "circulo", start: 34, end: 37),
+        ]
+        let r = OverlayRenderer(tl)
+        XCTAssertFalse(r.isEmpty)
+        let ctx = CIContext()
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let edited = CIFilter(name: "CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 1080, y: 1920),
+                                                                      "inputColor0": CIColor(red: 0.6, green: 0.35, blue: 0.2), "inputColor1": CIColor(red: 0.15, green: 0.4, blue: 0.55)])!.outputImage!.cropped(to: frame)
+        let raw = edited.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.2])
+        var tiles: [UIImage] = []
+        for t in [3.0, 7.5, 11.5, 15.5, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0] {
+            let img = r.apply(edited, raw: raw, t: t)
+            tiles.append(UIImage(cgImage: try XCTUnwrap(ctx.createCGImage(img, from: frame))))
+        }
+        let tw: CGFloat = 180, th: CGFloat = 320
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * 5, height: th * 2)).image { _ in
+            for (k, im) in tiles.enumerated() { im.draw(in: CGRect(x: CGFloat(k % 5) * tw, y: CGFloat(k / 5) * th, width: tw, height: th)) }
+        }
+        print("FRAME_ov_BEGIN" + sheet.jpegData(compressionQuality: 0.75)!.base64EncodedString() + "\nFRAME_END")
+        // galeria de legendas desenha todos os estilos
+        for (id, _) in CaptionGallerySheet.styles { XCTAssertGreaterThan(CaptionGallerySheet.preview(id, "amarelo").size.width, 10, id) }
+    }
 }
 

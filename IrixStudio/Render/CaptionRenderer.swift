@@ -17,6 +17,8 @@ final class CaptionRenderer {
         "karaoke": StyleDef(font: "Inter Black", rel: 0.062, prim: .white, outline: .black, shadow: 1.2, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
         "minima": StyleDef(font: "Inter SemiBold", rel: 0.034, prim: .white, outline: UIColor.black.withAlphaComponent(0.55), shadow: 2.2, border: 3, box: false, accent: .white, vpos: 0.30),
         "classica": StyleDef(font: "Inter SemiBold", rel: 0.036, prim: .white, outline: UIColor.black.withAlphaComponent(0.5), shadow: 0, border: 10, box: true, accent: highlights["amarelo"]!, vpos: 0.12),
+        "impacto": StyleDef(font: "Anton", rel: 0.092, prim: .white, outline: .black, shadow: 2.0, border: 9, box: false, accent: highlights["amarelo"]!, vpos: 0.32),
+        "caixa": StyleDef(font: "Inter Black", rel: 0.046, prim: .white, outline: .clear, shadow: 0, border: 14, box: true, accent: highlights["amarelo"]!, vpos: 0.24),
         "elegante": StyleDef(font: "Inter Display Light", rel: 0.040, prim: UIColor(white: 0.96, alpha: 1), outline: UIColor.black.withAlphaComponent(0.6), shadow: 1.2, border: 0, box: false, accent: UIColor(red: 1, green: 0xD7 / 255.0, blue: 0x91 / 255.0, alpha: 1), vpos: 0.16),
     ]
 
@@ -42,8 +44,8 @@ final class CaptionRenderer {
     static func applyCase(_ t: String, _ c: String) -> String { c == "upper" ? t.uppercased() : c == "lower" ? t.lowercased() : t }
     static func clean(_ text: String, _ style: String) -> String {
         var t = text.trimmingCharacters(in: .whitespaces)
-        if ["moderna", "karaoke", "elegante", "minima"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…!?")) }
-        if style == "moderna" || style == "karaoke" { t = t.uppercased() }
+        if ["moderna", "impacto", "karaoke", "elegante", "minima"].contains(style) { t = t.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:…!?")) }
+        if style == "moderna" || style == "karaoke" || style == "impacto" { t = t.uppercased() }
         if style == "minima" { t = t.lowercased() }
         return t
     }
@@ -64,6 +66,7 @@ final class CaptionRenderer {
     let marginV: CGFloat
     let keyCol: UIColor
     let alignTop: Bool
+    let hookTopUntil: Double
     let maxWidth: CGFloat
     let events: [CaptionEvent]
     let title: TitleOverlay?
@@ -79,7 +82,7 @@ final class CaptionRenderer {
         def = Self.defs[style]!
         let cp = tl.captionPos
         var acc = def.accent
-        if let h = Self.highlights[cp.highlight], ["moderna", "karaoke", "classica"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
+        if let h = Self.highlights[cp.highlight], ["moderna", "impacto", "karaoke", "classica", "caixa"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
         accent = acc
         keyCol = Self.color(hex: cp.keyColor) ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
         prim = Self.color(hex: cp.color) ?? def.prim
@@ -95,6 +98,7 @@ final class CaptionRenderer {
         if abs(cp.scale - 1) > 1e-3 { sz *= CGFloat(cp.scale) }
         if abs(cp.offset) > 1e-4 { mv = max(10, min(H * 0.9, mv + (top ? CGFloat(cp.offset) * H : -CGFloat(cp.offset) * H))) }
         size = sz; marginV = mv; alignTop = top
+        hookTopUntil = tl.hookTopUntil ?? -1
         maxWidth = W * 0.84
         events = tl.captions
         title = tl.title
@@ -195,8 +199,8 @@ final class CaptionRenderer {
         let font = Self.uiFont(fname, size: fsize)
         let border = CGFloat(def.box ? 0 : def.border), shadow = CGFloat(def.shadow)
         let basePrim = emph && (style == "classica" || style == "elegante") ? accent : prim
-        if (style == "karaoke" || style == "moderna") && !ev.words.isEmpty {
-            let words = ev.words.map { style == "karaoke" || style == "moderna" ? Self.cased($0.text, style, caseMode) : Self.applyCase($0.text, caseMode) }
+        if (style == "karaoke" || style == "moderna" || style == "impacto") && !ev.words.isEmpty {
+            let words = ev.words.map { style == "karaoke" || style == "moderna" || style == "impacto" ? Self.cased($0.text, style, caseMode) : Self.applyCase($0.text, caseMode) }
             var k = 0
             for (j, w) in ev.words.enumerated() where w.outStart <= t || j == 0 { k = j }
             let key = "\(ev.wi)-\(k)-\(emph)"
@@ -211,7 +215,7 @@ final class CaptionRenderer {
             }) else { return nil }
             let since = t - ev.outStart
             let pop: CGFloat = since < (style == "karaoke" ? 0.08 : 0.09) ? CGFloat((style == "karaoke" ? 1.06 : 1.08) - (style == "karaoke" ? 0.06 : 0.08) * since / (style == "karaoke" ? 0.08 : 0.09)) : 1
-            return withEmoji(place(img, top: alignTop, margin: marginV, scale: pop, alpha: 1), capHeight: img.extent.height, ev, t, fsize)
+            return withEmoji(place(img, top: t < hookTopUntil ? true : alignTop, margin: t < hookTopUntil ? H * 0.09 : marginV, scale: pop, alpha: 1), capHeight: img.extent.height, ev, t, fsize)
         }
         let text = Self.cased(ev.text, style, caseMode)
         let key = "\(ev.wi)-all-\(emph)"
@@ -222,7 +226,7 @@ final class CaptionRenderer {
         }) else { return nil }
         let fade = style == "elegante" ? 0.18 : 0.06
         let a = min(1, min((t - ev.outStart) / fade, (ev.outEnd - t) / fade))
-        return withEmoji(place(img, top: alignTop, margin: marginV, scale: 1, alpha: CGFloat(max(0, a))), capHeight: img.extent.height, ev, t, fsize)
+        return withEmoji(place(img, top: t < hookTopUntil ? true : alignTop, margin: t < hookTopUntil ? H * 0.09 : marginV, scale: 1, alpha: CGFloat(max(0, a))), capHeight: img.extent.height, ev, t, fsize)
     }
 
     /// emoji em cima da legenda, com um pulinho na entrada

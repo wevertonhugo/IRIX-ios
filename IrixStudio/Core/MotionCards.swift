@@ -33,6 +33,8 @@ enum MotionCards {
         "alvo": "target", "fogo": "flame.fill", "foguete": "paperplane.fill", "edicao": "scissors", "animacao": "sparkles", "musica": "music.note",
         "pergunta": "questionmark.circle.fill", "casa": "house.fill", "trabalho": "briefcase.fill", "estudo": "graduationcap.fill", "beleza": "wand.and.stars",
         "agua": "drop.fill", "sono": "moon.fill", "ranking": "trophy.fill", "lista": "list.bullet", "mensagem": "bubble.left.fill", "lupa": "magnifyingglass",
+        "carteira": "wallet.bifold.fill", "presente": "gift.fill", "cadeado": "lock.fill", "chave": "key.fill", "carro": "car.fill", "aviao": "airplane", "cafe": "cup.and.saucer.fill",
+        "cartao": "creditcard.fill", "sacola": "bag.fill", "carrinho": "cart.fill", "coroa": "crown.fill", "raio": "bolt.fill", "medalha": "medal.fill", "dente": "mouth.fill",
     ]
     static func symbol(_ key: String) -> String {
         let k = TextUtil.stripAccents(key.lowercased().trimmingCharacters(in: .whitespaces))
@@ -86,6 +88,7 @@ enum MotionCards {
         if onlyFx { raw = raw.filter { FxRenderer.kinds.contains($0.1.kind) || LiveUIRenderer.kinds.contains($0.1.kind) } }
         if live && raw.filter({ LiveUIRenderer.kinds.contains($0.1.kind) }).count < 2 { raw += liveRules(sents, avoid: Set(raw.map(\.0))) }
         if fx && !raw.contains(where: { FxRenderer.kinds.contains($0.1.kind) }) { raw += fxRules(sents, avoid: Set(raw.map(\.0))) }
+        if !onlyFx { raw += overlayRules(sents, avoid: Set(raw.map(\.0)), have: Set(raw.map(\.1.kind))) }
         if raw.isEmpty && !onlyFx { raw = rules(sents) }
         if !raw.isEmpty { log.append("Cartões/efeitos pedidos: " + raw.map { $0.1.kind }.joined(separator: ", ")) }
         return place(raw, sents, tl)
@@ -126,6 +129,14 @@ enum MotionCards {
         - "grafico": quando a pessoa compara quantidades ou fala de resultados. "itens" = 3 a 6 barras "Rótulo: valor" (valor só se foi dito; senão só o rótulo, do maior para o menor); "titulo" curto.
         - "checklist": passos ou etapas que a pessoa cumpre ou ensina. "itens" = 3 a 5 passos curtos; "titulo" opcional.
         - "editor": quando a pessoa fala de editar, montar ou produzir algo. "titulo" curto (nome do painel); "itens" opcional = 3 a 5 nomes de trilhas (ex.: corte, legenda, zoom, som).
+        - "antes_depois": quando a pessoa fala de antes e depois, transformação ou resultado. Mostra duas miniaturas reais do vídeo (ANTES sem tratamento e DEPOIS editado). "titulo" opcional = até 3 palavras sobre o DEPOIS.
+        - "riscado": quando a pessoa se corrige ("ou melhor", "na verdade", "quer dizer") ou nega uma ideia ("não é X"). "titulo" = as palavras que ela disse e que serão riscadas (até 6, exatamente como falou).
+        - "apps": quando cita apps, ferramentas ou plataformas. "itens" = 2 a 5 nomes. Ícones entram em fila com notificação.
+        - "proibido": quando diz que não precisa de algo ou que é para evitar. "itens" = 1 a 4 nomes; cada ícone ganha um sinal de proibido.
+        - "cta": chamada final (link, saiba mais, comenta, segue). "titulo" = texto do botão (até 3 palavras, ex.: "Saiba mais"); "texto" = rabisco curto apontando (até 3 palavras, ex.: "aqui").
+        - "preco": quando fala um preço ou valor em dinheiro. "titulo" = o preço como dito (ex.: "R$ 37"); "texto" opcional = preço antigo riscado.
+        - "selo": número de destaque (dias, vezes, por cento). "titulo" = o número; "texto" = 1 ou 2 palavras.
+        - "objeto": quando cita um objeto concreto (carteira vazia, dinheiro, relógio, presente, celular). "icone" = uma das chaves; "texto" opcional = etiqueta curta (ex.: "R$ 0,00").
         \(fxPart)
         \(livePart)
         Use só o que a pessoa disse: não invente números, nomes nem promessas. Varie os tipos. "etiqueta" opcional de 1 palavra em maiúsculas (HOJE, ANTES, DEPOIS, DICA, ERRO, PASSO 1…).
@@ -140,14 +151,14 @@ enum MotionCards {
             guard idx >= 0, idx < sents.count else { continue }
             func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             var kind = s("tipo").lowercased()
-            if !["titulo", "numero", "lista", "comando", "icone", "grafico", "checklist", "editor"].contains(kind) && !(fx && FxRenderer.kinds.contains(kind)) && !(live && LiveUIRenderer.kinds.contains(kind)) { kind = "titulo" }
+            if !["titulo", "numero", "lista", "comando", "icone", "grafico", "checklist", "editor"].contains(kind) && !OverlayRenderer.kinds.contains(kind) && !(fx && FxRenderer.kinds.contains(kind)) && !(live && LiveUIRenderer.kinds.contains(kind)) { kind = "titulo" }
             var c = MotionCard(kind: kind, start: 0, end: 0)
             c.title = s("titulo"); c.highlight = s("destaque"); c.sub = s("texto"); c.top = s("acima"); c.tag = s("etiqueta").uppercased()
             c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 }
             c.icon = s("icone").isEmpty ? iconFor(sents[idx].text + " " + c.title) : symbol(s("icone"))
             c.items = ((d["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(kind == "grafico" ? 6 : kind == "orbita" ? 5 : 4).map { $0 }
-            if ["lista", "grafico", "checklist", "documentario", "orbita"].contains(kind) && c.items.count < 2 { c.kind = c.title.isEmpty ? "titulo" : (fx && kind == "documentario" ? "holofote" : "titulo") }
-            if c.title.isEmpty && !["lista", "grafico", "checklist", "documentario", "orbita", "editor", "vidro", "ui_analise", "ui_prompt", "ui_chat", "ui_audio", "ui_conteudo", "ui_camadas"].contains(c.kind) { continue }
+            if ["lista", "grafico", "checklist", "documentario", "orbita", "apps"].contains(kind) && c.items.count < 2 { c.kind = c.title.isEmpty ? "titulo" : (fx && kind == "documentario" ? "holofote" : "titulo") }
+            if c.title.isEmpty && !["lista", "grafico", "checklist", "documentario", "orbita", "editor", "vidro", "antes_depois", "apps", "proibido", "cta", "objeto", "selo", "preco", "ui_analise", "ui_prompt", "ui_chat", "ui_audio", "ui_conteudo", "ui_camadas"].contains(c.kind) { continue }
             res.append((idx, c))
         }
         return res
@@ -203,6 +214,28 @@ enum MotionCards {
         return out
     }
 
+    /// frase riscada quando você se corrige, preço quando fala em reais, botão no fim quando chama para a ação
+    static func overlayRules(_ sents: [Sentence], avoid: Set<Int>, have: Set<String>) -> [(Int, MotionCard)] {
+        var out: [(Int, MotionCard)] = []
+        for (i, s) in sents.enumerated() where !avoid.contains(i) {
+            let t = TextUtil.stripAccents(s.text.lowercased())
+            if !have.contains("riscado"), out.first(where: { $0.1.kind == "riscado" }) == nil,
+               let r = s.text.range(of: #"(?i)(.{3,40}?)[,;]?\s+(ou melhor|quer dizer|na verdade)"#, options: .regularExpression) {
+                let said = String(s.text[r]).replacingOccurrences(of: #"(?i)[,;]?\s+(ou melhor|quer dizer|na verdade).*$"#, with: "", options: .regularExpression)
+                let words = said.split(separator: " ").suffix(6).joined(separator: " ")
+                if words.split(separator: " ").count >= 2 { out.append((i, MotionCard(kind: "riscado", start: 0, end: 0, title: words))) }
+            } else if !have.contains("preco"), out.first(where: { $0.1.kind == "preco" }) == nil, let r = s.text.range(of: #"R\$\s?\d+([.,]\d+)?|\d+([.,]\d+)?\s?reais"#, options: .regularExpression) {
+                out.append((i, MotionCard(kind: "preco", start: 0, end: 0, title: String(s.text[r]).replacingOccurrences(of: " reais", with: "").hasPrefix("R$") ? String(s.text[r]) : "R$ " + String(s.text[r]).replacingOccurrences(of: " reais", with: ""))))
+            } else if !have.contains("antes_depois"), out.first(where: { $0.1.kind == "antes_depois" }) == nil, t.range(of: #"\bantes\b.*\bdepois\b|transforma"#, options: .regularExpression) != nil {
+                out.append((i, MotionCard(kind: "antes_depois", start: 0, end: 0)))
+            }
+        }
+        if !have.contains("cta"), let (i, s) = sents.enumerated().reversed().prefix(3).first(where: { TextUtil.stripAccents($0.element.text.lowercased()).range(of: #"link|saiba mais|comenta|segue|clica|bio|manda"#, options: .regularExpression) != nil }), !avoid.contains(i) {
+            _ = s; out.append((i, MotionCard(kind: "cta", start: 0, end: 0, title: "Saiba mais", sub: "aqui")))
+        }
+        return out
+    }
+
     /// sem IA: números viram cartão de número; a frase mais forte vira título
     static func rules(_ sents: [Sentence]) -> [(Int, MotionCard)] {
         var out: [(Int, MotionCard)] = []
@@ -238,7 +271,7 @@ enum MotionCards {
             guard let a0 = tl.mapTime(s.start + 0.02) else { continue }
             let a = max(0.15, a0)
             var e = (tl.mapTime(s.end - 0.02) ?? a + 3) + 0.5
-            let want: Double = ["ui_analise", "ui_prompt", "ui_chat"].contains(c0.kind) ? 5 : ["ui_audio", "ui_conteudo", "ui_camadas"].contains(c0.kind) ? 4 : c0.kind == "frase" ? 2.6 : c0.kind == "notificacao" ? 3 : ["lista", "checklist"].contains(c0.kind) ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "grafico" ? 4 : c0.kind == "editor" ? 4.5 : c0.kind == "comando" ? 3.6 : FxRenderer.kinds.contains(c0.kind) ? 4 : 3.0
+            let want: Double = c0.kind == "antes_depois" ? 4 : c0.kind == "cta" ? 3.8 : c0.kind == "riscado" ? 2.4 : ["apps", "proibido"].contains(c0.kind) ? 1.2 + 0.4 * Double(max(1, c0.items.count)) : ["preco", "selo", "objeto"].contains(c0.kind) ? 2.8 : ["ui_analise", "ui_prompt", "ui_chat"].contains(c0.kind) ? 5 : ["ui_audio", "ui_conteudo", "ui_camadas"].contains(c0.kind) ? 4 : c0.kind == "frase" ? 2.6 : c0.kind == "notificacao" ? 3 : ["lista", "checklist"].contains(c0.kind) ? 3.2 + 0.8 * Double(c0.items.count) : c0.kind == "grafico" ? 4 : c0.kind == "editor" ? 4.5 : c0.kind == "comando" ? 3.6 : FxRenderer.kinds.contains(c0.kind) ? 4 : 3.0
             e = min(max(e, a + want), a + 6, tl.duration - 0.2)
             guard e - a >= 1.8 else { continue }
             if busy.contains(where: { a < $0.1 + 0.3 && $0.0 < e + 0.3 }) { continue }
@@ -272,7 +305,7 @@ enum MotionCards {
             }
             let head = tops.isEmpty ? 0.2 : tops.min()!
             let need = topMargin + band + 0.015 - head
-            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) ? 0 : max(0, min(0.4, need))
+            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) || (OverlayRenderer.kinds.contains(cards[k].kind) && !["antes_depois", "apps", "proibido"].contains(cards[k].kind)) ? 0 : max(0, min(0.4, need))
         }
         tl.cards = cards
     }
@@ -290,7 +323,7 @@ final class CardRenderer {
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
-        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
+        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
     var isEmpty: Bool { built.isEmpty }

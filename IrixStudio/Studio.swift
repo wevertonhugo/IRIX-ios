@@ -455,6 +455,12 @@ final class Studio: ObservableObject {
                 }
                 tl.title = t
             }
+            if p.hookCaptionTop {
+                // legenda sobe para o topo durante o gancho (no lugar do título)
+                let firstEnd = an.sentences.sorted { $0.start < $1.start }.first.flatMap { tl.mapTime($0.end - 0.02) } ?? 3
+                tl.hookTopUntil = ((tl.title?.end ?? min(4.5, firstEnd + 0.1)) * 1000).rounded() / 1000
+                tl.title = nil
+            }
             if p.cards || p.fx {
                 setProgress("\(vid): Criando os cartões animados", 0.07)
                 var cards: [MotionCard]

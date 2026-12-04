@@ -314,7 +314,7 @@ struct ExtrasOptions: View {
             }
             Toggle("Figurinhas animadas (✅ ❌ 📌 💡 ⚠️) quando você fala", isOn: $studio.params.stickers)
             Picker("Transições entre frases", selection: $studio.params.transitions) {
-                Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch"); Text("Pontinhos").tag("pontos")
+                Text("Sem").tag("off"); Text("Variadas").tag("auto"); Text("Clarão").tag("flash"); Text("Zoom").tag("zoom"); Text("Glitch").tag("glitch"); Text("Pontinhos").tag("pontos"); Text("Chicote").tag("chicote")
             }
             Text("As transições entram só quando muda de frase, no máximo a cada 3 s.").font(.caption2).foregroundStyle(.secondary)
         }

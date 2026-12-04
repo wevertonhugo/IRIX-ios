@@ -13,6 +13,7 @@ final class FrameRenderer {
     let cards: CardRenderer
     let fx: FxRenderer
     let liveUI: LiveUIRenderer
+    let overlays: OverlayRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
     let brollOrientation: [Int: CGImagePropertyOrientation]
@@ -44,6 +45,7 @@ final class FrameRenderer {
         self.cards = CardRenderer(tl)
         self.fx = FxRenderer(tl)
         self.liveUI = LiveUIRenderer(tl)
+        self.overlays = OverlayRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         if let bg = tl.bg, bg.hasPrefix("image:") {
@@ -377,8 +379,10 @@ final class FrameRenderer {
         if let j = broll, let mode = tl.broll[j].react {
             if let src = brollSource(j, brollBuffer, w: W, h: H) { img = reactLayout(src, person: img.composited(over: black), mode: mode) }
         } else if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
-        img = grade(img.composited(over: black))
+        let preGrade = img.composited(over: black)
+        img = grade(preGrade)
         if !fx.isEmpty, broll == nil, fx.active(t) { img = fx.apply(img, t: t) }
+        if !overlays.isEmpty, overlays.active(t) { img = overlays.apply(img, raw: preGrade, t: t) }
         if !liveUI.isEmpty { img = liveUI.apply(img, t: t) }
         if let lg = logoImage, t >= (tl.title?.hideLogoUntil ?? -1) { img = lg.composited(over: img) }
         if let hex = tl.progressBar, tl.duration > 0 {
@@ -398,7 +402,7 @@ final class FrameRenderer {
     func cutTransition(_ img: CIImage, clip k: Int, t: Double) -> CIImage {
         let c = tl.clips[k]
         let kind = c.transitionIn
-        guard ["flash", "zoom", "glitch", "pontos", "cor"].contains(kind) else { return img }
+        guard ["flash", "zoom", "glitch", "pontos", "cor", "chicote"].contains(kind) else { return img }
         let d = max(0.08, c.transitionDur)
         let since = t - outStarts[k]
         guard since >= 0, since < d else { return img }
@@ -414,6 +418,11 @@ final class FrameRenderer {
             return p > 0.15 ? dots : px
         case "flash":
             return CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.85 * p)).cropped(to: frame).composited(over: img)
+        case "chicote":
+            // passada rápida de câmera: a imagem chega deslizando, borrada na direção do movimento
+            let dx = W * 0.35 * p * p
+            let moved = img.clampedToExtent().transformed(by: CGAffineTransform(translationX: dx, y: 0))
+            return moved.applyingFilter("CIMotionBlur", parameters: [kCIInputRadiusKey: 70 * p, kCIInputAngleKey: 0]).cropped(to: frame)
         case "cor":
             let col = CIColor(color: CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange)
             return CIImage(color: CIColor(red: col.red, green: col.green, blue: col.blue, alpha: min(1, 1.1 * p))).cropped(to: frame).composited(over: img)

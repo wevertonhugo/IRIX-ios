@@ -421,11 +421,13 @@ struct EditorOptions: View {
     @State private var hookQuery = ""
     @State private var hookMatches: [Studio.HookMatch] = []
     @State private var hookSearched = false
+    @State private var showCaptionGallery = false
 
     private var p: Binding<EditParams> { $studio.params }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Color.clear.frame(height: 0).sheet(isPresented: $showCaptionGallery) { CaptionGallerySheet(studio: studio) }
             if !studio.analysisNote.isEmpty { Text(studio.analysisNote).font(.caption).foregroundStyle(.secondary) }
             group("Predefinições") { PresetsBar(studio: studio) }
             group("Estilo") {
@@ -508,8 +510,10 @@ struct EditorOptions: View {
                 Toggle("Legendas", isOn: p.captions)
                 if studio.params.captions {
                     Picker("Estilo", selection: p.captionStyle) {
-                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima (minúsculas)").tag("minima"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante")
+                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima (minúsculas)").tag("minima"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante"); Text("Impacto").tag("impacto"); Text("Caixa").tag("caixa")
                     }
+                    Button { showCaptionGallery = true } label: { Label("Ver os estilos de legenda", systemImage: "square.grid.2x2") }
+                    Toggle("Legenda no topo durante o gancho", isOn: p.hookCaptionTop)
                     Picker("Fonte", selection: p.captionFont) { Text("Do estilo").tag(""); ForEach(CaptionRenderer.fontNames, id: \.self) { Text($0).tag($0) } }
                     Picker("Destaque", selection: p.captionHighlight) {
                         ForEach(["amarelo", "verde", "rosa", "roxo", "ciano", "laranja", "branco"], id: \.self) { Text($0.capitalized).tag($0) }
