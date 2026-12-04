@@ -75,19 +75,22 @@ enum MotionCards {
     // MARK: planejamento
 
     /// escolhe os momentos e o conteúdo dos cartões (IA grátis; sem IA, regras simples)
-    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, fx: Bool = false, log: inout [String]) async -> [MotionCard] {
+    static func plan(_ tr: Transcript, _ an: Analysis, _ tl: Timeline, llm: LLMClient?, fx: Bool = false, onlyFx: Bool = false, log: inout [String]) async -> [MotionCard] {
         let sents = an.sentences.sorted { $0.start < $1.start }.filter { tl.mapTime($0.start + 0.05) != nil }
         guard sents.count >= 2 else { return [] }
         var raw: [(Int, MotionCard)] = []
         if let llm {
-            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx) }
+            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx, onlyFx: onlyFx) }
             catch { log.append("Cartões: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
         }
-        if raw.isEmpty { raw = rules(sents) }
+        if onlyFx { raw = raw.filter { FxRenderer.kinds.contains($0.1.kind) } }
+        if fx && !raw.contains(where: { FxRenderer.kinds.contains($0.1.kind) }) { raw += fxRules(sents, avoid: Set(raw.map(\.0))) }
+        if raw.isEmpty && !onlyFx { raw = rules(sents) }
+        if !raw.isEmpty { log.append("Cartões/efeitos pedidos: " + raw.map { $0.1.kind }.joined(separator: ", ")) }
         return place(raw, sents, tl)
     }
 
-    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double, fx: Bool = false) async throws -> [(Int, MotionCard)] {
+    static func askAI(_ llm: LLMClient, _ sents: [Sentence], duration: Double, fx: Bool = false, onlyFx: Bool = false) async throws -> [(Int, MotionCard)] {
         let fxPart = fx ? """
         Efeitos especiais de tela cheia (no máximo 2 no vídeo, em frases fortes, nunca no primeiro segundo):
         - "holofote": frase de impacto vira título neon gigante ATRÁS da cabeça da pessoa. "titulo" = 1 a 3 palavras.
@@ -96,11 +99,11 @@ enum MotionCards {
         - "orbita": quando a pessoa cita apps, ferramentas ou etapas; telas de celular giram em volta dela. "itens" = 3 a 5 nomes curtos.
         """ : ""
 
-        let want = max(2, min(7, Int((duration / 11).rounded())))
+        let want = onlyFx ? 2 : max(3, min(8, Int((duration / 10).rounded())))
         let list = sents.enumerated().map { "\($0.offset): \($0.element.text)" }.joined(separator: "\n")
         let sys = """
         Você é editor de vídeos curtos (Reels) e cria cartões animados que aparecem no topo da tela enquanto a pessoa fala, como num vídeo de motion design.
-        Escolha \(want) frases (pelos números) que ganham mais com um cartão visual e, para cada uma, crie o cartão. Tipos:
+        Escolha \(want) frases (pelos números)\(onlyFx ? " e use SOMENTE os efeitos especiais (holofote, documentario, vidro, orbita)" : fx ? ", incluindo 1 ou 2 efeitos especiais" : "") que ganham mais com um cartão visual e, para cada uma, crie o cartão. Tipos:
         - "titulo": título curto de impacto (até 4 palavras) com uma palavra de destaque; "texto" opcional (até 5 palavras).
         - "numero": quando a frase tem número, valor ou quantidade. "titulo" = o valor grande como foi dito (ex.: "MILHARES", "R$ 500", "80%"), "acima" = 1 a 3 palavras antes do valor, "texto" = 1 a 3 palavras depois.
         - "lista": quando a frase enumera coisas. "itens" = 2 a 4 itens de 1 a 3 palavras; "titulo" opcional curto.
@@ -138,6 +141,27 @@ enum MotionCards {
     static let stop: Set<String> = ["a", "o", "as", "os", "um", "uma", "de", "da", "do", "das", "dos", "e", "é", "que", "com", "em", "no", "na", "nos", "nas", "pra", "para",
                                     "por", "se", "eu", "você", "voce", "ele", "ela", "isso", "esse", "essa", "isto", "aqui", "lá", "mais", "muito", "tem", "ter", "vai", "vou",
                                     "então", "entao", "mas", "também", "tambem", "só", "so", "já", "ja", "me", "te", "seu", "sua", "meu", "minha", "como", "quando", "porque", "ao", "à"]
+
+    /// sem IA (ou se a IA não escolher nenhum efeito): a frase mais forte vira holofote; com número, widgets de vidro
+    static func fxRules(_ sents: [Sentence], avoid: Set<Int>) -> [(Int, MotionCard)] {
+        var out: [(Int, MotionCard)] = []
+        let ranked = sents.enumerated().filter { $0.offset > 0 && !avoid.contains($0.offset) }.sorted { $0.element.score > $1.element.score }
+        if let (i, s) = ranked.first {
+            let words = s.text.split(separator: " ").map { String($0).trimmingCharacters(in: .punctuationCharacters) }.filter { $0.count > 2 && !stop.contains($0.lowercased()) }
+            if !words.isEmpty { out.append((i, MotionCard(kind: "holofote", start: 0, end: 0, title: words.max { $0.count < $1.count }!))) }
+        }
+        if let (i, s) = ranked.dropFirst().first(where: { $0.element.text.range(of: #"\d"#, options: .regularExpression) != nil }),
+           let r = s.text.range(of: #"\d+([.,]\d+)?\s?(%|mil|milhões|reais|anos|dias|horas)?"#, options: .regularExpression) {
+            var c = MotionCard(kind: "vidro", start: 0, end: 0, title: String(s.text[r]))
+            c.sub = s.text.split(separator: " ").prefix(4).joined(separator: " ")
+            out.append((i, c))
+        } else if ranked.count > 3 {
+            let (i, s) = ranked[ranked.count / 2]
+            let words = s.text.split(separator: " ").map(String.init).filter { $0.count > 2 && !stop.contains($0.lowercased()) }
+            if words.count >= 2 { out.append((i, MotionCard(kind: "documentario", start: 0, end: 0, items: words.prefix(3).map { $0 + "." }))) }
+        }
+        return out
+    }
 
     /// sem IA: números viram cartão de número; a frase mais forte vira título
     static func rules(_ sents: [Sentence]) -> [(Int, MotionCard)] {
