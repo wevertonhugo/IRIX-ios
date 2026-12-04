@@ -487,16 +487,47 @@ struct ScriptSheet: View {
     @State private var saved = ScriptBuilder.all()
     @State private var importTxt = false
     @State private var writing = false
+    @FocusState private var editing: Bool
     var body: some View {
         NavigationStack {
             Form {
+                if !text.isEmpty || writing {
+                    Section {
+                        TextEditor(text: $text).frame(minHeight: 220).focused($editing)
+                        if !text.isEmpty {
+                            let w = text.split { $0 == " " || $0 == "\n" }.count
+                            Text("\(w) palavras · cerca de \(Int((Double(w) / 2.4).rounded())) s de fala").font(.caption).foregroundStyle(.secondary)
+                            Button { text = Self.clean(text) } label: { Label("Limpar marcações e espaços", systemImage: "eraser") }
+                        }
+                        Button { ScriptBuilder.save(.init(id: UUID().uuidString, title: topic.isEmpty ? "Roteiro" : topic, text: text, date: Date())); saved = ScriptBuilder.all() } label: { Label("Guardar", systemImage: "tray.and.arrow.down") }
+                        Button { dismiss(); onRecord(text) } label: { Label("Gravar com teleprompter", systemImage: "video.fill") }.bold().disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button { UIPasteboard.general.string = text } label: { Label("Copiar", systemImage: "doc.on.doc") }
+                    } header: { Text("Roteiro (pode editar)") }
+                }
                 Section {
                     PasteButton(payloadType: String.self) { items in
                         if let t = items.first { Task { @MainActor in text = Self.clean(t); writing = true } }
                     }
                     .buttonBorderShape(.capsule)
-                    Button { writing = true; if text.isEmpty { text = "" } } label: { Label("Escrever ou colar aqui", systemImage: "square.and.pencil") }
-                    Button { importTxt = true } label: { Label("Abrir arquivo de texto (.txt)", systemImage: "doc.text") }
+                    Button { writing = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { editing = true } } label: { Label("Escrever ou colar aqui", systemImage: "square.and.pencil") }
+                    Button { importTxt = true } label: { Label("Abrir arquivo de texto (.txt, .rtf)", systemImage: "doc.text") }
+                        .fileImporter(isPresented: $importTxt, allowedContentTypes: [.plainText, .text, .utf8PlainText, .rtf, .data]) { r in
+                            switch r {
+                            case .success(let u):
+                                let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() } }
+                                var t: String? = nil
+                                if let d = try? Data(contentsOf: u) {
+                                    if u.pathExtension.lowercased() == "rtf", let a = try? NSAttributedString(data: d, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) { t = a.string }
+                                    else { t = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) }
+                                }
+                                if let t, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    text = Self.clean(t); writing = true
+                                    if topic.isEmpty { topic = u.deletingPathExtension().lastPathComponent }
+                                } else { aiMsg = "Não consegui ler esse arquivo. Use um .txt ou copie o texto e toque em Colar." }
+                            case .failure(let e): aiMsg = e.localizedDescription
+                            }
+                        }
+                    if !aiMsg.isEmpty && studio.settings.llm == nil { Text(aiMsg).font(.caption).foregroundStyle(.orange) }
                 } header: { Text("Já tenho o roteiro") } footer: {
                     Text("Cole um roteiro pronto (do WhatsApp, Notas, ChatGPT…). O IRIX tira marcações como **negrito**, # títulos e [cena] e deixa pronto para o teleprompter.")
                 }
@@ -522,19 +553,6 @@ struct ScriptSheet: View {
                     Button("Montar com modelo (sem IA)") { build() }
                     if !text.isEmpty { Button("Outro gancho") { seed += 1; build() } }
                 }
-                if !text.isEmpty || writing {
-                    Section {
-                        TextEditor(text: $text).frame(minHeight: 220)
-                        if !text.isEmpty {
-                            let w = text.split { $0 == " " || $0 == "\n" }.count
-                            Text("\(w) palavras · cerca de \(Int((Double(w) / 2.4).rounded())) s de fala").font(.caption).foregroundStyle(.secondary)
-                            Button { text = Self.clean(text) } label: { Label("Limpar marcações e espaços", systemImage: "eraser") }
-                        }
-                        Button { ScriptBuilder.save(.init(id: UUID().uuidString, title: topic.isEmpty ? "Roteiro" : topic, text: text, date: Date())); saved = ScriptBuilder.all() } label: { Label("Guardar", systemImage: "tray.and.arrow.down") }
-                        Button { dismiss(); onRecord(text) } label: { Label("Gravar com teleprompter", systemImage: "video.fill") }.bold().disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button { UIPasteboard.general.string = text } label: { Label("Copiar", systemImage: "doc.on.doc") }
-                    } header: { Text("Roteiro (pode editar)") }
-                }
                 if !saved.isEmpty {
                     Section("Roteiros guardados") {
                         ForEach(saved) { s in
@@ -545,15 +563,6 @@ struct ScriptSheet: View {
                 }
             }
             .navigationTitle("Roteiro")
-            .fileImporter(isPresented: $importTxt, allowedContentTypes: [.plainText, .text, .utf8PlainText]) { r in
-                if case .success(let u) = r {
-                    let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() } }
-                    if let t = (try? String(contentsOf: u, encoding: .utf8)) ?? (try? String(contentsOf: u, encoding: .isoLatin1)) {
-                        text = Self.clean(t); writing = true
-                        if topic.isEmpty { topic = u.deletingPathExtension().lastPathComponent }
-                    } else { aiMsg = "Não consegui ler esse arquivo." }
-                }
-            }
             .onAppear { if topic.isEmpty && !initialTopic.isEmpty { topic = initialTopic } }
             .safeAreaInset(edge: .bottom) {
                 Button { showHooks = true } label: { Label("Ganchos prontos para começar", systemImage: "quote.opening").frame(maxWidth: .infinity).padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)) }
@@ -561,7 +570,10 @@ struct ScriptSheet: View {
             }
             .sheet(isPresented: $showHooks) { HooksSheet { h in text = h + (text.isEmpty ? "" : "\n" + text) } }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { editing = false } }
+            }
         }
     }
     private func buildAI(rewrite: Bool) async {
