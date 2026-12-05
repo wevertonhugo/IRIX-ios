@@ -83,6 +83,7 @@ struct EffectsGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var previews: [String: UIImage] = [:]
     @State private var msg = ""
+    @State private var working = false
     static let items: [(String, String)] = [("holofote", "Holofote"), ("documentario", "Documentário"), ("vidro", "Vidro"), ("orbita", "Órbita 3D"), ("zoom", "Zoom Dinâmico"), ("blur", "Blur de Fundo")]
     var body: some View {
         NavigationStack {
@@ -104,7 +105,7 @@ struct EffectsGallerySheet: View {
                         }.buttonStyle(.plain)
                     }
                 }.padding()
-                Text(msg.isEmpty ? "Pause o vídeo no ponto desejado e toque num efeito. Holofote, documentário, vidro e órbita entram por 4 segundos ali; zoom e blur valem para o vídeo todo." : msg)
+                Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? "Pause o vídeo no ponto desejado e toque num efeito. Holofote, documentário, vidro e órbita entram por 4 segundos ali, com texto tirado da sua fala; zoom e blur valem para o vídeo todo." : msg)
                     .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal)
             }
             .background(IX.bg)
@@ -129,21 +130,21 @@ struct EffectsGallerySheet: View {
     private func apply(_ k: String) {
         switch k {
         case "zoom":
-            studio.queue("zoom dinâmico") { $0.intensity = 1 }
-            Task { await studio.applyPending() }
-            msg = "Zoom dinâmico ligado: o IRIX refaz o vídeo com mais zooms nos cortes."
+            studio.screenEdit("zoom dinâmico") { $0.intensity = 1 }; studio.live { _ in }
+            msg = "Zoom dinâmico marcado: entra quando você tocar em Salvar vídeo."
         case "blur":
-            studio.queue("blur de fundo") { $0.bgMode = "blur" }
-            Task { await studio.applyPending() }
-            msg = "Blur de fundo ligado: o IRIX refaz o vídeo com o fundo desfocado."
+            studio.screenEdit("blur de fundo") { $0.bgMode = "blur" }; studio.live { _ in }
+            msg = "Blur de fundo marcado: entra quando você tocar em Salvar vídeo."
         default:
-            let title = studio.coverTitle().split(separator: " ").prefix(3).joined(separator: " ")
-            var c = MotionCard(kind: k, start: 0, end: 4, title: title.isEmpty ? "IRIX" : title, push: 0)
-            if k == "documentario" { c.items = title.split(separator: " ").map { String($0).uppercased() + "." }; c.title = "" }
-            if k == "vidro" { c.title = "1"; c.sub = "vídeo"; c.items = ["Visualizações: 0", "Agora: editando", "HD"] }
-            if k == "orbita" { c.items = ["Vídeo", "Legenda", "Áudio", "Capa"] }
-            studio.addCardHere(c)
-            msg = "Efeito colocado. Veja na prévia; para gravar no vídeo final, toque em Salvar vídeo."
+            working = true
+            Task {
+                let c = await studio.fxFromSpeech(k)
+                studio.addCardHere(c)
+                working = false
+                msg = "Efeito colocado com o que você fala nesse ponto. Veja na prévia; para gravar no vídeo final, toque em Salvar vídeo."
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { dismiss() }
+            }
+            return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dismiss() }
     }

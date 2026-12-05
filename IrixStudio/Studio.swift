@@ -1252,13 +1252,60 @@ final class Studio: ObservableObject {
             if path.isEmpty { path = try await src.fetch(c) }
             if c.kind == "image" { path = Broll.prepareImage(path) }
             let item = ManualBroll(file: path, query: nil, srcT: (srcT * 1000).rounded() / 1000, dur: dur, kind: c.kind, srcIn: 0)
-            queue("B-roll em \(String(format: "%.1f", outT))s") { p in p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }; p.manualBroll.append(item); if p.broll == "off" { p.broll = "on" } }
-            await applyPending()
+            // entra na prévia na hora; a versão nova só é gerada quando você tocar em Salvar vídeo
+            screenEdit("B-roll em \(String(format: "%.1f", outT))s") { p in p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }; p.manualBroll.append(item); if p.broll == "off" { p.broll = "on" } }
+            let end = min(v.timeline.duration, outT + dur)
+            live { t in
+                t.broll.removeAll { $0.outStart < end && outT < $0.outEnd && $0.react == nil }
+                t.broll.append(BrollItem(file: path, kind: c.kind, outStart: (outT * 1000).rounded() / 1000, outEnd: (end * 1000).rounded() / 1000, query: c.tags, provider: c.provider, credit: c.credit, page: c.page, manual: true, reason: "inserido por você", srcT: item.srcT))
+                t.broll.sort { $0.outStart < $1.outStart }
+            }
             return true
         } catch {
             errorMessage = "Não consegui baixar essa opção: \(error.localizedDescription)"
             return false
         }
+    }
+
+    /// frase falada no ponto pausado (para o texto dos efeitos combinar com a fala)
+    func sentenceAt(_ outT: Double) -> String {
+        guard let an, let tl = editTl else { return "" }
+        let ss = an.sentences.sorted { $0.start < $1.start }
+        var best: (String, Double)? = nil
+        for s in ss {
+            guard let a = tl.mapTime(s.start + 0.02) else { continue }
+            let e = tl.mapTime(s.end - 0.02) ?? a + 3
+            let d = outT < a ? a - outT : outT > e ? outT - e : 0
+            if best == nil || d < best!.1 { best = (s.text, d) }
+        }
+        return best?.0 ?? ""
+    }
+
+    /// preenche o texto do efeito com o que você está falando naquele ponto (IA grátis; sem IA, palavras-chave da frase)
+    func fxFromSpeech(_ kind: String) async -> MotionCard {
+        let t = player?.currentTime().seconds ?? 0
+        let said = sentenceAt(t)
+        let words = said.split(separator: " ").map { String($0).trimmingCharacters(in: .punctuationCharacters) }.filter { $0.count > 3 && !MotionCards.stop.contains($0.lowercased()) }
+        var c = MotionCard(kind: kind, start: 0, end: 4, push: 0)
+        if let llm = settings.llm, !said.isEmpty {
+            let sys = """
+            Crie o texto de um efeito visual de vídeo curto a partir da frase falada, em português do Brasil, usando só palavras e ideias da frase (não invente números ou nomes).
+            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 palavras curtas (1 ou 2 palavras cada) que resumem o que a pessoa fala, para aparecer em telas de celular girando.
+            Responda {"titulo":"","destaque":"","texto":"","itens":[]}
+            """
+            if let out = try? await llm.completeJSON(system: sys, user: "Frase: \(said)") {
+                c.title = (out["titulo"] as? String) ?? ""; c.highlight = (out["destaque"] as? String) ?? ""; c.sub = (out["texto"] as? String) ?? ""
+                c.items = ((out["itens"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(5).map { $0 }
+            }
+        }
+        let kw = Array(NSOrderedSet(array: words.sorted { $0.count > $1.count }.prefix(5).map { $0.capitalized }).array as? [String] ?? [])
+        switch kind {
+        case "orbita": if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(5)) : kw + ["Vídeo", "Ideia", "Dica"].prefix(3 - kw.count) }
+        case "documentario": if c.items.count < 2 { c.items = kw.prefix(3).map { $0.uppercased() + "." } }
+        case "vidro": if c.title.isEmpty { c.title = said.range(of: #"\d+([.,]\d+)?"#, options: .regularExpression).map { String(said[$0]) } ?? (kw.first ?? "1") }; if c.items.count < 3 { c.items = kw.prefix(3).map { "\($0): ✓" } }
+        default: if c.title.isEmpty { c.title = kw.first ?? "IRIX" }
+        }
+        return c
     }
 
     /// coloca um cartão ou efeito no ponto pausado (aparece na prévia na hora e fica guardado nas próximas edições)
