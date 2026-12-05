@@ -96,6 +96,7 @@ struct ContentView: View {
     @State private var needVideoMsg = false
     @State private var musicFocus = false
     @State private var showProfile = false
+    @State private var pickFor: String?
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
 
@@ -215,6 +216,17 @@ struct ContentView: View {
                 }
             }) }
             .sheet(isPresented: $showEffects) { EffectsGallerySheet(studio: studio) }
+            .sheet(isPresented: Binding(get: { pickFor != nil }, set: { if !$0 { pickFor = nil } })) {
+                ProjectPickSheet(studio: studio, title: pickFor == "carrossel" ? "Carrossel de qual vídeo?" : "B-roll em qual vídeo?") { id in
+                    let what = pickFor
+                    pickFor = nil
+                    Task {
+                        await studio.openProject(id)
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        if what == "carrossel" { showCarousel = true } else { showBrollAI = true }
+                    }
+                }
+            }
             .sheet(isPresented: $showProfile) { ProfileView(studio: studio, openSettings: { showSettings = true }, openReport: { showReport = true }) }
             .sheet(isPresented: $musicFocus) { NavigationStack { ScrollView { EditorOptions(studio: studio).padding() }.background(IX.bg).navigationTitle("Música, som e opções").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Aplicar") { musicFocus = false; Task { await studio.createVersion() } } }; ToolbarItem(placement: .cancellationAction) { Button("Fechar") { musicFocus = false } } } } }
@@ -341,12 +353,12 @@ struct ContentView: View {
                 Button { scriptTopic = ""; showScript = true } label: { IXTool(icon: "doc.text.fill", title: "Roteiro com IA") }
                 Button { storyActivity = ""; storyMoment = ""; showStories = true } label: { IXTool(icon: "circle.dashed.inset.filled", title: "Stories do momento", badge: "Novo") }
                 PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) { IXTool(icon: "wand.and.stars", title: "Editar vídeo") }
-                Button { if studio.projects.isEmpty { needVideoMsg = true } else { tab = 1 } } label: { IXTool(icon: "rectangle.stack.fill", title: "Carrossel") }
-                Button { if studio.projects.isEmpty { needVideoMsg = true } else { tab = 1 } } label: { IXTool(icon: "photo.stack.fill", title: "B-roll IA") }
+                Button { if studio.projects.isEmpty { needVideoMsg = true } else { pickFor = "carrossel" } } label: { IXTool(icon: "rectangle.stack.fill", title: "Carrossel") }
+                Button { if studio.projects.isEmpty { needVideoMsg = true } else { pickFor = "broll" } } label: { IXTool(icon: "photo.stack.fill", title: "B-roll IA") }
             }
             .buttonStyle(.plain)
-            if needVideoMsg || tab == 1 {
-                Text("Carrossel e B-roll usam um vídeo editado: abra um em Meus Vídeos ou crie um novo.").font(.caption).foregroundStyle(.secondary)
+            if needVideoMsg {
+                Text("Carrossel e B-roll usam um vídeo editado: crie um vídeo primeiro.").font(.caption).foregroundStyle(.secondary)
             }
             ProfilePicker(studio: studio)
         }

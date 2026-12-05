@@ -433,3 +433,33 @@ struct ProfileEditSheet: View {
         }
     }
 }
+
+// MARK: escolher o vídeo para o carrossel ou o B-roll
+struct ProjectPickSheet: View {
+    @ObservedObject var studio: Studio
+    let title: String
+    var onPick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(studio.projects) { p in
+                        Button { onPick(p.id) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Group {
+                                    if let ui = UIImage(contentsOfFile: p.thumb.path) { Image(uiImage: ui).resizable().scaledToFill() } else { IX.card2 }
+                                }
+                                .frame(height: 160).frame(maxWidth: .infinity).clipped().clipShape(RoundedRectangle(cornerRadius: 12))
+                                Text(p.title).font(.caption2.weight(.semibold)).foregroundStyle(.white).lineLimit(2)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }.padding()
+            }
+            .background(IX.bg)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+        }
+    }
+}
