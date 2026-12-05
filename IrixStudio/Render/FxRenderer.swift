@@ -1,6 +1,7 @@
 import CoreImage
 import UIKit
 import Vision
+import AVFoundation
 
 /// Efeitos especiais de tela cheia com profundidade (a pessoa recortada fica na frente do efeito):
 /// holofote (texto neon atrás da cabeça), documentário (P&B com brilho e frases atrás), widgets de vidro e órbita 3D.
@@ -16,7 +17,7 @@ final class FxRenderer {
         var follow: (Img, Img)? = nil
         var cursor: Img? = nil
         var widgets: [(content: Img, mask: CIImage, rect: CGRect)] = []
-        var phones: [Img] = []
+        var phones: [[Img]] = []
     }
     private var built: [Built] = []
     let W: CGFloat, H: CGFloat
@@ -164,7 +165,9 @@ final class FxRenderer {
             let grow = Self.ease(u / 0.7)
             let cx = W / 2, cy = H * 0.43
             let rx = W * 0.43 * CGFloat(grow), ry = H * 0.05 * CGFloat(grow)
-            for (k, ph) in b.phones.enumerated() {
+            for (k, seq) in b.phones.enumerated() {
+                guard !seq.isEmpty else { continue }
+                let ph = seq[Int(u * 6) % seq.count]          // o vídeo roda dentro da tela
                 let th = 2 * Double.pi * Double(k) / Double(max(1, n)) + u * 0.9
                 let z = sin(th)
                 let p = CGPoint(x: cx + rx * CGFloat(cos(th)), y: cy - ry * CGFloat(z))
@@ -185,6 +188,21 @@ final class FxRenderer {
     }
 
     // MARK: montagem
+
+    /// quadros de um B-roll para rodar dentro da tela (vídeo: 10 quadros em ~2,5 s; imagem: 1)
+    static func mediaFrames(_ path: String) -> [UIImage] {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ["jpg", "jpeg", "png", "heic", "webp", "gif"].contains(ext) { return UIImage(contentsOfFile: path).map { [$0] } ?? [] }
+        let a = AVURLAsset(url: URL(fileURLWithPath: path))
+        let gen = AVAssetImageGenerator(asset: a); gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 360, height: 640)
+        gen.requestedTimeToleranceBefore = .positiveInfinity; gen.requestedTimeToleranceAfter = .positiveInfinity
+        var out: [UIImage] = []
+        for k in 0..<10 {
+            if let cg = try? gen.copyCGImage(at: CMTime(seconds: 0.25 * Double(k) + 0.1, preferredTimescale: 600), actualTime: nil) { out.append(UIImage(cgImage: cg)) }
+        }
+        if out.isEmpty, let ui = UIImage(contentsOfFile: path) { out = [ui] }
+        return out
+    }
 
     private func ci(_ size: CGSize, _ draw: (CGContext, CGSize) -> Void) -> Img {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
@@ -341,29 +359,45 @@ final class FxRenderer {
             }
         default:    // orbita
             var names = c.items.filter { !$0.isEmpty }
-            if names.isEmpty { names = c.title.isEmpty ? ["Editor", "Vídeo", "Legenda", "Áudio"] : [c.title, "Editor", "Vídeo", "Áudio"] }
+            if names.isEmpty { names = c.title.isEmpty ? ["Vídeo", "Ideia", "Dica"] : [c.title] }
             names = Array(names.prefix(5))
-            if names.count < 3 { names += ["Editor", "Vídeo", "Áudio"].prefix(3 - names.count) }
+            let media = c.media ?? []
+            let count = max(3, min(5, max(names.count, media.count)))
             let pw = W * 0.24, ph = pw * 1.9
             let tops: [UIColor] = [acc, UIColor(red: 0.25, green: 0.3, blue: 0.9, alpha: 1), UIColor(red: 0.1, green: 0.65, blue: 0.5, alpha: 1), UIColor(red: 0.85, green: 0.25, blue: 0.5, alpha: 1), UIColor(red: 0.95, green: 0.7, blue: 0.1, alpha: 1)]
-            for (k, nm) in names.enumerated() {
-                b.phones.append(ci(CGSize(width: pw, height: ph)) { g, s in
-                    let outer = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s).insetBy(dx: 2, dy: 2), cornerRadius: s.width * 0.16)
-                    g.setFillColor(UIColor(white: 0.08, alpha: 1).cgColor); g.addPath(outer.cgPath); g.fillPath()
-                    g.setStrokeColor(UIColor(white: 0.55, alpha: 1).cgColor); g.setLineWidth(3); g.addPath(outer.cgPath); g.strokePath()
-                    let scr = CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.06, dy: s.width * 0.06)
-                    g.saveGState(); g.addPath(UIBezierPath(roundedRect: scr, cornerRadius: s.width * 0.12).cgPath); g.clip()
-                    let col = tops[k % tops.count]
-                    let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [col.cgColor, UIColor(white: 0.06, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
-                    g.drawLinearGradient(gr, start: CGPoint(x: 0, y: scr.minY), end: CGPoint(x: 0, y: scr.maxY), options: [])
-                    let isz = scr.width * 0.42
-                    self.sym(MotionCards.iconFor(nm) == "sparkles" ? ["video.fill", "scissors", "captions.bubble.fill", "waveform", "wand.and.stars"][k % 5] : MotionCards.iconFor(nm), isz * 0.7, .white)?
-                        .draw(in: CGRect(x: scr.midX - isz / 2, y: scr.minY + scr.height * 0.25, width: isz, height: isz))
-                    let f = UIFont.systemFont(ofSize: scr.width * 0.14, weight: .heavy)
-                    let para = NSMutableParagraphStyle(); para.alignment = .center
-                    (nm.uppercased() as NSString).draw(in: CGRect(x: scr.minX + 4, y: scr.minY + scr.height * 0.62, width: scr.width - 8, height: f.lineHeight * 2.2), withAttributes: [.font: f, .foregroundColor: UIColor.white, .paragraphStyle: para])
-                    g.restoreGState()
-                })
+            for k in 0..<count {
+                let nm = k < names.count ? names[k] : ""
+                let frames: [UIImage] = k < media.count ? Self.mediaFrames(media[k]) : []
+                func phone(_ shot: UIImage?) -> Img {
+                    ci(CGSize(width: pw, height: ph)) { g, s in
+                        let outer = UIBezierPath(roundedRect: CGRect(origin: .zero, size: s).insetBy(dx: 2, dy: 2), cornerRadius: s.width * 0.16)
+                        g.setFillColor(UIColor(white: 0.08, alpha: 1).cgColor); g.addPath(outer.cgPath); g.fillPath()
+                        g.setStrokeColor(UIColor(white: 0.55, alpha: 1).cgColor); g.setLineWidth(3); g.addPath(outer.cgPath); g.strokePath()
+                        let scr = CGRect(origin: .zero, size: s).insetBy(dx: s.width * 0.06, dy: s.width * 0.06)
+                        g.saveGState(); g.addPath(UIBezierPath(roundedRect: scr, cornerRadius: s.width * 0.12).cgPath); g.clip()
+                        if let shot {
+                            let sc = max(scr.width / shot.size.width, scr.height / shot.size.height)
+                            let w = shot.size.width * sc, h = shot.size.height * sc
+                            shot.draw(in: CGRect(x: scr.midX - w / 2, y: scr.midY - h / 2, width: w, height: h))
+                            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.75).cgColor] as CFArray, locations: [0, 1])!
+                            g.drawLinearGradient(gr, start: CGPoint(x: 0, y: scr.maxY - scr.height * 0.35), end: CGPoint(x: 0, y: scr.maxY), options: [])
+                        } else {
+                            let col = tops[k % tops.count]
+                            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [col.cgColor, UIColor(white: 0.06, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+                            g.drawLinearGradient(gr, start: CGPoint(x: 0, y: scr.minY), end: CGPoint(x: 0, y: scr.maxY), options: [])
+                            let isz = scr.width * 0.42
+                            self.sym(MotionCards.iconFor(nm) == "sparkles" ? ["video.fill", "photo.fill", "sparkles", "play.fill", "star.fill"][k % 5] : MotionCards.iconFor(nm), isz * 0.7, .white)?
+                                .draw(in: CGRect(x: scr.midX - isz / 2, y: scr.minY + scr.height * 0.25, width: isz, height: isz))
+                        }
+                        if !nm.isEmpty {
+                            let f = UIFont.systemFont(ofSize: scr.width * 0.13, weight: .heavy)
+                            let para = NSMutableParagraphStyle(); para.alignment = .center
+                            (nm.uppercased() as NSString).draw(in: CGRect(x: scr.minX + 4, y: scr.maxY - f.lineHeight * 2.3, width: scr.width - 8, height: f.lineHeight * 2.2), withAttributes: [.font: f, .foregroundColor: UIColor.white, .paragraphStyle: para])
+                        }
+                        g.restoreGState()
+                    }
+                }
+                b.phones.append(frames.isEmpty ? [phone(nil)] : frames.map { phone($0) })
             }
         }
         return b

@@ -16,6 +16,7 @@ struct MotionCard: Codable, Equatable {
     var items: [String] = []    // lista
     var icon: String = ""       // símbolo do iPhone (SF Symbol)
     var push: Double = 0.16     // quanto o vídeo desce (fração da altura)
+    var media: [String]? = nil  // órbita: B-rolls (imagens ou vídeos) que rodam nas telas
 }
 
 enum MotionCards {
@@ -50,6 +51,25 @@ enum MotionCards {
                                          (#"dica|ideia|segredo|truque"#, "ideia"), (#"video|edicao|editar|reels"#, "edicao"), (#"pessoas|clientes|equipe|time\b"#, "pessoas")]
         for (re, k) in rules where t.range(of: re, options: .regularExpression) != nil { return icons[k]! }
         return "sparkles"
+    }
+
+    /// B-rolls das telas da órbita: um por item da fala (vídeo de preferência; senão imagem)
+    static func orbitMedia(_ items: [String], settings: IrixSettings) async -> [String] {
+        var out: [String] = []
+        let srcs = Broll.sources(settings)
+        for it in items.prefix(5) {
+            var got: String? = nil
+            for src in srcs {
+                guard let list = try? await src.safeSearch(it, lang: "pt"), !list.isEmpty else { continue }
+                let pick = list.first { $0.kind == "video" && $0.duration < 40 } ?? list.first!
+                if var path = try? await src.fetch(pick) {
+                    if pick.kind == "image" { path = Broll.prepareImage(path) }
+                    got = path; break
+                }
+            }
+            if let g = got { out.append(g) }
+        }
+        return out
     }
 
     /// "Rótulo: valor" → (rótulo, número para a barra, valor como foi escrito)
@@ -112,7 +132,7 @@ enum MotionCards {
         - "holofote": frase de impacto vira título neon gigante ATRÁS da cabeça da pessoa. "titulo" = 1 a 3 palavras.
         - "documentario": tom de revelação; a pessoa fica em preto e branco e frases grandes aparecem atrás dela. "itens" = 2 a 4 frases curtíssimas (até 3 palavras cada, ex.: "UM VÍDEO.", "7 EFEITOS."); "destaque" = uma palavra para colorir; "texto" = rótulo pequeno do topo (opcional).
         - "vidro": widgets de vidro em volta da pessoa. "titulo" = número ou palavra grande; "texto" = legenda dele; "itens" = 3 "Rótulo: valor" (ex.: "Visualizações: 2,3 mi", "Agora: editando", "HD").
-        - "orbita": quando a pessoa cita apps, ferramentas ou etapas; telas de celular giram em volta dela. "itens" = 3 a 5 nomes curtos.
+        - "orbita": quando a pessoa cita várias coisas, exemplos, ferramentas ou etapas; telas com B-rolls giram em volta dela. "itens" = 3 a 5 coisas concretas e visuais tiradas da fala (1 ou 2 palavras cada), que viram a busca das imagens.
         """ : ""
 
         let want = onlyFx ? (live ? (fx ? 6 : 4) : 2) : max(3, min(8, Int((duration / 10).rounded()))) + (live ? 3 : 0)

@@ -471,6 +471,10 @@ final class Studio: ObservableObject {
                 let cutsN = max(0, tl.clips.count - 1)
                 let statStr = String(format: "%.1f|%.1f|%d|%d|%d", tr.duration, tl.duration, cutsN, errs, max(0, cutsN - errs))
                 for k in cards.indices where cards[k].kind == "ui_analise" { cards[k].top = statStr }
+                for k in cards.indices where cards[k].kind == "orbita" && (cards[k].media ?? []).isEmpty {
+                    setProgress("\(vid): Buscando B-rolls para a órbita", 0.075)
+                    cards[k].media = await MotionCards.orbitMedia(cards[k].items, settings: settings)
+                }
                 cards.removeAll { LiveUIRenderer.kinds.contains($0.kind) }   // estilo editor ao vivo retirado
                 if !cards.isEmpty {
                     // o cartão manda no topo: imagens automáticas que cruzam com ele saem
@@ -1290,7 +1294,7 @@ final class Studio: ObservableObject {
         if let llm = settings.llm, !said.isEmpty {
             let sys = """
             Crie o texto de um efeito visual de vídeo curto a partir da frase falada, em português do Brasil, usando só palavras e ideias da frase (não invente números ou nomes).
-            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 palavras curtas (1 ou 2 palavras cada) que resumem o que a pessoa fala, para aparecer em telas de celular girando.
+            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa.
             Responda {"titulo":"","destaque":"","texto":"","itens":[]}
             """
             if let out = try? await llm.completeJSON(system: sys, user: "Frase: \(said)") {
@@ -1300,7 +1304,9 @@ final class Studio: ObservableObject {
         }
         let kw = Array(NSOrderedSet(array: words.sorted { $0.count > $1.count }.prefix(5).map { $0.capitalized }).array as? [String] ?? [])
         switch kind {
-        case "orbita": if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(5)) : kw + ["Vídeo", "Ideia", "Dica"].prefix(3 - kw.count) }
+        case "orbita":
+            if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(5)) : kw + ["Vídeo", "Ideia", "Dica"].prefix(3 - kw.count) }
+            c.media = await MotionCards.orbitMedia(c.items, settings: settings)
         case "documentario": if c.items.count < 2 { c.items = kw.prefix(3).map { $0.uppercased() + "." } }
         case "vidro": if c.title.isEmpty { c.title = said.range(of: #"\d+([.,]\d+)?"#, options: .regularExpression).map { String(said[$0]) } ?? (kw.first ?? "1") }; if c.items.count < 3 { c.items = kw.prefix(3).map { "\($0): ✓" } }
         default: if c.title.isEmpty { c.title = kw.first ?? "IRIX" }
