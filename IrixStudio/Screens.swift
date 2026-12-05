@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import AVFoundation
 import CoreImage
 
@@ -265,5 +266,170 @@ struct VideoReadySheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(IX.bg.ignoresSafeArea())
         .task { if let v = studio.current, let cg = await FilmStrip.frame(v.url, at: min(2, v.duration / 2), max: 440) { thumb = UIImage(cgImage: cg) } }
+    }
+}
+
+// MARK: perfil
+struct ProfileView: View {
+    @ObservedObject var studio: Studio
+    var openSettings: () -> Void
+    var openReport: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("perfil_nome") private var name = ""
+    @AppStorage("perfil_usuario") private var handle = ""
+    @AppStorage("perfil_email") private var email = ""
+    @AppStorage("perfil_telefone") private var phone = ""
+    @AppStorage("perfil_local") private var place = ""
+    @State private var photo: UIImage? = ProfileView.loadPhoto()
+    @State private var pick: PhotosPickerItem?
+    @State private var editing = false
+    @State private var info: (String, String)? = nil
+    @State private var confirmOut = false
+    static var photoURL: URL { IrixSettings.dataDir.appendingPathComponent("perfil.jpg") }
+    static func loadPhoto() -> UIImage? { UIImage(contentsOfFile: photoURL.path) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    // foto com anel em degradê
+                    ZStack(alignment: .bottomTrailing) {
+                        Group {
+                            if let p = photo { Image(uiImage: p).resizable().scaledToFill() }
+                            else { Image(systemName: "person.fill").font(.system(size: 54)).foregroundStyle(.white.opacity(0.6)).frame(maxWidth: .infinity, maxHeight: .infinity).background(IX.card2) }
+                        }
+                        .frame(width: 132, height: 132).clipShape(Circle())
+                        .padding(6)
+                        .overlay(Circle().stroke(AngularGradient(colors: [IX.violet, .cyan, IX.purple, IX.violet], center: .center), lineWidth: 4))
+                        .shadow(color: IX.violet.opacity(0.7), radius: 18)
+                        PhotosPicker(selection: $pick, matching: .images) {
+                            Image(systemName: "camera.fill").font(.subheadline).foregroundStyle(.white).frame(width: 38, height: 38).background(Color(red: 0.2, green: 0.45, blue: 0.85), in: Circle()).overlay(Circle().stroke(IX.bg, lineWidth: 3))
+                        }
+                    }
+                    .padding(.top, 8)
+                    VStack(spacing: 4) {
+                        Text(name.isEmpty ? "Seu nome" : name).font(.system(size: 30, weight: .bold)).foregroundStyle(.white)
+                        Text(handle.isEmpty ? "@seuusuario" : (handle.hasPrefix("@") ? handle : "@" + handle)).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    }
+                    HStack(spacing: 6) { Image(systemName: "diamond.fill").foregroundStyle(.cyan); Text("Pro Member").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85)) }
+                        .padding(.horizontal, 16).padding(.vertical, 8).background(Color.white.opacity(0.1), in: Capsule())
+
+                    card("INFORMAÇÕES PESSOAIS") {
+                        row("envelope", "E-mail", email.isEmpty ? "Toque para adicionar" : email) { editing = true }
+                        row("phone", "Telefone", phone.isEmpty ? "Toque para adicionar" : phone) { editing = true }
+                        row("mappin.and.ellipse", "Localização", place.isEmpty ? "Toque para adicionar" : place) { editing = true }
+                    }
+                    card("CONFIGURAÇÕES DA CONTA") {
+                        row("pencil", "Editar Perfil", nil) { editing = true }
+                        row("bell", "Notificações", nil) { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(u) } }
+                        row("wallet.pass", "Assinatura & Planos", nil) { info = ("Assinatura & Planos", "Você está usando o IRIX completo, com todos os recursos liberados. As IAs usadas (Gemini, Groq e a do iPhone) são grátis.") }
+                        row("lock", "Privacidade e Segurança", nil) { info = ("Privacidade e Segurança", "Seus vídeos, roteiros, ideias e chaves de IA ficam só neste iPhone. Para guardar uma cópia, use Ajustes → Backup. A IA recebe só o texto da fala quando você pede algo a ela.") }
+                        row("gearshape", "Ajustes do app", nil) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openSettings() } }
+                        row("questionmark.circle", "Ajuda & Suporte", nil) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openReport() } }
+                        Divider().overlay(IX.stroke).padding(.top, 4)
+                        Button { confirmOut = true } label: { Text("Sair da Conta").font(.body.weight(.medium)).foregroundStyle(Color(red: 1, green: 0.4, blue: 0.4)).frame(maxWidth: .infinity).padding(.vertical, 10) }
+                    }
+                    Text(IX.version).font(.caption2).foregroundStyle(.white.opacity(0.35))
+                }
+                .padding()
+            }
+            .background(ProfileView.stars.ignoresSafeArea())
+            .navigationTitle("Perfil").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") } } }
+            .onChange(of: pick) { _, it in
+                Task {
+                    if let it, let d = try? await it.loadTransferable(type: Data.self), let ui = UIImage(data: d) {
+                        let sq = Self.square(ui, 600)
+                        try? sq.jpegData(compressionQuality: 0.85)?.write(to: Self.photoURL)
+                        photo = sq
+                    }
+                    pick = nil
+                }
+            }
+            .sheet(isPresented: $editing) { ProfileEditSheet() }
+            .alert(info?.0 ?? "", isPresented: Binding(get: { info != nil }, set: { if !$0 { info = nil } })) { Button("OK") {} } message: { Text(info?.1 ?? "") }
+            .confirmationDialog("Sair da conta apaga o seu nome, contato e foto deste perfil. Os vídeos e as ideias continuam no app.", isPresented: $confirmOut, titleVisibility: .visible) {
+                Button("Sair e limpar o perfil", role: .destructive) {
+                    name = ""; handle = ""; email = ""; phone = ""; place = ""
+                    try? FileManager.default.removeItem(at: Self.photoURL); photo = nil
+                }
+            }
+        }
+    }
+
+    static var stars: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.03, green: 0.04, blue: 0.1), IX.bg], startPoint: .top, endPoint: .bottom)
+            Canvas { ctx, size in
+                var rng = SystemRandomNumberGenerator()
+                for _ in 0..<70 {
+                    let x = CGFloat.random(in: 0...size.width, using: &rng), y = CGFloat.random(in: 0...size.height * 0.5, using: &rng)
+                    let r = CGFloat.random(in: 0.6...1.6, using: &rng)
+                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)), with: .color(.white.opacity(Double.random(in: 0.2...0.7, using: &rng))))
+                }
+            }
+            RadialGradient(colors: [IX.orange.opacity(0.12), .clear], center: .bottomTrailing, startRadius: 10, endRadius: 400)
+        }
+    }
+
+    static func square(_ ui: UIImage, _ side: CGFloat) -> UIImage {
+        let s = min(ui.size.width, ui.size.height)
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            let sc = side / s
+            ui.draw(in: CGRect(x: -(ui.size.width - s) / 2 * sc, y: -(ui.size.height - s) / 2 * sc, width: ui.size.width * sc, height: ui.size.height * sc))
+        }
+    }
+
+    @ViewBuilder private func card<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.55)).padding(.bottom, 4)
+            content()
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [Color.white.opacity(0.07), Color.white.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.12)))
+    }
+
+    private func row(_ icon: String, _ title: String, _ sub: String?, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.title3).foregroundStyle(LinearGradient(colors: [.cyan, IX.violet], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.body).foregroundStyle(.white)
+                    if let sub { Text(sub).font(.caption).foregroundStyle(.white.opacity(0.55)) }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.white.opacity(0.5))
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct ProfileEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("perfil_nome") private var name = ""
+    @AppStorage("perfil_usuario") private var handle = ""
+    @AppStorage("perfil_email") private var email = ""
+    @AppStorage("perfil_telefone") private var phone = ""
+    @AppStorage("perfil_local") private var place = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Perfil") {
+                    TextField("Nome", text: $name).textContentType(.name)
+                    TextField("Usuário do Instagram (ex.: @seuperfil)", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Section("Informações pessoais") {
+                    TextField("E-mail", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).textContentType(.emailAddress)
+                    TextField("Telefone", text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
+                    TextField("Localização (cidade, estado)", text: $place)
+                }
+                Section { Text("Esses dados ficam só neste iPhone.").font(.caption).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Editar Perfil").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() }.bold() } }
+        }
     }
 }

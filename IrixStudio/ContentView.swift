@@ -95,6 +95,7 @@ struct ContentView: View {
     @State private var showReady = false
     @State private var needVideoMsg = false
     @State private var musicFocus = false
+    @State private var showProfile = false
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
 
@@ -214,6 +215,7 @@ struct ContentView: View {
                 }
             }) }
             .sheet(isPresented: $showEffects) { EffectsGallerySheet(studio: studio) }
+            .sheet(isPresented: $showProfile) { ProfileView(studio: studio, openSettings: { showSettings = true }, openReport: { showReport = true }) }
             .sheet(isPresented: $musicFocus) { NavigationStack { ScrollView { EditorOptions(studio: studio).padding() }.background(IX.bg).navigationTitle("Música, som e opções").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Aplicar") { musicFocus = false; Task { await studio.createVersion() } } }; ToolbarItem(placement: .cancellationAction) { Button("Fechar") { musicFocus = false } } } } }
             .sheet(isPresented: $showBrollAI) { BrollSearchSheet(studio: studio) }
@@ -368,8 +370,8 @@ struct ContentView: View {
             tabItem(0, "house.fill", "Início") { tab = 0 }
             tabItem(1, "play.rectangle.on.rectangle", "Meus Vídeos") { tab = 1 }
             tabItem(2, "lightbulb", "Ideias") { showIdeas = true }
-            tabItem(4, "calendar", "Agenda") { showAgenda = true }
-            tabItem(3, "person", "Perfil") { showSettings = true }
+            tabItem(4, "calendar", "Calendário") { showAgenda = true }
+            tabItem(3, "person", "Perfil") { showProfile = true }
         }
         .padding(.top, 8).padding(.bottom, 2)
         .background(IX.bg.opacity(0.96).ignoresSafeArea(edges: .bottom))
