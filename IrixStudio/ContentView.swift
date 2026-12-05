@@ -368,6 +368,7 @@ struct ContentView: View {
             tabItem(0, "house.fill", "Início") { tab = 0 }
             tabItem(1, "play.rectangle.on.rectangle", "Meus Vídeos") { tab = 1 }
             tabItem(2, "lightbulb", "Ideias") { showIdeas = true }
+            tabItem(4, "calendar", "Agenda") { showAgenda = true }
             tabItem(3, "person", "Perfil") { showSettings = true }
         }
         .padding(.top, 8).padding(.bottom, 2)
