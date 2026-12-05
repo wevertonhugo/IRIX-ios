@@ -509,12 +509,28 @@ struct IdeasSheet: View {
                     TextField("Nova ideia (dica: toque no microfone do teclado e fale)", text: $draft, axis: .vertical).lineLimit(2...6)
                     HStack {
                         PhotosPicker(selection: $photo, matching: .images) { Label(photoPath == nil ? "Print ou foto" : "Foto anexada ✓", systemImage: "photo") }
-                            .onChange(of: photo) { _, it in Task { if let it, let m = try? await it.loadTransferable(type: PickedMedia.self) { photoPath = m.url.path }; photo = nil } }
+                            .buttonStyle(.borderless)
+                            .onChange(of: photo) { _, it in
+                                Task {
+                                    if let it, let m = try? await it.loadTransferable(type: PickedMedia.self) {
+                                        // guarda a foto junto com as ideias (o arquivo do seletor é temporário)
+                                        let dir = IrixSettings.dataDir.appendingPathComponent("ideias_fotos", isDirectory: true)
+                                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                                        let dst = dir.appendingPathComponent("ideia_\(UUID().uuidString.prefix(8)).\(m.url.pathExtension.isEmpty ? "jpg" : m.url.pathExtension)")
+                                        if (try? FileManager.default.copyItem(at: m.url, to: dst)) != nil { photoPath = dst.path } else { photoPath = m.url.path }
+                                    }
+                                    photo = nil
+                                }
+                            }
+                        if photoPath != nil { Button { photoPath = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.borderless) }
                         Spacer()
                         Button("Guardar") {
-                            Ideas.upsert(Idea(text: draft.trimmingCharacters(in: .whitespacesAndNewlines), profile: studio.activeProfile, image: photoPath))
+                            let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Ideas.upsert(Idea(text: t.isEmpty ? "Ideia da foto" : t, profile: studio.activeProfile, image: photoPath))
                             draft = ""; photoPath = nil; list = Ideas.all()
-                        }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        .buttonStyle(.borderless).bold()
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photoPath == nil)
                     }
                 }
                 Section("Ideias (\(list.count))") {
@@ -522,7 +538,7 @@ struct IdeasSheet: View {
                     ForEach(list) { i in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top) {
-                                if let ip = i.image, let ui = UIImage(contentsOfFile: ip) { Image(uiImage: ui).resizable().scaledToFill().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                                if let ip = i.image, let ui = UIImage(contentsOfFile: ip) { Image(uiImage: ui).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 8)) }
                                 VStack(alignment: .leading) {
                                     Text(i.text).strikethrough(i.used)
                                     Text(i.created.formatted(date: .abbreviated, time: .omitted) + (i.profile.isEmpty ? "" : " · \(i.profile)")).font(.caption2).foregroundStyle(.secondary)
