@@ -105,7 +105,7 @@ struct EffectsGallerySheet: View {
                     }
                 }.padding()
                 Text(msg.isEmpty ? "Pause o vídeo no ponto desejado e toque num efeito. Holofote, documentário, vidro e órbita entram por 4 segundos ali; zoom e blur valem para o vídeo todo." : msg)
-                    .font(.caption).foregroundStyle(msg.isEmpty ? .secondary : .green).padding(.horizontal)
+                    .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal)
             }
             .background(IX.bg)
             .navigationTitle("Efeitos Especiais").navigationBarTitleDisplayMode(.inline)
