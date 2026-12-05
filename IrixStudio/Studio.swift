@@ -213,11 +213,42 @@ final class Studio: ObservableObject {
         let fx = vision?.faceFocus(t - 0.5, t + 0.5)?.0 ?? 0.5
         return await CoverMaker.make(source: src, at: t, focusX: fx, size: CGSize(width: w, height: h), title: title, style: p.hookTitleStyle, bg: p.hookTitleBg, fg: p.hookTitleFg)
     }
-    func saveImageToPhotos(_ img: UIImage) async -> Bool {
-        let st = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard st == .authorized || st == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return false }
-        do { try await PHPhotoLibrary.shared().performChanges { _ = PHAssetChangeRequest.creationRequestForAsset(from: img) }; return true }
-        catch { errorMessage = error.localizedDescription; return false }
+    func saveImageToPhotos(_ img: UIImage, album: String = "IRIX · Carrosséis") async -> Bool {
+        // redesenha para garantir uma imagem de verdade (com pixels), e grava como JPEG
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        let flat = UIGraphicsImageRenderer(size: img.size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: img.size)) }
+        guard let data = flat.jpegData(compressionQuality: 0.92) else { errorMessage = "Não consegui preparar a imagem."; return false }
+        let ok = await Self.saveToAlbum(album) { req in req.addResource(with: .photo, data: data, options: nil) } != nil
+        if !ok { errorMessage = "Não consegui salvar a imagem nas Fotos. Confira em Ajustes do iPhone → IRIX → Fotos." }
+        return ok
+    }
+
+    /// grava uma foto ou vídeo nas Fotos, dentro de um álbum do IRIX (se o acesso for só "adicionar", vai para Recentes)
+    nonisolated static func saveToAlbum(_ album: String, _ add: @escaping (PHAssetCreationRequest) -> Void) async -> String? {
+        var st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if st == .notDetermined { st = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+        let full = st == .authorized || st == .limited
+        if !full {
+            let a = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard a == .authorized || a == .limited else { return nil }
+        }
+        var newId: String?
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let req = PHAssetCreationRequest.forAsset()
+                add(req)
+                newId = req.placeholderForCreatedAsset?.localIdentifier
+                guard full, st == .authorized, let ph = req.placeholderForCreatedAsset else { return }
+                var col: PHAssetCollection?
+                PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil).enumerateObjects { c, _, stop in if c.localizedTitle == album { col = c; stop.pointee = true } }
+                if let col { PHAssetCollectionChangeRequest(for: col)?.addAssets([ph] as NSArray) }
+                else { PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: album).addAssets([ph] as NSArray) }
+            }
+            return newId ?? ""
+        } catch {
+            IrixLog.add("não salvou nas Fotos: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func reset() {
@@ -1413,22 +1444,19 @@ final class Studio: ObservableObject {
     }
 
     func saveToPhotos() async -> String? {
-        guard current != nil, let url = await deliverableURL() else { return nil }
+        guard current != nil, let url = await deliverableURL() else { errorMessage = "Não achei o vídeo pronto para salvar."; return nil }
         if savedToPhotos, let s = savedAsset, s.url == url { return s.id }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { errorMessage = IrixError.photosDenied.localizedDescription; return nil }
-        var newId: String?
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                newId = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)?.placeholderForCreatedAsset?.localIdentifier
-            }
-            savedToPhotos = true
-            if let newId { savedAsset = (url, newId) }
-            return newId
-        } catch {
-            errorMessage = "Não consegui salvar: \(error.localizedDescription)"
-            return nil
-        }
+        // copia para um nome fixo (o arquivo de trabalho pode ser trocado durante a gravação nas Fotos)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("IRIX_\(Int(Date().timeIntervalSince1970)).\(url.pathExtension.isEmpty ? "mp4" : url.pathExtension)")
+        try? FileManager.default.removeItem(at: tmp)
+        let src = (try? FileManager.default.copyItem(at: url, to: tmp)) != nil ? tmp : url
+        let newId = await Self.saveToAlbum("IRIX · Vídeos") { req in req.addResource(with: .video, fileURL: src, options: nil) }
+        if src == tmp { try? FileManager.default.removeItem(at: tmp) }
+        guard let newId else { errorMessage = "Não consegui salvar nas Fotos. Confira em Ajustes do iPhone → IRIX → Fotos se o acesso está liberado."; savedToPhotos = false; return nil }
+        savedToPhotos = true
+        savedAsset = (url, newId)
+        IrixLog.add("vídeo salvo nas Fotos (IRIX · Vídeos)")
+        return newId
     }
 
     /// copia o texto do post, salva o vídeo na galeria e abre o Instagram já com ele; devolve false se o Instagram não abriu

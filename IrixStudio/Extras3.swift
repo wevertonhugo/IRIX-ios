@@ -101,8 +101,9 @@ struct CarouselSheet: View {
     }
     private func save() async {
         var ok = 0
+        msg = "Salvando…"
         for s in slides { if await studio.saveImageToPhotos(s) { ok += 1 } }
-        msg = "\(ok) slide(s) salvos nas Fotos ✓"
+        msg = ok == slides.count ? "\(ok) slides salvos nas Fotos, no álbum \"IRIX · Carrosséis\" ✓" : ok == 0 ? (studio.errorMessage ?? "Não consegui salvar. Confira em Ajustes do iPhone → IRIX → Fotos.") : "\(ok) de \(slides.count) slides salvos."
     }
 }
 
