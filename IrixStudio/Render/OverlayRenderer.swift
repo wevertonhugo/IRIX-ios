@@ -307,7 +307,7 @@ final class OverlayRenderer {
             switch p.anim {
             case "pop": im = place(p.img, p.center, scale: CGFloat(Self.back(e)), rot: p.rot)
             case "stamp": im = place(p.img, p.center, scale: CGFloat(1.6 - 0.6 * Self.ease(e)), rot: p.rot)
-            case "spin": im = place(p.img, p.center, scale: CGFloat(Self.back(e)), rot: CGFloat(u * 0.6))
+            case "spin": im = place(p.img, p.center, scale: CGFloat(Self.back(e)), rot: CGFloat(-0.12 - (1 - Self.ease(e / 1.5)) * 2.4))
             case "swing":
                 let damp = exp(-3 * max(0, u - p.appear)) * sin(10 * max(0, u - p.appear))
                 im = place(p.img, p.center, scale: CGFloat(Self.back(e * 2)), rot: p.rot + CGFloat(damp) * 0.35)
