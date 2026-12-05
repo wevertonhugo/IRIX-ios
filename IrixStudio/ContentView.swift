@@ -137,7 +137,6 @@ struct ContentView: View {
                             Button { studio.player?.pause(); showCover = true } label: { Label("Capa", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                             Button { showFormats = true } label: { Label("Outros formatos", systemImage: "aspectratio").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                         }.font(.callout)
-                        TimelineEditor(studio: studio, v: v)
                         ChatPanel(studio: studio)
                         BrollPanel(studio: studio, v: v)
                         ReviewPanel(v: v)
@@ -430,6 +429,7 @@ struct ContentView: View {
                 Button { studio.redoLive() } label: { Image(systemName: "arrow.uturn.forward").foregroundStyle(.white.opacity(studio.liveRedo.isEmpty ? 0.3 : 1)) }.disabled(studio.liveRedo.isEmpty).padding(.leading, 14)
             }
             FilmStrip(url: v.url, player: player, duration: v.duration)
+            TimelineEditor(studio: studio, v: v).padding(.horizontal, -16)
             HStack {
                 toolButton("textformat", "Texto") { studio.player?.pause(); showTextEdit = true }
                 toolButton("face.smiling", "Figurinhas") { studio.player?.pause(); showCards = true }
