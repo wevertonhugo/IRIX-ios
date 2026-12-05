@@ -12,7 +12,8 @@ final class CaptionRenderer {
         "ciano": UIColor(red: 0x22 / 255.0, green: 0xD3 / 255.0, blue: 0xEE / 255.0, alpha: 1), "laranja": UIColor(red: 1, green: 0x8C / 255.0, blue: 0x24 / 255.0, alpha: 1),
         "branco": .white]
 
-    static let defs: [String: StyleDef] = [
+    static let defs: [String: StyleDef] = baseDefs.merging(templates.mapValues { StyleDef(font: $0.font, rel: $0.rel, prim: $0.text, outline: .clear, shadow: 0, border: 0, box: true, accent: $0.accent, vpos: $0.vpos) }) { a, _ in a }
+    static let baseDefs: [String: StyleDef] = [
         "moderna": StyleDef(font: "Anton", rel: 0.074, prim: .white, outline: .black, shadow: 1.5, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
         "karaoke": StyleDef(font: "Inter Black", rel: 0.062, prim: .white, outline: .black, shadow: 1.2, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
         "minima": StyleDef(font: "Inter SemiBold", rel: 0.034, prim: .white, outline: UIColor.black.withAlphaComponent(0.55), shadow: 2.2, border: 3, box: false, accent: .white, vpos: 0.30),
@@ -28,7 +29,7 @@ final class CaptionRenderer {
         let map: [String: [String]] = [
             "Anton": ["Anton-Regular", "Anton"], "Inter Black": ["Inter-Black", "Inter Black"], "Inter": ["Inter-Regular", "Inter"],
             "Inter SemiBold": ["Inter-SemiBold"], "Inter Display Light": ["InterDisplay-Light", "Inter-Light"], "Inter Display Medium": ["InterDisplay-Medium", "Inter-Medium"],
-            "Arial Black": ["Arial-BoldMT"], "Impact": ["Anton-Regular"], "Georgia": ["Georgia"], "Verdana": ["Verdana"], "Segoe UI Black": [],
+            "Arial Black": ["Arial-BoldMT"], "Georgia Bold Italic": ["Georgia-BoldItalic"], "Courier Bold": ["Courier-Bold"], "Impact": ["Anton-Regular"], "Georgia": ["Georgia"], "Verdana": ["Verdana"], "Segoe UI Black": [],
         ]
         for n in map[name] ?? [name] { if let f = UIFont(name: n, size: size) { return f } }
         let weight: UIFont.Weight = name.contains("Black") || name == "Anton" || name == "Impact" ? .black : name.contains("Light") ? .light : name.contains("SemiBold") ? .semibold : .regular
@@ -84,7 +85,7 @@ final class CaptionRenderer {
         var acc = def.accent
         if let h = Self.highlights[cp.highlight], ["moderna", "impacto", "karaoke", "classica", "caixa"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
         accent = acc
-        keyCol = Self.color(hex: cp.keyColor) ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
+        keyCol = Self.color(hex: cp.keyColor) ?? Self.templates[style]?.key ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
         prim = Self.color(hex: cp.color) ?? def.prim
         fontName = cp.font.isEmpty ? def.font : cp.font
         caseMode = cp.textCase
@@ -192,7 +193,14 @@ final class CaptionRenderer {
         return out
     }
 
+    func cachedImage(_ key: String, _ make: () -> CIImage?) -> CIImage? { cached(key, make) }
+    func placed(_ img: CIImage, top: Bool, margin: CGFloat, scale: CGFloat, alpha: CGFloat) -> CIImage { place(img, top: top, margin: margin, scale: scale, alpha: alpha) }
+
     private func captionImage(_ ev: CaptionEvent, _ t: Double) -> CIImage? {
+        if let tp = Self.templates[style] {
+            guard let c = templateCaption(ev, t, tp) else { return nil }
+            return withEmoji(c, capHeight: c.extent.height, ev, t, size)
+        }
         let emph = ev.emphasis
         let fsize = emph ? size * 1.18 : size
         let fname = (emph && style == "elegante" && fontName == def.font) ? "Inter Display Medium" : fontName

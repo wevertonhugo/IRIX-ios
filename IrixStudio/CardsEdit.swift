@@ -234,6 +234,7 @@ struct CaptionGallerySheet: View {
     @State private var color = "amarelo"
     static let styles: [(String, String)] = [("karaoke", "Karaokê"), ("moderna", "Moderna"), ("impacto", "Impacto"), ("caixa", "Caixa"),
                                              ("classica", "Clássica"), ("minima", "Mínima"), ("elegante", "Elegante")]
+        + CaptionRenderer.templateOrder.map { ($0, CaptionRenderer.templates[$0]?.name ?? $0) }
     static let colors = ["amarelo", "verde", "rosa", "roxo", "ciano", "laranja", "branco"]
 
     var body: some View {
@@ -263,7 +264,7 @@ struct CaptionGallerySheet: View {
                         }.buttonStyle(.plain)
                     }
                 }.padding()
-                Text("Toque num estilo para usar. Depois dá para mudar fonte, tamanho e posição nas opções de legenda.").font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                Text("Os 12 modelos do banco de legendas (Viral Hormozi até Retrô VHS) usam as cores próprias do modelo; a cor escolhida acima vale para os estilos clássicos. Toque num estilo para usar. Depois dá para mudar fonte, tamanho e posição nas opções de legenda.").font(.caption).foregroundStyle(.secondary).padding(.horizontal)
             }
             .navigationTitle("Estilos de legenda").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
@@ -273,6 +274,21 @@ struct CaptionGallerySheet: View {
     /// desenha uma amostra do estilo (sem precisar de vídeo)
     static func preview(_ style: String, _ color: String) -> UIImage {
         let size = CGSize(width: 360, height: 300)
+        if let tp = CaptionRenderer.templates[style] {
+            let words = CaptionRenderer.tplCase("Isso muda o seu jogo hoje", tp, "auto").split(separator: " ").map(String.init)
+            let parts = words.enumerated().map { i, w in (w, tp.wordHi && i == 2 && style != "hormozi" ? tp.accent : i == 4 ? tp.key : tp.text) }
+            let font = CaptionRenderer.uiFont(tp.font, size: 640 * CGFloat(tp.rel) * 0.62)
+            let cap = CaptionRenderer.templateImage(style, parts: parts, hi: tp.wordHi ? 2 : nil, font: font, maxWidth: size.width - 30)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(red: 0.25, green: 0.22, blue: 0.2, alpha: 1).cgColor, UIColor(red: 0.1, green: 0.12, blue: 0.14, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+                ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+                if let cap {
+                    let k = min(1, (size.width - 10) / cap.size.width)
+                    let w = cap.size.width * k, h = cap.size.height * k
+                    cap.draw(in: CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h))
+                }
+            }
+        }
         guard let d = CaptionRenderer.defs[style] else { return UIImage() }
         let acc = CaptionRenderer.highlights[color] ?? d.accent
         let upper = ["karaoke", "moderna", "impacto"].contains(style)

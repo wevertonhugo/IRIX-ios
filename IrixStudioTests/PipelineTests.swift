@@ -825,5 +825,15 @@ final class PipelineTests: XCTestCase {
         // galeria de legendas desenha todos os estilos
         for (id, _) in CaptionGallerySheet.styles { XCTAssertGreaterThan(CaptionGallerySheet.preview(id, "amarelo").size.width, 10, id) }
     }
-}
 
+    /// os 12 modelos do banco de legendas desenhados na galeria (conferência visual)
+    @MainActor func testCaptionTemplates() {
+        var imgs: [UIImage] = []
+        for id in CaptionRenderer.templateOrder { imgs.append(CaptionGallerySheet.preview(id, "amarelo")) }
+        XCTAssertEqual(imgs.count, 12)
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 1800)).image { _ in
+            for (i, im) in imgs.enumerated() { im.draw(in: CGRect(x: CGFloat(i % 2) * 360, y: CGFloat(i / 2) * 300, width: 360, height: 300)) }
+        }
+        print("FRAME_modelos_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
+    }
+}

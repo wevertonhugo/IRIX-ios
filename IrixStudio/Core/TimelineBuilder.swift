@@ -256,7 +256,7 @@ enum TimelineBuilder {
             }
         }
         let limits: [String: (Int, Int)] = ["moderna": (3, 16), "karaoke": (3, 18), "classica": (9, 40), "elegante": (6, 30), "minima": (2, 14)]
-        let (maxW, maxC) = limits[style] ?? (6, 30)
+        let (maxW, maxC) = limits[style] ?? CaptionRenderer.templates[style]?.limits ?? (6, 30)
         var events: [[SeqW]] = []
         var cur: [SeqW] = []
         for w in seq {
@@ -266,7 +266,7 @@ enum TimelineBuilder {
                 if cur.count >= maxW || chars > maxC || gap > 0.35 || w.sid != last.sid || w.teaser != last.teaser { events.append(cur); cur = [] }
             }
             cur.append(w)
-            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || (["moderna", "karaoke", "elegante", "minima"].contains(style) && w.text.hasSuffix(",")) {
+            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || ((["moderna", "karaoke", "elegante", "minima"].contains(style) || (CaptionRenderer.templates[style]?.limits.0 ?? 9) <= 5) && w.text.hasSuffix(",")) {
                 events.append(cur); cur = []
             }
         }

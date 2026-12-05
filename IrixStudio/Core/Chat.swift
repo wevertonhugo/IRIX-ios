@@ -182,7 +182,7 @@ enum Chat {
             p.captionStyle = capStyles.firstIndex(of: cur).map { capStyles[($0 + 1) % capStyles.count] } ?? "moderna"
             p.captions = true; ch.append("legendas no estilo '\(p.captionStyle)'")
         } else {
-            for name in capStyles where TextUtil.matches(#"legenda\w* \#(name)|\#(name)s? legenda|legenda\w* (estilo )?\#(name)"#, t) || (name == "moderna" && t.contains("legendas modernas")) {
+            for name in capStyles + CaptionRenderer.templateOrder where TextUtil.matches(#"legenda\w* \#(name)|\#(name)s? legenda|legenda\w* (estilo )?\#(name)"#, t) || (name == "moderna" && t.contains("legendas modernas")) {
                 p.captionStyle = name; p.captions = true; ch.append("legendas '\(name)'"); break
             }
             if has(t, #"legenda\w* (classic|tradiciona|simples)"#) { p.captionStyle = "classica"; ch.append("legendas clássicas") }
