@@ -33,30 +33,61 @@ struct ReportForm: View {
 struct CarouselSheet: View {
     @ObservedObject var studio: Studio
     @Environment(\.dismiss) private var dismiss
-    @State private var count = 7
+    @State private var count = 6
     @State private var cta = "Salva e manda pra quem precisa ver 📌"
     @State private var slides: [UIImage] = []
     @State private var working = false
     @State private var msg = ""
+    @State private var page = 0
+    @State private var showOpts = false
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Stepper("Slides: \(count)", value: $count, in: 4...10)
-                    TextField("Último slide", text: $cta).textFieldStyle(.roundedBorder)
-                    Button { Task { await make() } } label: { Label(working ? "Montando…" : (slides.isEmpty ? "Montar carrossel" : "Montar de novo"), systemImage: "rectangle.stack").frame(maxWidth: .infinity).padding(10).background(irixAccent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white) }.disabled(working)
-                    if !slides.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 10) { ForEach(slides.indices, id: \.self) { i in Image(uiImage: slides[i]).resizable().scaledToFit().frame(height: 300).clipShape(RoundedRectangle(cornerRadius: 10)) } }
+            VStack(spacing: 14) {
+                if slides.isEmpty {
+                    Spacer()
+                    Image(systemName: "rectangle.stack.fill").font(.system(size: 44)).foregroundStyle(IX.gradDiag)
+                    Text("Monte um carrossel com os melhores momentos deste vídeo.").font(.subheadline).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+                    Stepper("Slides: \(count)", value: $count, in: 4...10).padding(.horizontal, 40)
+                    Button { Task { await make() } } label: { IXButton(title: working ? "Montando…" : "Montar carrossel") }.disabled(working).padding(.horizontal)
+                    Spacer()
+                } else {
+                    TabView(selection: $page) {
+                        ForEach(slides.indices, id: \.self) { i in
+                            Image(uiImage: slides[i]).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 12).tag(i)
                         }
-                        Button { Task { await save() } } label: { Label("Salvar os \(slides.count) slides nas Fotos", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity).padding(10).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12)) }
-                        Text("No Instagram: novo post → selecione vários → escolha os slides na ordem. O texto do post fica em \"Texto do post\".").font(.caption2).foregroundStyle(.secondary)
                     }
-                    if !msg.isEmpty { Text(msg).font(.caption) }
-                }.padding()
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .overlay(alignment: .topTrailing) {
+                        Text("\(page + 1)/\(slides.count)").font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white).padding(22)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if page < slides.count - 1 { HStack(spacing: 4) { Text("Arraste"); Image(systemName: "arrow.right") }.font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(26) }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(slides.indices, id: \.self) { i in
+                                Button { page = i } label: {
+                                    Image(uiImage: slides[i]).resizable().scaledToFill().frame(width: 58, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(page == i ? IX.yellow : .clear, lineWidth: 2.5))
+                                }
+                            }
+                            Button { showOpts = true } label: { Image(systemName: "plus").font(.title3).foregroundStyle(.white).frame(width: 58, height: 72).background(IX.card2, in: RoundedRectangle(cornerRadius: 10)) }
+                        }.padding(.horizontal)
+                    }
+                }
+                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             }
+            .padding(.vertical)
+            .background(IX.bg)
             .navigationTitle("Carrossel").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") } }
+                ToolbarItem(placement: .confirmationAction) { if !slides.isEmpty { Button("Salvar") { Task { await save() } }.bold() } }
+            }
+            .confirmationDialog("Carrossel", isPresented: $showOpts) {
+                Button("Montar de novo com \(count + 1) slides") { count = min(10, count + 1); Task { await make() } }
+                Button("Montar de novo com \(max(4, count - 1)) slides") { count = max(4, count - 1); Task { await make() } }
+            }
         }
     }
     private func make() async {
@@ -66,7 +97,7 @@ struct CarouselSheet: View {
         let accent = CaptionRenderer.color(hex: v.params.captionKeyColor) ?? UIColor(red: 1, green: 0.84, blue: 0, alpha: 1)
         slides = await CarouselMaker.render(plan, video: v.url, accent: accent)
         working = false
-        if slides.isEmpty { msg = "Não consegui montar os slides deste vídeo." }
+        if slides.isEmpty { msg = "Não consegui montar os slides deste vídeo." } else { page = 0; msg = "No Instagram: novo post → selecione vários → escolha os slides na ordem." }
     }
     private func save() async {
         var ok = 0

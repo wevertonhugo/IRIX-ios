@@ -1242,6 +1242,39 @@ final class Studio: ObservableObject {
         }
     }
 
+    /// insere no ponto pausado uma imagem/vídeo escolhido na busca de B-roll e aplica
+    func insertBrollCandidate(_ c: BrollCandidate, from src: BrollSource, dur: Double = 3) async -> Bool {
+        guard let v = current, let player else { return false }
+        let outT = player.currentTime().seconds
+        guard let srcT = v.timeline.outToSrc(outT) else { errorMessage = "Pause o vídeo num ponto com fala para inserir."; return false }
+        do {
+            var path = c.path ?? ""
+            if path.isEmpty { path = try await src.fetch(c) }
+            if c.kind == "image" { path = Broll.prepareImage(path) }
+            let item = ManualBroll(file: path, query: nil, srcT: (srcT * 1000).rounded() / 1000, dur: dur, kind: c.kind, srcIn: 0)
+            queue("B-roll em \(String(format: "%.1f", outT))s") { p in p.manualBroll.removeAll { abs($0.srcT - item.srcT) <= 0.05 }; p.manualBroll.append(item); if p.broll == "off" { p.broll = "on" } }
+            await applyPending()
+            return true
+        } catch {
+            errorMessage = "Não consegui baixar essa opção: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// coloca um cartão ou efeito no ponto pausado (aparece na prévia na hora e fica guardado nas próximas edições)
+    func addCardHere(_ c0: MotionCard) {
+        guard let tl = editTl else { return }
+        let t = max(0.2, player?.currentTime().seconds ?? 0)
+        var c = c0
+        let d = max(1.5, c0.end - c0.start)
+        c.start = (t * 10).rounded() / 10; c.end = min(tl.duration, c.start + d)
+        var list = (tl.cards ?? []).filter { $0.end <= c.start - 0.1 || $0.start >= c.end + 0.1 }
+        list.append(c); list.sort { $0.start < $1.start }
+        let final = list
+        screenEdit("efeito \(c.kind) em \(String(format: "%.1f", t))s") { $0.cardsManual = final; $0.cards = true }
+        live { $0.cards = final; if $0.cardColor == nil { $0.cardColor = self.params.cardColor } }
+    }
+
     /// troca um B-roll por uma das opções escolhidas na lista
     func replaceBroll(_ b: BrollItem, with c: BrollCandidate, from src: BrollSource) async -> Bool {
         guard let tl = editTl, let st = tl.outToSrc(b.outStart + 0.01) else { return false }

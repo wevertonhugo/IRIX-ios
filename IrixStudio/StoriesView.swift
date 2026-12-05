@@ -21,91 +21,127 @@ struct StoriesSheet: View {
     @State private var newTitle = ""
     @State private var newTime = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
 
+    @State private var showMore = false
+    @State private var showHelp = false
+    static let mainChips: [(String, String)] = [("Treino", "dumbbell.fill"), ("Trabalho", "briefcase.fill"), ("Refeição", "fork.knife"), ("Bastidores", "camera.aperture")]
+    static let styleIcons: [String: String] = ["bastidor": "person.crop.rectangle.stack.fill", "dica": "lightbulb.fill", "pergunta": "bubble.left.and.bubble.right.fill", "reflexao": "sparkles"]
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("O que você está fazendo agora?", text: $activity)
-                    FlowLayout(spacing: 6) {
-                        ForEach(StoryKit.chips, id: \.self) { c in
-                            Button(c) { activity = c; momentId = "" }
-                                .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(activity == c ? irixAccent : Color.white.opacity(0.1), in: Capsule()).foregroundStyle(.white)
-                                .buttonStyle(.plain)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    TextField("O que você está fazendo agora?", text: $activity, axis: .vertical)
+                        .padding(16).frame(minHeight: 64, alignment: .topLeading)
+                        .background(IX.card2, in: RoundedRectangle(cornerRadius: 16))
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(Self.mainChips, id: \.0) { c, ic in
+                            Button { activity = c; momentId = "" } label: { IXChip(icon: ic, title: c, selected: activity == c) }.buttonStyle(.plain)
+                        }
+                        Button { showMore.toggle() } label: { IXChip(icon: showMore ? "minus" : "plus", title: "Mais") }.buttonStyle(.plain)
+                    }
+                    if showMore {
+                        FlowLayout(spacing: 8) {
+                            ForEach(StoryKit.chips.filter { c in !Self.mainChips.contains { $0.0 == c } }, id: \.self) { c in
+                                Button(c) { activity = c; momentId = "" }.font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(activity == c ? IX.purple.opacity(0.5) : IX.card2, in: Capsule()).foregroundStyle(.white).buttonStyle(.plain)
+                            }
+                        }
+                        TextField("Detalhe (opcional, ex.: treino de perna)", text: $detail).padding(12).background(IX.card2, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    Text("Estilo da sua story:").font(.headline).foregroundStyle(.white)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(StoryKit.styles, id: \.id) { st in
+                                Button { style = st.id } label: {
+                                    VStack(spacing: 10) {
+                                        Image(systemName: Self.styleIcons[st.id] ?? "sparkles").font(.title2).foregroundStyle(.white)
+                                        Text(st.name).font(.caption.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+                                    }
+                                    .frame(width: 104, height: 118)
+                                    .background(LinearGradient(colors: style == st.id ? [IX.purple, IX.violet.opacity(0.7)] : [IX.card2, IX.card], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(style == st.id ? IX.yellow.opacity(0.8) : IX.stroke, lineWidth: style == st.id ? 2 : 1))
+                                    .overlay(alignment: .topTrailing) { if style == st.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.yellow).padding(6) } }
+                                }.buttonStyle(.plain)
+                            }
                         }
                     }
-                    TextField("Detalhe (opcional, ex.: treino de perna)", text: $detail)
-                } header: { Text("Agora") } footer: { Text("Dica: toque no microfone do teclado e fale, sem digitar.") }
-
-                Section("Como") {
-                    Picker("Estilo", selection: $style) { ForEach(StoryKit.styles, id: \.id) { Text($0.name).tag($0.id) } }
-                    Text(StoryKit.styles.first { $0.id == style }?.hint ?? "").font(.caption).foregroundStyle(.secondary)
-                    Stepper("\(count) stories", value: $count, in: 1...5)
-                    if studio.settings.llm != nil {
-                        Button { Task { await buildAI() } } label: { Label(busy ? "A IA está escrevendo…" : "Criar com IA", systemImage: "sparkles") }.bold().disabled(busy)
+                    Stepper("\(count) stories", value: $count, in: 1...5).foregroundStyle(.white)
+                    Button {
+                        if studio.settings.llm != nil { Task { await buildAI() } }
+                        else { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) }
+                    } label: { IXButton(title: busy ? "A IA está escrevendo…" : "Criar Stories (até 5)") }.disabled(busy)
+                    if studio.settings.llm != nil && !ideas.isEmpty {
+                        Button("Montar outro sem IA") { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) }.font(.caption)
                     }
-                    Button(ideas.isEmpty ? "Montar sem IA" : "Montar outro (sem IA)") { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) }
                     if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.orange) }
-                }
 
-                if !ideas.isEmpty {
-                    Section {
+                    if !ideas.isEmpty {
+                        Text("Seus stories").font(.headline).foregroundStyle(.white).padding(.top, 6)
                         ForEach($ideas) { $s in
                             VStack(alignment: .leading, spacing: 8) {
                                 TextField("Fala", text: $s.text, axis: .vertical).lineLimit(1...5)
-                                if !s.sticker.isEmpty { Label(s.sticker, systemImage: "face.smiling").font(.caption).foregroundStyle(irixAccent) }
+                                if !s.sticker.isEmpty { Label(s.sticker, systemImage: "face.smiling").font(.caption).foregroundStyle(IX.orange) }
                                 HStack {
-                                    Button { go(s.text) } label: { Label("Gravar este", systemImage: "video.fill") }.buttonStyle(.borderedProminent)
-                                    Button { UIPasteboard.general.string = s.text } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.bordered)
-                                }.font(.callout)
-                            }.padding(.vertical, 4)
+                                    Button { go(s.text) } label: { Label("Gravar este", systemImage: "video.fill").font(.callout.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(IX.grad, in: Capsule()).foregroundStyle(.white) }
+                                    Button { UIPasteboard.general.string = s.text } label: { Image(systemName: "doc.on.doc").padding(8).background(IX.card2, in: Circle()) }
+                                    Spacer()
+                                    Button { ideas.removeAll { $0.id == s.id } } label: { Image(systemName: "trash").foregroundStyle(.white.opacity(0.6)) }
+                                }.buttonStyle(.plain)
+                            }.padding(14).background(IX.card, in: RoundedRectangle(cornerRadius: 16))
                         }
-                        .onDelete { ideas.remove(atOffsets: $0) }
-                        if ideas.count > 1 {
-                            Button { go(StoryKit.joined(ideas)) } label: { Label("Gravar todos de uma vez", systemImage: "rectangle.stack.badge.play") }.bold()
-                        }
-                    } header: { Text("Seus stories") } footer: {
-                        Text("Cada story tem até uns 10 segundos de fala. Depois de gravar, o IRIX edita como sempre (cortes, legendas e áudio). As figurinhas sugeridas você coloca no próprio Instagram.")
+                        if ideas.count > 1 { Button { go(StoryKit.joined(ideas)) } label: { IXChip(icon: "rectangle.stack.badge.play", title: "Gravar todos de uma vez") }.buttonStyle(.plain) }
                     }
-                }
 
-                Section {
-                    if routine.isEmpty {
-                        Button { StoryKit.saveRoutine(StoryKit.suggested); routine = StoryKit.routine() } label: { Label("Usar rotina sugerida", systemImage: "wand.and.stars") }
-                    }
-                    ForEach(routine) { m in
-                        HStack {
-                            Button { activity = m.title; momentId = m.id } label: {
-                                HStack {
-                                    Text(m.timeText).monospacedDigit().foregroundStyle(.secondary)
-                                    Text(m.title).foregroundStyle(.primary)
-                                    if m.doneToday { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                                }
-                            }.buttonStyle(.plain)
-                            Spacer()
-                            Toggle("", isOn: Binding(get: { m.on }, set: { v in var x = m; x.on = v; StoryKit.upsert(x); routine = StoryKit.routine() })).labelsHidden()
+                    Text("Rotina de stories").font(.headline).foregroundStyle(.white).padding(.top, 10)
+                    VStack(spacing: 0) {
+                        if routine.isEmpty {
+                            Button { StoryKit.saveRoutine(StoryKit.suggested); routine = StoryKit.routine() } label: { Label("Usar rotina sugerida", systemImage: "wand.and.stars").frame(maxWidth: .infinity, alignment: .leading).padding(14) }
+                        }
+                        ForEach(routine) { m in
+                            HStack {
+                                Button { activity = m.title; momentId = m.id } label: {
+                                    HStack {
+                                        Text(m.timeText).monospacedDigit().foregroundStyle(.secondary)
+                                        Text(m.title).foregroundStyle(.white)
+                                        if m.doneToday { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                                    }
+                                }.buttonStyle(.plain)
+                                Spacer()
+                                Toggle("", isOn: Binding(get: { m.on }, set: { v in var x = m; x.on = v; StoryKit.upsert(x); routine = StoryKit.routine() })).labelsHidden()
+                                Button { StoryKit.delete(m.id); routine = StoryKit.routine() } label: { Image(systemName: "trash").font(.caption).foregroundStyle(.white.opacity(0.5)) }.buttonStyle(.plain)
+                            }.padding(.horizontal, 14).padding(.vertical, 10)
+                            Divider().overlay(IX.stroke)
+                        }
+                        if adding {
+                            VStack(spacing: 8) {
+                                TextField("Momento (ex.: Treino)", text: $newTitle).padding(10).background(IX.card2, in: RoundedRectangle(cornerRadius: 10))
+                                DatePicker("Horário", selection: $newTime, displayedComponents: .hourAndMinute)
+                                Button("Adicionar") {
+                                    let c = Calendar.current.dateComponents([.hour, .minute], from: newTime)
+                                    let t = newTitle.trimmingCharacters(in: .whitespaces)
+                                    if !t.isEmpty { StoryKit.upsert(.init(title: t, hour: c.hour ?? 12, minute: c.minute ?? 0)); routine = StoryKit.routine() }
+                                    newTitle = ""; adding = false
+                                }.bold()
+                            }.padding(14)
+                        } else {
+                            Button { adding = true } label: { Label("Novo horário", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).padding(14) }
                         }
                     }
-                    .onDelete { idx in for i in idx { StoryKit.delete(routine[i].id) }; routine = StoryKit.routine() }
-                    if adding {
-                        TextField("Momento (ex.: Treino)", text: $newTitle)
-                        DatePicker("Horário", selection: $newTime, displayedComponents: .hourAndMinute)
-                        Button("Adicionar") {
-                            let c = Calendar.current.dateComponents([.hour, .minute], from: newTime)
-                            let t = newTitle.trimmingCharacters(in: .whitespaces)
-                            if !t.isEmpty { StoryKit.upsert(.init(title: t, hour: c.hour ?? 12, minute: c.minute ?? 0)); routine = StoryKit.routine() }
-                            newTitle = ""; adding = false
-                        }.bold()
-                    } else {
-                        Button { adding = true } label: { Label("Novo horário", systemImage: "plus") }
-                    }
-                } header: { Text("Rotina de stories") } footer: {
-                    Text("O IRIX avisa todo dia nos horários ligados. Tocando no aviso, esta tela já abre com o momento preenchido. O ✓ marca o que você já gravou hoje.")
+                    .background(IX.card, in: RoundedRectangle(cornerRadius: 16))
+                    Text("O IRIX avisa todo dia nos horários ligados. Tocando no aviso, esta tela abre com o momento preenchido.").font(.caption2).foregroundStyle(.secondary)
                 }
+                .padding()
             }
-            .navigationTitle("Stories")
+            .background(IX.bg)
+            .navigationTitle("Stories do Momento")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") } }
+                ToolbarItem(placement: .primaryAction) { Button { showHelp = true } label: { Image(systemName: "questionmark.circle") } }
+            }
+            .alert("Stories do momento", isPresented: $showHelp) { Button("OK") {} } message: {
+                Text("Diga o que está fazendo, escolha o estilo e o IRIX escreve falas curtas (uns 10 segundos cada) para você gravar no teleprompter. Depois ele edita como sempre.")
+            }
             .onAppear {
                 if !initialActivity.isEmpty { activity = initialActivity; momentId = initialMomentId }
             }

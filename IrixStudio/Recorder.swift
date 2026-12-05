@@ -128,6 +128,20 @@ struct TeleprompterView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
                 if countdown > 0 { Text("\(countdown)").font(.system(size: 110, weight: .black)).foregroundStyle(.white).shadow(radius: 10) }
                 VStack { Spacer(); bottom }
+                VStack {
+                    HStack {
+                        Button { cam.stop(); dismiss() } label: { Image(systemName: "xmark").font(.title3.weight(.semibold)).foregroundStyle(.white).frame(width: 40, height: 40) }
+                        Spacer()
+                        Button { openPanel("rolagem") } label: {
+                            HStack(spacing: 5) { Image(systemName: "crown.fill").foregroundStyle(IX.yellow); Text("Modo Pro").foregroundStyle(IX.yellow) }
+                                .font(.caption.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.45), in: Capsule())
+                        }
+                        Spacer()
+                        Button { openPanel("texto") } label: { Image(systemName: "gearshape").font(.title3).foregroundStyle(.white).frame(width: 40, height: 40) }
+                    }.padding(.horizontal, 12).padding(.top, 4)
+                    Spacer()
+                }
+                .opacity(cam.recording ? 0.35 : 1)
                 if let e = cam.error { VStack { Text(e).padding().background(.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 12)).padding(); Spacer() } }
             }
         }
@@ -174,7 +188,7 @@ struct TeleprompterView: View {
         let w: CGFloat = place == "topo" || place == "centro" ? size.width - 36 : size.width * 0.5
         let h: CGFloat = place == "topo" ? size.height * 0.36 : size.height * 0.5
         let x: CGFloat = place == "direita" ? size.width - w / 2 - 12 : place == "esquerda" ? w / 2 + 12 : size.width / 2
-        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 50 : h / 2 + 90
+        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 64 : h / 2 + 100
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(backdrop))
             styledText
@@ -317,22 +331,31 @@ struct TeleprompterView: View {
     private var bottom: some View {
         VStack(spacing: 10) {
             if let p = panel { panelView(p) }
-            HStack(alignment: .center, spacing: 18) {
-                round("xmark") { cam.stop(); dismiss() }
-                Spacer()
-                Button { record() } label: {
-                    ZStack {
-                        Circle().stroke(.white, lineWidth: 4).frame(width: 76, height: 76)
-                        if cam.recording { RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 30, height: 30) } else { Circle().fill(.red).frame(width: 62, height: 62) }
-                    }
-                }.disabled(!cam.ready || countdown > 0)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(spacing: 6) {
+                    round("arrow.triangle.2.circlepath.camera") { cam.flip() }.disabled(cam.recording || cam.dual)
+                    Text("Alterar Câmera").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
+                }.frame(width: 80)
                 Spacer()
                 VStack(spacing: 8) {
-                    if CameraEngine.dualSupported {
-                        round(cam.dual ? "camera.on.rectangle.fill" : "camera.on.rectangle") { cam.setDual(!cam.dual) }.disabled(cam.recording)
-                    }
-                    round("arrow.triangle.2.circlepath.camera") { cam.flip() }.disabled(cam.recording || cam.dual)
+                    Button { record() } label: {
+                        ZStack {
+                            Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
+                            if cam.recording { RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.95, green: 0.2, blue: 0.25)).frame(width: 30, height: 30) } else { Circle().fill(Color(red: 0.95, green: 0.2, blue: 0.25)).frame(width: 64, height: 64) }
+                        }
+                    }.disabled(!cam.ready || countdown > 0)
+                    Text(String(format: "%02d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.white)
                 }
+                Spacer()
+                VStack(spacing: 6) {
+                    if CameraEngine.dualSupported {
+                        round(cam.dual ? "camera.on.rectangle.fill" : "camera") { cam.setDual(!cam.dual) }.disabled(cam.recording)
+                        Text(cam.dual ? "Duas câmeras" : "Uma câmera").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
+                    } else {
+                        round("camera.filters") { openPanel("filtros") }.disabled(cam.recording)
+                        Text("Filtros").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
+                    }
+                }.frame(width: 80)
             }
             if !cam.recording {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -500,6 +523,34 @@ struct ScriptSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Image(systemName: "wand.and.stars").font(.system(size: 34)).foregroundStyle(IX.gradDiag).frame(maxWidth: .infinity)
+                        Text("Descreve seu vídeo ou escolha um tema:").font(.subheadline).foregroundStyle(.white).frame(maxWidth: .infinity)
+                        ZStack(alignment: .bottomTrailing) {
+                            TextField("Fale sobre 3 dicas para manter a saúde dos olhos...", text: Binding(get: { topic }, set: { topic = String($0.prefix(200)) }), axis: .vertical)
+                                .lineLimit(3...6).padding(14).frame(minHeight: 110, alignment: .topLeading)
+                                .background(IX.card2, in: RoundedRectangle(cornerRadius: 16))
+                            Text("\(topic.count)/200").font(.caption2).foregroundStyle(.secondary).padding(10)
+                        }
+                        Text("Ou escolha um tema:").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach([("Gestão e Liderança", "crown.fill", Color.yellow), ("Saúde e Segurança", "shield.lefthalf.filled", Color.cyan), ("Estética", "face.smiling.inverse", Color.pink), ("Treino e Rotina", "dumbbell.fill", Color.blue), ("Curiosidades", "lightbulb.fill", Color.yellow)], id: \.0) { name, ic, col in
+                                Button { topic = name } label: {
+                                    HStack(spacing: 10) { Image(systemName: ic).foregroundStyle(col); Text(name).font(.subheadline).foregroundStyle(.white) }
+                                        .padding(.horizontal, 14).padding(.vertical, 9)
+                                        .background(topic == name ? IX.purple.opacity(0.4) : IX.card2, in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        Button { if studio.settings.llm != nil { Task { await buildAI(rewrite: false) } } else { build() } } label: {
+                            IXButton(title: aiBusy ? "A IA está escrevendo…" : "Gerar Roteiro", icon: "sparkles")
+                        }.buttonStyle(.plain).disabled(aiBusy)
+                        if !aiMsg.isEmpty { Text(aiMsg).font(.caption).foregroundStyle(.orange) }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Color.clear)
                 if !text.isEmpty || writing {
                     Section {
                         TextEditor(text: $text).frame(minHeight: 220).focused($editing)
@@ -544,8 +595,7 @@ struct ScriptSheet: View {
                     Picker("Formato", selection: $format) { ForEach(ScriptBuilder.formats) { Text($0.name).tag($0.id) } }
                     Text(ScriptBuilder.formats.first { $0.id == format }?.hint ?? "").font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Sobre o quê") {
-                    TextField("Tema (ex.: ozonioterapia, treino em jejum)", text: $topic)
+                Section("Mais detalhes (opcional)") {
                     TextField("Para quem (opcional, ex.: quem treina cedo)", text: $audience)
                     TextField("Seus pontos, um por linha", text: $points, axis: .vertical).lineLimit(3...8)
                     Picker("Final", selection: $cta) { ForEach(ScriptBuilder.ctas.indices, id: \.self) { Text(ScriptBuilder.ctas[$0]).tag($0) } }
@@ -571,7 +621,9 @@ struct ScriptSheet: View {
                     }
                 }
             }
-            .navigationTitle("Roteiro")
+            .scrollContentBackground(.hidden)
+            .background(IX.bg)
+            .navigationTitle("Roteiro com IA").navigationBarTitleDisplayMode(.inline)
             .onAppear { if topic.isEmpty && !initialTopic.isEmpty { topic = initialTopic } }
             .safeAreaInset(edge: .bottom) {
                 Button { showHooks = true } label: { Label("Ganchos prontos para começar", systemImage: "quote.opening").frame(maxWidth: .infinity).padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)) }

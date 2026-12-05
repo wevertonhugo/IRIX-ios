@@ -31,6 +31,32 @@ final class FxRenderer {
     }
 
     var isEmpty: Bool { built.isEmpty }
+
+    /// prévia de um efeito num quadro do seu vídeo (galeria de efeitos)
+    static func preview(_ kind: String, _ img: CIImage, title: String) -> CIImage {
+        let W = Int(img.extent.width), H = Int(img.extent.height)
+        let base = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        var tl = Timeline(sourceWidth: W, sourceHeight: H, width: W, height: H, fps: 30, clips: [])
+        switch kind {
+        case "zoom":
+            let s: CGFloat = 1.35
+            return base.transformed(by: CGAffineTransform(translationX: -CGFloat(W) / 2, y: -CGFloat(H) * 0.62).concatenating(CGAffineTransform(scaleX: s, y: s)).concatenating(CGAffineTransform(translationX: CGFloat(W) / 2, y: CGFloat(H) * 0.62)))
+                .cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        case "blur":
+            let r = FxRenderer(tl)
+            let frame = CGRect(x: 0, y: 0, width: W, height: H)
+            guard let m = r.personMask(base) else { return base.clampedToExtent().applyingGaussianBlur(sigma: 12).cropped(to: frame) }
+            let bl = base.clampedToExtent().applyingGaussianBlur(sigma: Double(W) * 0.03).cropped(to: frame)
+            return base.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: bl, kCIInputMaskImageKey: m]).cropped(to: frame)
+        default:
+            var c = MotionCard(kind: kind, start: 0, end: 10, title: title)
+            if kind == "documentario" { c.items = ["UM VÍDEO.", "ZERO APPS."]; c.highlight = "zero apps." }
+            if kind == "vidro" { c.title = "7"; c.sub = "Reels"; c.items = ["Visualizações: 2,3 mi", "Agora: editando", "HD"] }
+            if kind == "orbita" { c.items = ["Vídeo", "Legenda", "Áudio", "Capa"] }
+            tl.cards = [c]
+            return FxRenderer(tl).apply(base, t: 3)
+        }
+    }
     func active(_ t: Double) -> Bool { built.contains { t >= $0.card.start && t < $0.card.end } }
 
     // MARK: quadro
@@ -44,7 +70,7 @@ final class FxRenderer {
     }
 
     /// máscara da pessoa (Vision) no tamanho do quadro
-    private func personMask(_ img: CIImage) -> CIImage? {
+    func personMask(_ img: CIImage) -> CIImage? {
         let req = VNGeneratePersonSegmentationRequest()
         req.qualityLevel = .balanced
         req.outputPixelFormat = kCVPixelFormatType_OneComponent8
