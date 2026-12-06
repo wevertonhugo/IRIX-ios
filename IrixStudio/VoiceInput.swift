@@ -66,10 +66,10 @@ final class VoiceKeys: NSObject {
     private func start() {
         SFSpeechRecognizer.requestAuthorization { st in
             DispatchQueue.main.async {
-                guard st == .authorized else { self.bar.set(listening: false, text: "Permita o reconhecimento de fala em Ajustes › IRIX"); return }
+                guard st == .authorized else { self.bar.set(listening: false, text: "Permita o reconhecimento de fala em Ajustes › Editto"); return }
                 AVAudioApplication.requestRecordPermission { ok in
                     DispatchQueue.main.async {
-                        if ok { self.begin() } else { self.bar.set(listening: false, text: "Permita o microfone em Ajustes › IRIX") }
+                        if ok { self.begin() } else { self.bar.set(listening: false, text: "Permita o microfone em Ajustes › Editto") }
                     }
                 }
             }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// stories do momento: diz o que está fazendo e o IRIX monta falas curtas para gravar com o teleprompter
+/// stories do momento: diz o que está fazendo e o Editto monta falas curtas para gravar com o teleprompter
 struct StoriesSheet: View {
     @ObservedObject var studio: Studio
     var initialActivity = ""
@@ -24,55 +24,57 @@ struct StoriesSheet: View {
     @State private var showMore = false
     @State private var showHelp = false
     static let mainChips: [(String, String)] = [("Treino", "dumbbell.fill"), ("Trabalho", "briefcase.fill"), ("Refeição", "fork.knife"), ("Bastidores", "camera.aperture")]
+    static let chipIcons: [String: String] = ["Treino": "dumbbell", "Café da manhã": "cup.and.saucer", "Refeição": "fork.knife", "Trabalho": "briefcase", "Atendimento": "stethoscope",
+                                              "Bastidores": "movieclapper", "Estudando": "book", "Fim do dia": "moon.fill"]
     static let styleIcons: [String: String] = ["bastidor": "person.crop.rectangle.stack.fill", "dica": "lightbulb.fill", "pergunta": "bubble.left.and.bubble.right.fill", "reflexao": "sparkles"]
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TextField("O que você está fazendo agora?", text: $activity, axis: .vertical)
-                        .padding(16).frame(minHeight: 64, alignment: .topLeading)
-                        .background(IX.card2, in: RoundedRectangle(cornerRadius: 16))
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(Self.mainChips, id: \.0) { c, ic in
-                            Button { activity = c; momentId = "" } label: { IXChip(icon: ic, title: c, selected: activity == c) }.buttonStyle(.plain)
+                    TextField("O que você está\nfazendo agora?", text: $activity, axis: .vertical)
+                        .font(.title3).lineLimit(2...4)
+                        .padding(18).frame(minHeight: 78, alignment: .topLeading)
+                        .background(IX.card2, in: RoundedRectangle(cornerRadius: 18))
+                    FlowLayout(spacing: 10) {
+                        ForEach(StoryKit.chips, id: \.self) { c in
+                            Button { activity = c; momentId = "" } label: {
+                                HStack(spacing: 8) { Image(systemName: Self.chipIcons[c] ?? "circle"); Text(c) }
+                                    .font(.subheadline).foregroundStyle(.white)
+                                    .padding(.horizontal, 16).padding(.vertical, 10)
+                                    .background(activity == c ? IX.purple.opacity(0.45) : IX.card2, in: Capsule())
+                                    .overlay(Capsule().stroke(activity == c ? IX.violet : .clear, lineWidth: 1.5))
+                            }.buttonStyle(.plain)
                         }
-                        Button { showMore.toggle() } label: { IXChip(icon: showMore ? "minus" : "plus", title: "Mais") }.buttonStyle(.plain)
                     }
-                    if showMore {
-                        FlowLayout(spacing: 8) {
-                            ForEach(StoryKit.chips.filter { c in !Self.mainChips.contains { $0.0 == c } }, id: \.self) { c in
-                                Button(c) { activity = c; momentId = "" }.font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
-                                    .background(activity == c ? IX.purple.opacity(0.5) : IX.card2, in: Capsule()).foregroundStyle(.white).buttonStyle(.plain)
-                            }
-                        }
+                    if showMore || !detail.isEmpty {
                         TextField("Detalhe (opcional, ex.: treino de perna)", text: $detail).padding(12).background(IX.card2, in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        Button { showMore = true } label: { Label("Adicionar detalhe", systemImage: "plus").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7)) }.buttonStyle(.plain)
                     }
-                    Text("Estilo da sua story:").font(.headline).foregroundStyle(.white)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(StoryKit.styles, id: \.id) { st in
-                                Button { style = st.id } label: {
-                                    VStack(spacing: 10) {
-                                        Image(systemName: Self.styleIcons[st.id] ?? "sparkles").font(.title2).foregroundStyle(.white)
-                                        Text(st.name).font(.caption.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
-                                    }
-                                    .frame(width: 104, height: 118)
-                                    .background(LinearGradient(colors: style == st.id ? [IX.purple, IX.violet.opacity(0.7)] : [IX.card2, IX.card], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 16))
-                                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(style == st.id ? IX.yellow.opacity(0.8) : IX.stroke, lineWidth: style == st.id ? 2 : 1))
-                                    .overlay(alignment: .topTrailing) { if style == st.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.yellow).padding(6) } }
-                                }.buttonStyle(.plain)
-                            }
+                    Text("Estilo da sua história").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.top, 4)
+                    HStack(spacing: 10) {
+                        ForEach(StoryKit.styles.prefix(3), id: \.id) { st in
+                            Button { style = st.id } label: {
+                                VStack(spacing: 8) {
+                                    Image(systemName: Self.styleIcons[st.id] ?? "sparkles").font(.title2).foregroundStyle(.white)
+                                    Text(st.name).font(.caption.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity).frame(height: 104)
+                                .background(style == st.id ? AnyShapeStyle(LinearGradient(colors: [IX.blue, IX.violet.opacity(0.8)], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(IX.card2), in: RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(style == st.id ? Color(red: 0.45, green: 0.55, blue: 1.0) : IX.stroke, lineWidth: style == st.id ? 2 : 1))
+                                .overlay(alignment: .topTrailing) { if style == st.id { Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(IX.gold).background(Circle().fill(.black)).offset(x: 6, y: -6) } }
+                            }.buttonStyle(.plain)
                         }
                     }
-                    Stepper("\(count) stories", value: $count, in: 1...5).foregroundStyle(.white)
                     Button {
                         if studio.settings.llm != nil { Task { await buildAI() } }
                         else { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) }
-                    } label: { IXButton(title: busy ? "A IA está escrevendo…" : "Criar Stories (até 5)") }.disabled(busy)
-                    if studio.settings.llm != nil && !ideas.isEmpty {
-                        Button("Montar outro sem IA") { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) }.font(.caption)
-                    }
+                    } label: { IXButton(title: busy ? "A IA está escrevendo…" : "Criar Stories", icon: "sparkles") }.buttonStyle(.plain).disabled(busy).padding(.top, 4)
+                    Button { seed += 1; ideas = StoryKit.make(activity: activity, detail: detail, style: style, count: count, seed: seed) } label: {
+                        Text("Sem IA, só eu").font(.footnote).foregroundStyle(.white.opacity(0.75)).frame(maxWidth: .infinity)
+                    }.buttonStyle(.plain)
+                    Stepper("\(count) stories", value: $count, in: 1...5).foregroundStyle(.white).font(.subheadline)
                     if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.orange) }
 
                     if !ideas.isEmpty {
@@ -128,7 +130,7 @@ struct StoriesSheet: View {
                         }
                     }
                     .background(IX.card, in: RoundedRectangle(cornerRadius: 16))
-                    Text("O IRIX avisa todo dia nos horários ligados. Tocando no aviso, esta tela abre com o momento preenchido.").font(.caption2).foregroundStyle(.secondary)
+                    Text("O Editto avisa todo dia nos horários ligados. Tocando no aviso, esta tela abre com o momento preenchido.").font(.caption2).foregroundStyle(.secondary)
                 }
                 .padding()
             }
@@ -136,11 +138,11 @@ struct StoriesSheet: View {
             .navigationTitle("Stories do Momento")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") } }
-                ToolbarItem(placement: .primaryAction) { Button { showHelp = true } label: { Image(systemName: "questionmark.circle") } }
+                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(.white) } }
+                ToolbarItem(placement: .primaryAction) { Button { showHelp = true } label: { Image(systemName: "questionmark.square").foregroundStyle(.white.opacity(0.8)) } }
             }
             .alert("Stories do momento", isPresented: $showHelp) { Button("OK") {} } message: {
-                Text("Diga o que está fazendo, escolha o estilo e o IRIX escreve falas curtas (uns 10 segundos cada) para você gravar no teleprompter. Depois ele edita como sempre.")
+                Text("Diga o que está fazendo, escolha o estilo e o Editto escreve falas curtas (uns 10 segundos cada) para você gravar no teleprompter. Depois ele edita como sempre.")
             }
             .onAppear {
                 if !initialActivity.isEmpty { activity = initialActivity; momentId = initialMomentId }

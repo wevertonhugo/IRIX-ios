@@ -1,7 +1,12 @@
 name: Testes no simulador
 # só manual: no macOS cada minuto conta 10x na cota grátis do GitHub
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Rodar só esta classe de testes (ex.: ScreensTests)"
+        required: false
+        default: ""
 jobs:
   testar:
     runs-on: macos-latest
@@ -25,6 +30,6 @@ jobs:
       - name: Testar
         run: |
           set -o pipefail
-          xcodebuild test -project IrixStudio.xcodeproj -scheme IrixStudio -destination "id=${{ steps.sim.outputs.id }}" \
+          xcodebuild test -project IrixStudio.xcodeproj -scheme IrixStudio -destination "id=${{ steps.sim.outputs.id }}" ${{ inputs.only != '' && format('-only-testing:IrixStudioTests/{0}', inputs.only) || '' }} \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "error:|Test Case|RESUMO|DECISAO|GANCHOS|TIMELINE|AUDIO|VIDEO|FRAME_|XCTAssert|failed|passed|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" test.log

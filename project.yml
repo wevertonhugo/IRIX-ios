@@ -13,22 +13,22 @@ targets:
     info:
       path: IrixStudio/Info.plist
       properties:
-        CFBundleDisplayName: IRIX
+        CFBundleDisplayName: Editto
         CFBundleDevelopmentRegion: pt-BR
         CFBundleLocalizations: [pt-BR]
-        CFBundleShortVersionString: "3.3.1"
+        CFBundleShortVersionString: "4.0"
         CFBundleVersion: "31"
         UILaunchScreen: {}
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSPhotoLibraryUsageDescription: "O IRIX abre os vídeos que você escolher para editar e, se você ativar, usa suas fotos e vídeos como imagens de apoio (B-roll). Tudo é analisado no próprio iPhone."
-        NSPhotoLibraryAddUsageDescription: "O IRIX salva o vídeo editado nas suas Fotos."
+        NSPhotoLibraryUsageDescription: "O Editto abre os vídeos que você escolher para editar e, se você ativar, usa suas fotos e vídeos como imagens de apoio (B-roll). Tudo é analisado no próprio iPhone."
+        NSPhotoLibraryAddUsageDescription: "O Editto salva o vídeo editado nas suas Fotos."
         BGTaskSchedulerPermittedIdentifiers: ["com.weverton.irixstudio.render.*", "com.weverton.irixstudio.*"]
         UIBackgroundModes: [processing]
-        NSCameraUsageDescription: "O IRIX usa a câmera para você gravar com o teleprompter."
-        NSMicrophoneUsageDescription: "O IRIX grava a sua voz junto com o vídeo."
-        NSSpeechRecognitionUsageDescription: "O IRIX transcreve a sua fala para cortar regravações e criar as legendas."
+        NSCameraUsageDescription: "O Editto usa a câmera para você gravar com o teleprompter."
+        NSMicrophoneUsageDescription: "O Editto grava a sua voz junto com o vídeo."
+        NSSpeechRecognitionUsageDescription: "O Editto transcreve a sua fala para cortar regravações e criar as legendas."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weverton.irixstudio

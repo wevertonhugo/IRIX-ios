@@ -75,7 +75,7 @@ enum AudioEngine {
         }
     }
 
-    /// equalizador de 5 faixas do IRIX: Graves 100 Hz, Corpo 300, Médios 1 k, Presença 3 k, Brilho 8 k
+    /// equalizador de 5 faixas do Editto: Graves 100 Hz, Corpo 300, Médios 1 k, Presença 3 k, Brilho 8 k
     static let eqBands: [(String, Double, String)] = [("Graves", 100, "low"), ("Corpo", 300, "peak"), ("Médios", 1000, "peak"), ("Presença", 3000, "peak"), ("Brilho", 8000, "high")]
     static let eqPresets: [(String, String, [Double])] = [
         ("natural", "Natural (sem mudança)", [0, 0, 0, 0, 0]), ("clara", "Voz clara (podcast)", [-2, -2, 0, 3, 2]),

@@ -194,7 +194,7 @@ final class BackgroundWork: @unchecked Sendable {
                 self?.task = ct
             }
             if ok {
-                let req = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "IRIX editando o seu vídeo")
+                let req = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "Editto editando o seu vídeo")
                 req.strategy = .fail
                 try? BGTaskScheduler.shared.submit(req)
             }

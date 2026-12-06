@@ -79,7 +79,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         Task {
             let cam = await AVCaptureDevice.requestAccess(for: .video)
             let mic = await AVCaptureDevice.requestAccess(for: .audio)
-            guard cam, mic else { await MainActor.run { self.error = "Sem acesso à câmera ou ao microfone. Libere em Ajustes do iPhone → Apps → IRIX." }; return }
+            guard cam, mic else { await MainActor.run { self.error = "Sem acesso à câmera ou ao microfone. Libere em Ajustes do iPhone → Apps → Editto." }; return }
             queue.async { self.configure() }
         }
     }
@@ -112,6 +112,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         session.commitConfiguration()
         if !session.isRunning { session.startRunning() }
         DispatchQueue.main.async { self.ready = true }
+    }
+
+    /// lanterna da câmera traseira (a frontal não tem; a tela faz o papel de luz)
+    @discardableResult func setTorch(_ on: Bool) -> Bool {
+        guard !front || dual, let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back), dev.hasTorch else { return false }
+        do { try dev.lockForConfiguration(); dev.torchMode = on ? .on : .off; dev.unlockForConfiguration(); return true } catch { return false }
     }
 
     func flip() {
@@ -427,7 +433,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     // MARK: rolagem pela voz
     func startVoice() {
         SFSpeechRecognizer.requestAuthorization { st in
-            guard st == .authorized else { DispatchQueue.main.async { self.error = "Sem permissão de reconhecimento de fala para rolar pela voz. Libere em Ajustes do iPhone → IRIX." }; return }
+            guard st == .authorized else { DispatchQueue.main.async { self.error = "Sem permissão de reconhecimento de fala para rolar pela voz. Libere em Ajustes do iPhone → Editto." }; return }
             self.queue.async {
                 guard !self.voiceOn else { return }
                 self.voiceOn = true; self.failures = 0; self.newSpeechTask()

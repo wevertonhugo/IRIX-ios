@@ -444,7 +444,7 @@ enum Broll {
             }
             let fa = await image(a), fb = await image(b)
             out.append(BrollItem(file: fa ?? "", kind: "versus", text: "\(a)|\(b)", file2: fb, outStart: (start * 1000).rounded() / 1000, outEnd: (end * 1000).rounded() / 1000,
-                                 query: "\(a.uppercased()) ou \(b.uppercased())", concept: "A ou B", provider: "IRIX", credit: "", page: "", relevance: 1))
+                                 query: "\(a.uppercased()) ou \(b.uppercased())", concept: "A ou B", provider: "EdittoKEEP", credit: "", page: "", relevance: 1))
             log.append("Comparação \"\(a) ou \(b)\" em \(String(format: "%.1f", start))s")
             k += 2
         }
@@ -571,7 +571,7 @@ enum Broll {
             let cardDur = p.brollCards ? (best == nil ? min(dur, 0.9) : (dur >= 0.85 ? min(0.42, dur * 0.4) : 0)) : 0
             if cardDur > 0.2 {
                 out.append(BrollItem(file: "", kind: "word", text: s.word, outStart: (s.t * 1000).rounded() / 1000, outEnd: ((s.t + cardDur) * 1000).rounded() / 1000,
-                                     query: s.word.uppercased(), concept: s.concept?.name, provider: "IRIX", credit: "", page: "", relevance: 1))
+                                     query: s.word.uppercased(), concept: s.concept?.name, provider: "EdittoKEEP", credit: "", page: "", relevance: 1))
                 if best == nil { cardsOnly += 1 }
             }
             guard let (sc, c, src, q) = best else { continue }

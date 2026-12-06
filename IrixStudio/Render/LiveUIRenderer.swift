@@ -306,7 +306,7 @@ final class LiveUIRenderer {
             b.sweep = (R(0.1, 0.72, 0.8, 0.095), 0.7, dur * 0.75)
 
         case "frase":
-            let t = c.title.isEmpty ? "IRIX" : c.title
+            let t = c.title.isEmpty ? "Editto" : c.title
             let f = UIFont.systemFont(ofSize: W * 0.07, weight: .heavy)
             let para = NSMutableParagraphStyle(); para.alignment = .center; para.lineHeightMultiple = 0.95
             let attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: UIColor.white, .paragraphStyle: para]

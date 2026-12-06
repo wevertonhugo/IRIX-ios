@@ -237,7 +237,7 @@ final class FxRenderer {
         let acc = accent
         switch c.kind {
         case "holofote":
-            let text = (c.title.isEmpty ? "IRIX" : c.title).uppercased()
+            let text = (c.title.isEmpty ? "Editto" : c.title).uppercased()
             let words = text.split(separator: " ").map(String.init)
             let lines: [String] = words.count >= 3 ? [words.prefix(words.count / 2).joined(separator: " "), words.suffix(words.count - words.count / 2).joined(separator: " ")] : [text]
             let fonts = lines.map { fitLine($0, maxW: W * 0.86, maxSize: W * 0.24, font: anton).0 }
@@ -260,7 +260,7 @@ final class FxRenderer {
         case "documentario":
             var lines = c.items.isEmpty ? [c.title] : c.items
             lines = lines.filter { !$0.isEmpty }.prefix(4).map { $0.uppercased() }
-            if lines.isEmpty { lines = ["IRIX"] }
+            if lines.isEmpty { lines = ["Editto"] }
             let maxS = W * 0.13
             let sizes = lines.map { fitLine($0, maxW: W * 0.6, maxSize: maxS, font: anton).0.pointSize }
             let fs = sizes.min() ?? maxS

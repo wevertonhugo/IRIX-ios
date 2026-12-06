@@ -84,7 +84,7 @@ enum Aspect: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// Tudo que você controla (painel ou chat). Mesmos nomes e padrões do IRIX do Windows.
+/// Tudo que você controla (painel ou chat). Mesmos nomes e padrões do Editto do Windows.
 struct EditParams: Codable {
     var style: String = "C"                 // A | B | C
     var aspect: Aspect = .vertical
@@ -186,7 +186,7 @@ struct EditParams: Codable {
     var brollSeed = 0                       // troca as imagens escolhidas
     var manualBroll: [ManualBroll] = []     // inseridos por você
     var brollSkip: [Int] = []               // frases cujo B-roll automático você removeu
-    var extraMedia: [String] = []           // várias mídias de uma vez (o IRIX escolhe onde entram)
+    var extraMedia: [String] = []           // várias mídias de uma vez (o Editto escolhe onde entram)
     // logo (só no vídeo atual)
     var logoPath: String? = nil
     var logoPos = "auto"                    // auto | tl | tc | tr | ml | bl | br | xy:x,y

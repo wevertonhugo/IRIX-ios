@@ -78,7 +78,12 @@ struct TeleprompterView: View {
     @AppStorage("tp_size") private var fontSize = 34.0
     @AppStorage("tp_color") private var textColor = "#FFFFFF"
     @AppStorage("tp_grad") private var textGrad = -1
-    @AppStorage("tp_place") private var place = "direita"
+    @AppStorage("tp_place") private var place = "baixo"
+    @AppStorage("tp_layout_editto") private var layoutMigrated = false
+    @State private var torch = false
+    @State private var oldBrightness: CGFloat = -1
+    @State private var showTools = false
+    @State private var galleryItem: PhotosPickerItem?
     @AppStorage("tp_back") private var backdrop = 0.0
     @AppStorage("tp_speed") private var speed = 40.0
     @AppStorage("salvar_bruto") private var saveRaw = true
@@ -128,25 +133,37 @@ struct TeleprompterView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
                 if countdown > 0 { Text("\(countdown)").font(.system(size: 110, weight: .black)).foregroundStyle(.white).shadow(radius: 10) }
                 VStack { Spacer(); bottom }
+                // luz de tela para a câmera frontal
+                if torch && cam.front && !cam.dual {
+                    Rectangle().strokeBorder(Color.white, lineWidth: 46).ignoresSafeArea().allowsHitTesting(false)
+                }
                 VStack {
-                    HStack {
-                        Button { cam.stop(); dismiss() } label: { Image(systemName: "xmark").font(.title3.weight(.semibold)).foregroundStyle(.white).frame(width: 40, height: 40) }
+                    HStack(spacing: 10) {
+                        Button { cam.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle()) }
                         Spacer()
-                        Button { openPanel("rolagem") } label: {
-                            HStack(spacing: 5) { Image(systemName: "crown.fill").foregroundStyle(IX.yellow); Text("Modo Pro").foregroundStyle(IX.yellow) }
-                                .font(.caption.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.45), in: Capsule())
-                        }
-                        Spacer()
-                        Button { openPanel("texto") } label: { Image(systemName: "gearshape").font(.title3).foregroundStyle(.white).frame(width: 40, height: 40) }
-                    }.padding(.horizontal, 12).padding(.top, 4)
+                        Button { zoom = zoom < 1.25 ? 1.5 : zoom < 1.75 ? 2 : 1; applyLook() } label: {
+                            Text(String(format: "%gx", zoom)).font(.subheadline.weight(.bold)).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle())
+                        }.disabled(cam.recording)
+                        Button { toggleTorch() } label: { Image(systemName: torch ? "bolt.fill" : "bolt.slash").font(.headline).foregroundStyle(torch ? IX.gold : .white).frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle()) }
+                        Button { torch = false; cam.setTorch(false); cam.flip() } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.headline).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle()) }
+                            .disabled(cam.recording || cam.dual)
+                    }.padding(.horizontal, 16).padding(.top, 6)
                     Spacer()
                 }
                 .opacity(cam.recording ? 0.35 : 1)
                 if let e = cam.error { VStack { Text(e).padding().background(.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 12)).padding(); Spacer() } }
             }
         }
-        .onAppear { cam.setup(); applyLook() }
-        .onDisappear { cam.shutdown() }
+        .onAppear {
+            if !layoutMigrated { layoutMigrated = true; place = "baixo"; textColor = "#FFFFFF"; textGrad = -1 }
+            cam.setup(); applyLook()
+        }
+        .onDisappear { cam.setTorch(false); if torch && oldBrightness >= 0 { UIScreen.main.brightness = oldBrightness }; cam.shutdown() }
+        .onChange(of: galleryItem) { _, it in
+            guard let it else { return }
+            cam.stop(); dismiss()
+            Task { await studio.load(it) }
+        }
         .onReceive(timer) { _ in
             if let s = recStart { elapsed = Date().timeIntervalSince(s) }
             if scrolling && (scrollMode == "auto" || scrollMode == "manual") { offset = min(max(0, textHeight - fontSize * 3), offset + speed / 30) }
@@ -157,7 +174,7 @@ struct TeleprompterView: View {
             guard let url else { return }
             dismiss()
             Task {
-                // cópia do vídeo inteiro, sem cortes, nas Fotos (antes de o IRIX mexer no arquivo)
+                // cópia do vídeo inteiro, sem cortes, nas Fotos (antes de o Editto mexer no arquivo)
                 if saveRaw {
                     let copy = FileManager.default.temporaryDirectory.appendingPathComponent("IRIX_bruto_\(Int(Date().timeIntervalSince1970)).\(url.pathExtension.isEmpty ? "mov" : url.pathExtension)")
                     try? FileManager.default.copyItem(at: url, to: copy)
@@ -185,15 +202,17 @@ struct TeleprompterView: View {
 
     // MARK: texto
     @ViewBuilder private func textLayer(_ size: CGSize) -> some View {
-        let w: CGFloat = place == "topo" || place == "centro" ? size.width - 36 : size.width * 0.5
-        let h: CGFloat = place == "topo" ? size.height * 0.36 : size.height * 0.5
+        let wide = place == "topo" || place == "centro" || place == "baixo"
+        let lead = place == "direita" || place == "esquerda" || place == "baixo"
+        let w: CGFloat = wide ? size.width - 36 : size.width * 0.5
+        let h: CGFloat = place == "topo" ? size.height * 0.36 : place == "baixo" ? size.height * 0.27 : size.height * 0.5
         let x: CGFloat = place == "direita" ? size.width - w / 2 - 12 : place == "esquerda" ? w / 2 + 12 : size.width / 2
-        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 64 : h / 2 + 100
+        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 64 : place == "baixo" ? size.height * 0.6 : h / 2 + 100
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(backdrop))
             styledText
-                .multilineTextAlignment(place == "direita" || place == "esquerda" ? .leading : .center)
-                .frame(width: w - 16, alignment: place == "direita" || place == "esquerda" ? .leading : .center)
+                .multilineTextAlignment(lead ? .leading : .center)
+                .frame(width: w - 16, alignment: lead ? .leading : .center)
                 .padding(.top, h * 0.3).padding(.bottom, h * 0.6)
                 .background(GeometryReader { g in Color.clear.onAppear { textHeight = g.size.height; textWidth = w - 16 }.onChange(of: g.size.height) { _, v in textHeight = v; textWidth = w - 16 } })
                 .offset(y: -offset)
@@ -246,6 +265,10 @@ struct TeleprompterView: View {
         guard read - 1 < ws.count, let r = Swift.Range(NSRange(location: 0, length: NSMaxRange(ws[read - 1].1)), in: txt),
               let ar = Swift.Range<AttributedString.Index>(r, in: a) else { return a }
         a[ar].foregroundColor = .white.opacity(0.4)
+        // as próximas palavras em amarelo (onde você está lendo)
+        let endK = min(ws.count, read + 5)
+        if read < endK, let r2 = Swift.Range(NSRange(location: ws[read].1.location, length: NSMaxRange(ws[endK - 1].1) - ws[read].1.location), in: txt),
+           let ar2 = Swift.Range<AttributedString.Index>(r2, in: a) { a[ar2].foregroundColor = Color(red: 1, green: 0.82, blue: 0.25) }
         return a
     }
 
@@ -331,46 +354,61 @@ struct TeleprompterView: View {
     private var bottom: some View {
         VStack(spacing: 10) {
             if let p = panel { panelView(p) }
-            HStack(alignment: .top, spacing: 18) {
-                VStack(spacing: 6) {
-                    round("arrow.triangle.2.circlepath.camera") { cam.flip() }.disabled(cam.recording || cam.dual)
-                    Text("Alterar Câmera").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
-                }.frame(width: 80)
+            // progresso do roteiro
+            GeometryReader { g in
+                Capsule().fill(Color.white.opacity(0.2)).frame(height: 4)
+                    .overlay(alignment: .leading) { Capsule().fill(LinearGradient(colors: [Color(red: 0.1, green: 0.85, blue: 0.6), Color(red: 0.2, green: 0.5, blue: 1.0)], startPoint: .leading, endPoint: .trailing)).frame(width: g.size.width * scriptProgress, height: 4) }
+            }.frame(height: 4).padding(.horizontal, 4).padding(.bottom, 6)
+            HStack(alignment: .center) {
+                PhotosPicker(selection: $galleryItem, matching: .videos, photoLibrary: .shared()) {
+                    VStack(spacing: 6) { Image(systemName: "photo.on.rectangle").font(.title2); Text("Galeria").font(.caption.weight(.semibold)) }.foregroundStyle(.white).frame(width: 80)
+                }.disabled(cam.recording)
                 Spacer()
-                VStack(spacing: 8) {
+                VStack(spacing: 6) {
                     Button { record() } label: {
                         ZStack {
-                            Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
-                            if cam.recording { RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.95, green: 0.2, blue: 0.25)).frame(width: 30, height: 30) } else { Circle().fill(Color(red: 0.95, green: 0.2, blue: 0.25)).frame(width: 64, height: 64) }
+                            Circle().stroke(.white, lineWidth: 5).frame(width: 82, height: 82)
+                            if cam.recording { RoundedRectangle(cornerRadius: 7).fill(Color(red: 0.92, green: 0.18, blue: 0.22)).frame(width: 32, height: 32) } else { Circle().fill(Color(red: 0.92, green: 0.18, blue: 0.22)).frame(width: 66, height: 66) }
                         }
                     }.disabled(!cam.ready || countdown > 0)
-                    Text(String(format: "%02d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.white)
+                    if cam.recording || elapsed > 0 { Text(String(format: "%02d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.white) }
                 }
                 Spacer()
-                VStack(spacing: 6) {
-                    if CameraEngine.dualSupported {
-                        round(cam.dual ? "camera.on.rectangle.fill" : "camera") { cam.setDual(!cam.dual) }.disabled(cam.recording)
-                        Text(cam.dual ? "Duas câmeras" : "Uma câmera").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
-                    } else {
-                        round("camera.filters") { openPanel("filtros") }.disabled(cam.recording)
-                        Text("Filtros").font(.system(size: 10, weight: .medium)).foregroundStyle(.white)
-                    }
-                }.frame(width: 80)
+                Button { showTools.toggle(); if !showTools { panel = nil } } label: {
+                    VStack(spacing: 6) { Image(systemName: "star.fill").font(.title2); Text("Efeitos").font(.caption.weight(.semibold)) }.foregroundStyle(showTools ? IX.gold : .white).frame(width: 80)
+                }.disabled(cam.recording)
             }
-            if !cam.recording {
+            if !cam.recording && showTools {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 18) {
+                        if CameraEngine.dualSupported {
+                            Button { cam.setDual(!cam.dual) } label: {
+                                VStack(spacing: 4) { Image(systemName: cam.dual ? "camera.on.rectangle.fill" : "camera.on.rectangle"); Text(cam.dual ? "2 câmeras" : "1 câmera").font(.caption2.weight(.semibold)) }
+                                    .font(.title3).foregroundStyle(cam.dual ? IX.gold : .white).frame(minWidth: 58)
+                            }
+                        }
                         tool("textformat", "Texto", "texto"); tool("arrow.up.left.and.arrow.down.right", "Enquadrar", "zoom")
                         tool("person.and.background.dotted", "Desfoque", "blur"); tool("paintpalette", "Fundo", "fundo")
                         tool("camera.filters", "Filtros", "filtros"); tool("text.line.first.and.arrowtriangle.forward", "Rolagem", "rolagem")
                     }.padding(.horizontal, 6)
                 }
-            } else {
-                Text(String(format: "● Gravando %d:%02d · toque para parar", Int(elapsed) / 60, Int(elapsed) % 60)).font(.caption.weight(.semibold)).foregroundStyle(.white)
+            } else if cam.recording {
+                Text("● Gravando · toque para parar").font(.caption.weight(.semibold)).foregroundStyle(.white)
             }
         }
         .padding()
         .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+    }
+
+    private var scriptProgress: CGFloat {
+        if scrollMode == "voz" { let n = Prompter.words(script).count; return n == 0 ? 0 : CGFloat(min(1, display / Double(n))) }
+        return CGFloat(min(1, max(0, offset / max(1, textHeight - fontSize * 3))))
+    }
+    private func toggleTorch() {
+        torch.toggle()
+        if cam.front && !cam.dual {
+            if torch { oldBrightness = UIScreen.main.brightness; UIScreen.main.brightness = 1 } else if oldBrightness >= 0 { UIScreen.main.brightness = oldBrightness }
+        } else if !cam.setTorch(torch) { torch = false }
     }
 
     private func round(_ icon: String, _ act: @escaping () -> Void) -> some View {
@@ -417,7 +455,7 @@ struct TeleprompterView: View {
                             .frame(width: 34, height: 34).overlay(Circle().stroke(textGrad == k ? Color.white : .clear, lineWidth: 3)).onTapGesture { textGrad = k }
                     } }
                 }
-                chips([("topo", "Topo"), ("direita", "Direita"), ("esquerda", "Esquerda"), ("centro", "Centro")], selected: place) { place = $0 }
+                chips([("baixo", "Embaixo"), ("topo", "Topo"), ("direita", "Direita"), ("esquerda", "Esquerda"), ("centro", "Centro")], selected: place) { place = $0 }
                 HStack { Text("Fundo do texto").font(.caption); Slider(value: $backdrop, in: 0...0.8) }
             case "zoom":
                 HStack { Text("1x").font(.caption); Slider(value: $zoom, in: 1...2.5) { _ in applyLook() }; Text("2,5x").font(.caption) }
@@ -598,7 +636,7 @@ struct ScriptSheet: View {
                         }
                     if !aiMsg.isEmpty && studio.settings.llm == nil { Text(aiMsg).font(.caption).foregroundStyle(.orange) }
                 } header: { Text("Já tenho o roteiro") } footer: {
-                    Text("Cole um roteiro pronto (do WhatsApp, Notas, ChatGPT…). O IRIX tira marcações como **negrito**, # títulos e [cena] e deixa pronto para o teleprompter.")
+                    Text("Cole um roteiro pronto (do WhatsApp, Notas, ChatGPT…). O Editto tira marcações como **negrito**, # títulos e [cena] e deixa pronto para o teleprompter.")
                 }
                 Section("Formato") {
                     Picker("Formato", selection: $format) { ForEach(ScriptBuilder.formats) { Text($0.name).tag($0.id) } }

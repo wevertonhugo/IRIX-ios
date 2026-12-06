@@ -249,7 +249,7 @@ struct CaptionEditor: View {
                     VStack(spacing: 14) {
                         Spacer()
                         Text("Esta versão saiu sem legendas.").font(.headline)
-                        Text("Se o IRIX achou que o vídeo já tinha legenda gravada, ele desliga as dele. Toque abaixo para criar uma versão com legendas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Text("Se o Editto achou que o vídeo já tinha legenda gravada, ele desliga as dele. Toque abaixo para criar uma versão com legendas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Button("Criar versão com legendas") {
                             dismiss()
                             Task { var p = studio.params; p.captions = true; p.captionsForce = true; studio.params = p; await studio.createVersion(label: "com legendas") }
@@ -362,7 +362,7 @@ struct CaptionEditor: View {
                 Button { showLook = true } label: { Text("Estilo") }
             }
             .buttonStyle(.bordered).font(.callout)
-            Text("Escreva o texto no campo acima. Arraste ⇕ para subir ou descer todas as legendas. Ao concluir, o IRIX refaz o vídeo com as correções.").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text("Escreva o texto no campo acima. Arraste ⇕ para subir ou descer todas as legendas. Ao concluir, o Editto refaz o vídeo com as correções.").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.horizontal).padding(.bottom, 8)
     }

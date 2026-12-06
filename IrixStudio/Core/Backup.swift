@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Backup de tudo o que o IRIX guarda (projetos, vídeos editados, predefinições e ajustes) numa pasta que você
+/// Backup de tudo o que o Editto guarda (projetos, vídeos editados, predefinições e ajustes) numa pasta que você
 /// salva em Arquivos ou no iCloud Drive. Os projetos usam caminhos relativos, então voltam inteiros em outra instalação.
 enum Backup {
     static let settingsFile = "ajustes_backup.plist"
@@ -41,7 +41,7 @@ enum Backup {
         if src.lastPathComponent == "projetos" { root = src.deletingLastPathComponent() }
         let projSrc = root.appendingPathComponent("projetos", isDirectory: true)
         guard fm.fileExists(atPath: projSrc.path) || fm.fileExists(atPath: root.appendingPathComponent(settingsFile).path) else {
-            throw IrixError.export("essa pasta não parece um backup do IRIX (não tem a pasta \"projetos\")")
+            throw IrixError.export("essa pasta não parece um backup do Editto (não tem a pasta \"projetos\")")
         }
         var n = 0, skipped = 0
         for id in (try? fm.contentsOfDirectory(atPath: projSrc.path)) ?? [] {
@@ -120,7 +120,7 @@ struct BackupSection: View {
             Button { picking = true } label: { Label("Restaurar de um backup", systemImage: "arrow.clockwise.icloud") }
             if let msg { Text(msg).font(.caption) }
         } header: { Text("Backup dos projetos") } footer: {
-            Text("Salva todos os projetos, versões editadas, predefinições e ajustes (inclusive as chaves de IA) numa pasta \"IrixStudio\" no lugar que você escolher. Faça antes de reinstalar o IRIX: uma instalação nova começa vazia. Tamanho atual: \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)). Na restauração, projetos que já existem no app não são substituídos.")
+            Text("Salva todos os projetos, versões editadas, predefinições e ajustes (inclusive as chaves de IA) numa pasta \"IrixStudio\" no lugar que você escolher. Faça antes de reinstalar o Editto: uma instalação nova começa vazia. Tamanho atual: \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)). Na restauração, projetos que já existem no app não são substituídos.")
         }
         .onAppear { size = Backup.size() }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } })) {
@@ -139,7 +139,7 @@ struct BackupSection: View {
                 do {
                     let r = try Backup.restore(from: url)
                     onRestore()
-                    msg = "Restaurado: \(r.projects) projeto(s)" + (r.skipped > 0 ? ", \(r.skipped) já existia(m)" : "") + (r.settings ? ". Ajustes recuperados: feche e abra o IRIX para valerem." : ".")
+                    msg = "Restaurado: \(r.projects) projeto(s)" + (r.skipped > 0 ? ", \(r.skipped) já existia(m)" : "") + (r.settings ? ". Ajustes recuperados: feche e abra o Editto para valerem." : ".")
                 } catch { msg = "Não consegui restaurar: \(error.localizedDescription)" }
             }
         }

@@ -58,7 +58,7 @@ enum IrixLog {
         let b = Bundle.main
         let ver = (b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") + " (" + (b.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?") + ")"
         let s = IrixSettings.shared
-        var txt = "RELATÓRIO IRIX\n"
+        var txt = "RELATÓRIO EDITTO\n"
         txt += "Quando: \(Date().formatted(date: .abbreviated, time: .standard))\n"
         txt += "Versão: \(ver) · compilação \(Updates.currentRun) · id \(b.bundleIdentifier ?? "?")\n"
         txt += "Aparelho: \(deviceModel) · iOS \(UIDevice.current.systemVersion) · memória livre do disco: \(freeDisk())\n"

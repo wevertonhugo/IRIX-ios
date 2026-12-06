@@ -213,17 +213,17 @@ final class Studio: ObservableObject {
         let fx = vision?.faceFocus(t - 0.5, t + 0.5)?.0 ?? 0.5
         return await CoverMaker.make(source: src, at: t, focusX: fx, size: CGSize(width: w, height: h), title: title, style: p.hookTitleStyle, bg: p.hookTitleBg, fg: p.hookTitleFg)
     }
-    func saveImageToPhotos(_ img: UIImage, album: String = "IRIX · Carrosséis") async -> Bool {
+    func saveImageToPhotos(_ img: UIImage, album: String = "Editto · Carrosséis") async -> Bool {
         // redesenha para garantir uma imagem de verdade (com pixels), e grava como JPEG
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
         let flat = UIGraphicsImageRenderer(size: img.size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: img.size)) }
         guard let data = flat.jpegData(compressionQuality: 0.92) else { errorMessage = "Não consegui preparar a imagem."; return false }
         let ok = await Self.saveToAlbum(album) { req in req.addResource(with: .photo, data: data, options: nil) } != nil
-        if !ok { errorMessage = "Não consegui salvar a imagem nas Fotos. Confira em Ajustes do iPhone → IRIX → Fotos." }
+        if !ok { errorMessage = "Não consegui salvar a imagem nas Fotos. Confira em Ajustes do iPhone → Editto → Fotos." }
         return ok
     }
 
-    /// grava uma foto ou vídeo nas Fotos, dentro de um álbum do IRIX (se o acesso for só "adicionar", vai para Recentes)
+    /// grava uma foto ou vídeo nas Fotos, dentro de um álbum do Editto (se o acesso for só "adicionar", vai para Recentes)
     nonisolated static func saveToAlbum(_ album: String, _ add: @escaping (PHAssetCreationRequest) -> Void) async -> String? {
         var st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if st == .notDetermined { st = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
@@ -336,13 +336,13 @@ final class Studio: ObservableObject {
             burnedText = bt.detected
             tr = transcript; an = finished; vision = vd; hooks = finished.hooks
             let faces = vd.frames.filter { $0.face != nil }.count
-            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(vocabFixes > 0 ? " Dicionário: \(vocabFixes) correção(ões) suas aplicadas." : "")\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do IRIX ficam desligadas (peça \"com legenda\" para forçar)." : "")"
+            analysisNote = "\(transcript.words.count) palavras, \(finished.sentences.count) frases. Rosto em \(vd.frames.isEmpty ? 0 : faces * 100 / vd.frames.count)% dos quadros. Tema: \(finished.topic.isEmpty ? "n/d" : finished.topic). Análise: \(engine).\(vocabFixes > 0 ? " Dicionário: \(vocabFixes) correção(ões) suas aplicadas." : "")\(bt.detected ? " O vídeo já tem legenda gravada: as legendas do Editto ficam desligadas (peça \"com legenda\" para forçar)." : "")"
             prepared = true
             setProgress("Análise concluída", 1)
             saveProject()
             if let d = projectDir { await ProjectStore.makeThumb(src, to: d.appendingPathComponent("capa.jpg")) }
             refreshProjects()
-            BackgroundWork.notify("Análise pronta", "O IRIX entendeu o seu vídeo. Toque para escolher as opções e editar.")
+            BackgroundWork.notify("Análise pronta", "O Editto entendeu o seu vídeo. Toque para escolher as opções e editar.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -366,7 +366,7 @@ final class Studio: ObservableObject {
         var notes: [String] = []
         if burnedText && p.captions && !p.captionsForce {
             p.captions = false
-            notes.append("Legendas do IRIX desligadas: o vídeo original já tem legendas gravadas na imagem.")
+            notes.append("Legendas do Editto desligadas: o vídeo original já tem legendas gravadas na imagem.")
         }
         do {
             setProgress("\(vid): Diretor criativo planejando a edição", 0.02)
@@ -610,7 +610,7 @@ final class Studio: ObservableObject {
             errorMessage = error.localizedDescription
             let inBackground = UIApplication.shared.applicationState != .active
             if var r = loadRender() {
-                r.reason = inBackground ? "o iPhone pausou o IRIX quando você saiu do app" : error.localizedDescription
+                r.reason = inBackground ? "o iPhone pausou o Editto quando você saiu do app" : error.localizedDescription
                 markRender(r); interrupted = r
                 resumeOnActive = inBackground
             }
@@ -636,7 +636,7 @@ final class Studio: ObservableObject {
     /// ao abrir um projeto: houve edição que não terminou?
     func checkInterrupted() {
         guard var r = loadRender() else { interrupted = nil; return }
-        if r.reason.isEmpty { r.reason = "o IRIX foi fechado no meio da edição" }
+        if r.reason.isEmpty { r.reason = "o Editto foi fechado no meio da edição" }
         interrupted = r
     }
     /// projeto com edição interrompida (para avisar na tela inicial)
@@ -1325,7 +1325,7 @@ final class Studio: ObservableObject {
         if let llm = settings.llm, !said.isEmpty {
             let sys = """
             Crie o texto de um efeito visual de vídeo curto a partir da frase falada, em português do Brasil, usando só palavras e ideias da frase (não invente números ou nomes).
-            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa.
+            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa; checklist → "itens" com 3 a 4 etapas curtas (até 3 palavras) na ordem em que aparecem na frase e "titulo" opcional.
             Responda {"titulo":"","destaque":"","texto":"","itens":[]}
             """
             if let out = try? await llm.completeJSON(system: sys, user: "Frase: \(said)") {
@@ -1338,9 +1338,10 @@ final class Studio: ObservableObject {
         case "orbita":
             if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(5)) : kw + ["Vídeo", "Ideia", "Dica"].prefix(3 - kw.count) }
             c.media = await MotionCards.orbitMedia(c.items, settings: settings)
+        case "checklist": if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(4)) : kw + ["Passo 1", "Passo 2", "Passo 3"].prefix(3 - kw.count) }; c.end = 5
         case "documentario": if c.items.count < 2 { c.items = kw.prefix(3).map { $0.uppercased() + "." } }
         case "vidro": if c.title.isEmpty { c.title = said.range(of: #"\d+([.,]\d+)?"#, options: .regularExpression).map { String(said[$0]) } ?? (kw.first ?? "1") }; if c.items.count < 3 { c.items = kw.prefix(3).map { "\($0): ✓" } }
-        default: if c.title.isEmpty { c.title = kw.first ?? "IRIX" }
+        default: if c.title.isEmpty { c.title = kw.first ?? "Editto" }
         }
         return c
     }
@@ -1419,7 +1420,7 @@ final class Studio: ObservableObject {
     private var savedAsset: (url: URL, id: String)?
 
     @discardableResult
-    /// guarda a gravação original (sem cortes) num álbum "IRIX · Gravações" nas Fotos
+    /// guarda a gravação original (sem cortes) num álbum "Editto · Gravações" nas Fotos
     nonisolated static func saveRawToPhotos(_ url: URL) async {
         let st = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard st == .authorized || st == .limited else {
@@ -1428,7 +1429,7 @@ final class Studio: ObservableObject {
             }
             try? FileManager.default.removeItem(at: url); return
         }
-        let name = "IRIX · Gravações"
+        let name = "Editto · Gravações"
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 guard let ph = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)?.placeholderForCreatedAsset else { return }
@@ -1450,12 +1451,12 @@ final class Studio: ObservableObject {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("IRIX_\(Int(Date().timeIntervalSince1970)).\(url.pathExtension.isEmpty ? "mp4" : url.pathExtension)")
         try? FileManager.default.removeItem(at: tmp)
         let src = (try? FileManager.default.copyItem(at: url, to: tmp)) != nil ? tmp : url
-        let newId = await Self.saveToAlbum("IRIX · Vídeos") { req in req.addResource(with: .video, fileURL: src, options: nil) }
+        let newId = await Self.saveToAlbum("Editto · Vídeos") { req in req.addResource(with: .video, fileURL: src, options: nil) }
         if src == tmp { try? FileManager.default.removeItem(at: tmp) }
-        guard let newId else { errorMessage = "Não consegui salvar nas Fotos. Confira em Ajustes do iPhone → IRIX → Fotos se o acesso está liberado."; savedToPhotos = false; return nil }
+        guard let newId else { errorMessage = "Não consegui salvar nas Fotos. Confira em Ajustes do iPhone → Editto → Fotos se o acesso está liberado."; savedToPhotos = false; return nil }
         savedToPhotos = true
         savedAsset = (url, newId)
-        IrixLog.add("vídeo salvo nas Fotos (IRIX · Vídeos)")
+        IrixLog.add("vídeo salvo nas Fotos (Editto · Vídeos)")
         return newId
     }
 

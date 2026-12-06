@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Confere no GitHub se saiu uma compilação mais nova do IRIX e oferece instalar pelo SideStore.
+/// Confere no GitHub se saiu uma compilação mais nova do Editto e oferece instalar pelo SideStore.
 struct UpdateInfo: Equatable {
     var run: Int
     var version: String
@@ -69,7 +69,7 @@ struct UpdateBanner: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: "arrow.down.app.fill").foregroundStyle(.green)
-                Text("Nova versão do IRIX: v\(info.version) (compilação \(info.run))").font(.callout.weight(.semibold))
+                Text("Nova versão do Editto: v\(info.version) (compilação \(info.run))").font(.callout.weight(.semibold))
                 Spacer()
                 Button { onClose() } label: { Image(systemName: "xmark").font(.caption) }
             }

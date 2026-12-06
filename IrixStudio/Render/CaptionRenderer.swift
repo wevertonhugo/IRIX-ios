@@ -1,7 +1,7 @@
 import UIKit
 import CoreImage
 
-/// Desenha legendas e o texto do gancho como no IRIX do Windows (porte de captions.py: estilos moderna, karaokê,
+/// Desenha legendas e o texto do gancho como no Editto do Windows (porte de captions.py: estilos moderna, karaokê,
 /// clássica e elegante; destaque, fonte, cor, formato das letras, posição fora do rosto, tamanho e deslocamento).
 final class CaptionRenderer {
     struct StyleDef { var font: String; var rel: Double; var prim: UIColor; var outline: UIColor; var shadow: Double; var border: Double; var box: Bool; var accent: UIColor; var vpos: Double }
@@ -23,7 +23,7 @@ final class CaptionRenderer {
         "elegante": StyleDef(font: "Inter Display Light", rel: 0.040, prim: UIColor(white: 0.96, alpha: 1), outline: UIColor.black.withAlphaComponent(0.6), shadow: 1.2, border: 0, box: false, accent: UIColor(red: 1, green: 0xD7 / 255.0, blue: 0x91 / 255.0, alpha: 1), vpos: 0.16),
     ]
 
-    /// fontes do IRIX (incluídas no app) e equivalentes no iPhone para as fontes do Windows
+    /// fontes do Editto (incluídas no app) e equivalentes no iPhone para as fontes do Windows
     static let fontNames: [String] = ["Anton", "Inter Black", "Inter", "Inter SemiBold", "Inter Display Light", "Arial Black", "Impact", "Georgia", "Segoe UI Black", "Verdana"]
     static func uiFont(_ name: String, size: CGFloat) -> UIFont {
         let map: [String: [String]] = [

@@ -40,54 +40,65 @@ struct CarouselSheet: View {
     @State private var msg = ""
     @State private var page = 0
     @State private var showOpts = false
+    @State private var editMore = false
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                if slides.isEmpty {
-                    Spacer()
-                    Image(systemName: "rectangle.stack.fill").font(.system(size: 44)).foregroundStyle(IX.gradDiag)
-                    Text("Monte um carrossel com os melhores momentos deste vídeo.").font(.subheadline).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
-                    Stepper("Slides: \(count)", value: $count, in: 4...10).padding(.horizontal, 40)
-                    Button { Task { await make() } } label: { IXButton(title: working ? "Montando…" : "Montar carrossel") }.disabled(working).padding(.horizontal)
-                    Spacer()
-                } else {
-                    TabView(selection: $page) {
-                        ForEach(slides.indices, id: \.self) { i in
-                            Image(uiImage: slides[i]).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 12).tag(i)
+            VStack(spacing: 16) {
+                ZStack {
+                    if slides.isEmpty {
+                        RoundedRectangle(cornerRadius: 22).fill(LinearGradient(colors: [Color(red: 0.15, green: 0.2, blue: 0.4), Color(red: 0.35, green: 0.2, blue: 0.3), Color(red: 0.2, green: 0.12, blue: 0.1)], startPoint: .top, endPoint: .bottom))
+                            .overlay(alignment: .topLeading) {
+                                (Text("Os\nmelhores\n") + Text("momentos").foregroundColor(IX.gold)).font(.system(size: 38, weight: .heavy)).foregroundStyle(.white).padding(24)
+                            }
+                            .overlay {
+                                VStack(spacing: 12) {
+                                    if working { ProgressView().tint(.white); Text("Montando os slides…").font(.caption).foregroundStyle(.white.opacity(0.85)) }
+                                    else if studio.current == nil { Text("Abra um vídeo para montar o carrossel.").font(.caption).foregroundStyle(.white.opacity(0.85)) }
+                                    else { Button { Task { await make() } } label: { Text("Montar carrossel").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10).background(.black.opacity(0.45), in: Capsule()) } }
+                                }.offset(y: 80)
+                            }
+                            .padding(.horizontal, 16)
+                    } else {
+                        TabView(selection: $page) {
+                            ForEach(slides.indices, id: \.self) { i in
+                                Image(uiImage: slides[i]).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 22)).padding(.horizontal, 16).tag(i)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                        .overlay(alignment: .topTrailing) {
+                            Text("\(page + 1) / \(slides.count)").font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white).padding(28)
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if page < slides.count - 1 { HStack(spacing: 6) { Text("Arrasta"); Image(systemName: "arrow.right") }.font(.headline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.45), in: Capsule()).padding(30) }
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    .overlay(alignment: .topTrailing) {
-                        Text("\(page + 1)/\(slides.count)").font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white).padding(22)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if page < slides.count - 1 { HStack(spacing: 4) { Text("Arraste"); Image(systemName: "arrow.right") }.font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(26) }
-                    }
+                }
+                .frame(maxHeight: .infinity)
+                if editMore && !slides.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(slides.indices, id: \.self) { i in
                                 Button { page = i } label: {
-                                    Image(uiImage: slides[i]).resizable().scaledToFill().frame(width: 58, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
-                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(page == i ? IX.yellow : .clear, lineWidth: 2.5))
+                                    Image(uiImage: slides[i]).resizable().scaledToFill().frame(width: 52, height: 64).clipShape(RoundedRectangle(cornerRadius: 9))
+                                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(page == i ? IX.gold : .clear, lineWidth: 2.5))
                                 }
                             }
-                            Button { showOpts = true } label: { Image(systemName: "plus").font(.title3).foregroundStyle(.white).frame(width: 58, height: 72).background(IX.card2, in: RoundedRectangle(cornerRadius: 10)) }
                         }.padding(.horizontal)
                     }
+                    HStack {
+                        Stepper("Slides: \(count)", value: $count, in: 4...10).foregroundStyle(.white).font(.subheadline)
+                        Button("Refazer") { Task { await make() } }.font(.subheadline.weight(.semibold))
+                    }.padding(.horizontal)
                 }
-                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+                if !msg.isEmpty { Text(msg).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal) }
+                Button { Task { await save() } } label: { IXButton(title: "Salvar no Fotos", icon: nil) }.buttonStyle(.plain).disabled(slides.isEmpty).opacity(slides.isEmpty ? 0.5 : 1).padding(.horizontal)
+                Button { editMore.toggle() } label: { Text(editMore ? "Fechar edição" : "Editar mais").font(.footnote).foregroundStyle(.white.opacity(0.8)) }.buttonStyle(.plain).disabled(slides.isEmpty)
             }
             .padding(.vertical)
             .background(IX.bg)
             .navigationTitle("Carrossel").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") } }
-                ToolbarItem(placement: .confirmationAction) { if !slides.isEmpty { Button("Salvar") { Task { await save() } }.bold() } }
-            }
-            .confirmationDialog("Carrossel", isPresented: $showOpts) {
-                Button("Montar de novo com \(count + 1) slides") { count = min(10, count + 1); Task { await make() } }
-                Button("Montar de novo com \(max(4, count - 1)) slides") { count = max(4, count - 1); Task { await make() } }
-            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(.white) } } }
+            .task { if slides.isEmpty && studio.current != nil { await make() } }
         }
     }
     private func make() async {
@@ -103,7 +114,7 @@ struct CarouselSheet: View {
         var ok = 0
         msg = "Salvando…"
         for s in slides { if await studio.saveImageToPhotos(s) { ok += 1 } }
-        msg = ok == slides.count ? "\(ok) slides salvos nas Fotos, no álbum \"IRIX · Carrosséis\" ✓" : ok == 0 ? (studio.errorMessage ?? "Não consegui salvar. Confira em Ajustes do iPhone → IRIX → Fotos.") : "\(ok) de \(slides.count) slides salvos."
+        msg = ok == slides.count ? "\(ok) slides salvos nas Fotos, no álbum \"Editto · Carrosséis\" ✓" : ok == 0 ? (studio.errorMessage ?? "Não consegui salvar. Confira em Ajustes do iPhone → Editto → Fotos.") : "\(ok) de \(slides.count) slides salvos."
     }
 }
 
@@ -162,7 +173,7 @@ struct SafeAreaGuide: View {
 
 struct RecordIntent: AppIntent {
     static var title: LocalizedStringResource = "Gravar no teleprompter"
-    static var description = IntentDescription("Abre o IRIX direto no teleprompter.")
+    static var description = IntentDescription("Abre o Editto direto no teleprompter.")
     static var openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult {
         UserDefaults.standard.set(true, forKey: "abrir_teleprompter")
@@ -172,11 +183,11 @@ struct RecordIntent: AppIntent {
 
 struct NewIdeaIntent: AppIntent {
     static var title: LocalizedStringResource = "Nova ideia de vídeo"
-    static var description = IntentDescription("Guarda uma ideia no banco de ideias do IRIX.")
+    static var description = IntentDescription("Guarda uma ideia no banco de ideias do Editto.")
     @Parameter(title: "Ideia") var text: String
     func perform() async throws -> some IntentResult & ProvidesDialog {
         Ideas.upsert(Idea(text: text, profile: Presets.activeProfile))
-        return .result(dialog: "Ideia guardada no IRIX.")
+        return .result(dialog: "Ideia guardada no Editto.")
     }
 }
 

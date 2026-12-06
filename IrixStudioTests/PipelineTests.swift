@@ -472,7 +472,7 @@ final class PipelineTests: XCTestCase {
         let rep = IrixLog.report(studio: nil, note: "teste")
         XCTAssertNotNil(rep)
         let txt = try String(contentsOf: rep!, encoding: .utf8)
-        XCTAssertTrue(txt.contains("RELATÓRIO IRIX")); XCTAssertFalse(txt.contains("gemini_key"))
+        XCTAssertTrue(txt.contains("RELATÓRIO EDITTO")); XCTAssertFalse(txt.contains("gemini_key"))
         XCTAssertGreaterThan(HookLibrary.themes.flatMap(\.1).count, 25)
         let tr = transcript()
         let src = try await makeVideo(duration: tr.duration)

@@ -180,7 +180,7 @@ struct MediaOptions: View {
             Text("Faixa no topo: a imagem ocupa a parte de cima e se desfaz em degradê sobre você, que continua aparecendo. Uma por palavra: cada palavra importante que você fala vira uma imagem rápida.").font(.caption2).foregroundStyle(.secondary)
             if Broll.sources(studio.settings).isEmpty { Text("Sem banco de imagens: ligue o Openverse ou coloque a chave do Pixabay em Ajustes (⚙︎).").font(.caption2).foregroundStyle(.orange) }
             PhotosPicker(selection: $extra, maxSelectionCount: 30, matching: .any(of: [.images, .videos])) {
-                Label("＋ Mídias extras (o IRIX escolhe onde entram)", systemImage: "square.stack.3d.up")
+                Label("＋ Mídias extras (o Editto escolhe onde entram)", systemImage: "square.stack.3d.up")
             }
             .onChange(of: extra) { _, items in Task { await studio.addExtraMedia(items); extra = [] } }
             if !studio.params.extraMedia.isEmpty {
@@ -357,8 +357,8 @@ struct NarrationSheet: View {
                     Button { create() } label: { Label("Criar o vídeo narrado", systemImage: "waveform.badge.plus").frame(maxWidth: .infinity) }
                         .bold().disabled(!ready)
                 } footer: {
-                    Text(mode == "meu" ? "Depois de montar, o IRIX transcreve o áudio, coloca legenda, trata o som e a trilha, como num vídeo gravado." :
-                         images.isEmpty ? "Sem imagens suas, o IRIX coloca uma imagem automática em cada frase." : "As suas imagens entram no tempo da fala, na ordem escolhida.")
+                    Text(mode == "meu" ? "Depois de montar, o Editto transcreve o áudio, coloca legenda, trata o som e a trilha, como num vídeo gravado." :
+                         images.isEmpty ? "Sem imagens suas, o Editto coloca uma imagem automática em cada frase." : "As suas imagens entram no tempo da fala, na ordem escolhida.")
                 }
             }
             .navigationTitle("Narração").navigationBarTitleDisplayMode(.inline)
@@ -387,7 +387,7 @@ struct NarrationSheet: View {
             }
             if !audioMsg.isEmpty { Text(audioMsg).font(.caption).foregroundStyle(.orange) }
         } header: { Text("Seu áudio") } footer: {
-            Text("Áudio do app Arquivos (m4a, mp3, wav) ou um vídeo, do qual o IRIX usa só o som. Do Gravador: abra a gravação, toque em compartilhar → Salvar em Arquivos. Áudio do WhatsApp (.opus) não abre: grave pelo Gravador.")
+            Text("Áudio do app Arquivos (m4a, mp3, wav) ou um vídeo, do qual o Editto usa só o som. Do Gravador: abra a gravação, toque em compartilhar → Salvar em Arquivos. Áudio do WhatsApp (.opus) não abre: grave pelo Gravador.")
         }
     }
 
@@ -395,7 +395,7 @@ struct NarrationSheet: View {
         Group {
             Section {
                 TextEditor(text: $text).frame(minHeight: 160)
-            } header: { Text("Texto da narração") } footer: { Text("Escreva ou cole o roteiro. O IRIX gera a voz, transcreve e coloca legenda.") }
+            } header: { Text("Texto da narração") } footer: { Text("Escreva ou cole o roteiro. O Editto gera a voz, transcreve e coloca legenda.") }
             Section("Voz") {
                 Picker("Voz", selection: $voice) {
                     ForEach(Narration.voices, id: \.identifier) { v in Text(v.name + (v.quality == .premium ? " (premium)" : v.quality == .enhanced ? " (melhorada)" : "")).tag(v.identifier) }
@@ -431,7 +431,7 @@ struct NarrationSheet: View {
                     }
                 }
                 if mode == "meu" && audioDur > 0 {
-                    Text("Cerca de \(String(format: "%.1f", audioDur / Double(images.count))) s por imagem. O IRIX troca cada imagem na pausa da fala mais próxima, nunca no meio de uma palavra.").font(.caption).foregroundStyle(.secondary)
+                    Text("Cerca de \(String(format: "%.1f", audioDur / Double(images.count))) s por imagem. O Editto troca cada imagem na pausa da fala mais próxima, nunca no meio de uma palavra.").font(.caption).foregroundStyle(.secondary)
                 }
                 Toggle("Mostrar fotos deitadas inteiras", isOn: $fit)
             }
@@ -761,7 +761,7 @@ struct SettingsView: View {
                     Toggle("Usar fotos e vídeos do iPhone como B-roll", isOn: Binding(get: { photosOn }, set: { on in
                         Task {
                             let ok = on ? await PhotoLibrarySource.requestAccess() : true
-                            if !ok { photoMsg = "Sem acesso às Fotos. Libere em Ajustes do iPhone → Apps → IRIX → Fotos → Acesso total."; return }
+                            if !ok { photoMsg = "Sem acesso às Fotos. Libere em Ajustes do iPhone → Apps → Editto → Fotos → Acesso total."; return }
                             photosOn = on; UserDefaults.standard.set(on, forKey: PhotoLibrarySource.enabledKey)
                             if on { albums = PhotoLibrarySource.albums(); await indexNow() }
                         }
@@ -776,18 +776,18 @@ struct SettingsView: View {
                             Spacer()
                             Button(indexing ? "Lendo…" : "Ler a galeria agora") { Task { await indexNow(full: true) } }.disabled(indexing)
                         }
-                        Text("A leitura acontece só no iPhone (nada é enviado). O IRIX reconhece o que aparece em cada foto ou vídeo e usa quando combina com a fala. Dica: crie um álbum \"B-roll\" com as suas cenas e escolha ele acima.").font(.caption2)
+                        Text("A leitura acontece só no iPhone (nada é enviado). O Editto reconhece o que aparece em cada foto ou vídeo e usa quando combina com a fala. Dica: crie um álbum \"B-roll\" com as suas cenas e escolha ele acima.").font(.caption2)
                     } else if !photoMsg.isEmpty { Text(photoMsg).font(.caption).foregroundStyle(.orange) }
                     Text("Chaves grátis: coverr.co/developers e developers.giphy.com. Ordem: sua pasta → suas Fotos → vídeos (Pixabay, Pexels, Coverr, NASA, GIPHY) → fotos (Unsplash, Openverse). Foto só entra quando nenhum vídeo é relevante. Na sua pasta, o nome do arquivo descreve o clipe (ex.: cigarro_quebrado.mp4).").font(.caption2)
                 }
                 BackupSection(onRestore: onRestore)
                 Section("Ajuda") {
                     NavigationLink { ReportForm() } label: { Label("Algo deu errado? Gerar relatório", systemImage: "ladybug") }
-                    Text("Siri e Atalhos: diga \"Gravar no IRIX\" ou \"Nova ideia no IRIX\". No app Atalhos você pode pôr esses atalhos na Tela de Início ou no botão de Ação.").font(.caption2).foregroundStyle(.secondary)
+                    Text("Siri e Atalhos: diga \"Gravar no Editto\" ou \"Nova ideia no Editto\". No app Atalhos você pode pôr esses atalhos na Tela de Início ou no botão de Ação.").font(.caption2).foregroundStyle(.secondary)
                 }
                 Section {
                     RawSaveToggle()
-                } header: { Text("Gravação") } footer: { Text("Quando você grava pelo IRIX, o vídeo original vai para o álbum \"IRIX · Gravações\" nas Fotos, antes de qualquer corte.") }
+                } header: { Text("Gravação") } footer: { Text("Quando você grava pelo Editto, o vídeo original vai para o álbum \"Editto · Gravações\" nas Fotos, antes de qualquer corte.") }
                 Section("Legendas") {
                     NavigationLink { VocabularyView() } label: { Label("Dicionário de correções (\(Vocabulary.all().count))", systemImage: "character.book.closed") }
                 }
@@ -803,7 +803,7 @@ struct SettingsView: View {
                         Link("Pegar a chave grátis do Gemini (aistudio.google.com/apikey)", destination: URL(string: "https://aistudio.google.com/apikey")!).font(.caption)
                         SecureField("Chave do Groq (gsk_…)", text: $s.groqKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                         Link("Pegar a chave grátis do Groq (console.groq.com/keys)", destination: URL(string: "https://console.groq.com/keys")!).font(.caption)
-                        Text("O IRIX usa o Gemini primeiro. Se ele falhar (limite grátis do dia, fora do ar ou chave recusada), troca sozinho para o Groq, sem você fazer nada. Com só uma das chaves, usa só ela.").font(.caption2)
+                        Text("O Editto usa o Gemini primeiro. Se ele falhar (limite grátis do dia, fora do ar ou chave recusada), troca sozinho para o Groq, sem você fazer nada. Com só uma das chaves, usa só ela.").font(.caption2)
                     }
                     if s.llmProvider == "anthropic" {
                         SecureField("Chave (sk-ant-…)", text: $s.llmKey)

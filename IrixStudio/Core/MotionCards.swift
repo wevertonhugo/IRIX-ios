@@ -633,7 +633,7 @@ final class CardRenderer {
         case "editor":
             // painel imitando um editor: trilhas enchendo, agulha andando e porcentagem subindo
             let hf = UIFont.monospacedSystemFont(ofSize: ph * 0.05, weight: .semibold)
-            let head = (c.title.isEmpty ? "IRIX · EDITOR" : c.title.uppercased())
+            let head = (c.title.isEmpty ? "Editto · EDITOR" : c.title.uppercased())
             add(layer(CGRect(x: pad, y: y, width: inner, height: hf.lineHeight * 1.2), ph: ph) { g, s in
                 for (j, col) in [UIColor.systemRed, UIColor.systemYellow, UIColor.systemGreen].enumerated() { g.setFillColor(col.cgColor); g.fillEllipse(in: CGRect(x: CGFloat(j) * hf.lineHeight * 0.9, y: hf.lineHeight * 0.25, width: hf.lineHeight * 0.6, height: hf.lineHeight * 0.6)) }
                 (head as NSString).draw(at: CGPoint(x: hf.lineHeight * 3, y: 0), withAttributes: [.font: hf, .foregroundColor: UIColor.white.withAlphaComponent(0.8)])

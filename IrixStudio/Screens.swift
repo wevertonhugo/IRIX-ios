@@ -78,41 +78,72 @@ struct AllToolsSheet: View {
     }
 }
 
-// MARK: efeitos especiais (galeria com prévia no seu vídeo)
+// MARK: efeitos especiais (galeria com prévia no seu vídeo, mockup Editto)
 struct EffectsGallerySheet: View {
     @ObservedObject var studio: Studio
+    var onCards: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var previews: [String: UIImage] = [:]
     @State private var msg = ""
     @State private var working = false
-    static let items: [(String, String)] = [("holofote", "Holofote"), ("documentario", "Documentário"), ("vidro", "Vidro"), ("orbita", "Órbita 3D"), ("zoom", "Zoom Dinâmico"), ("blur", "Blur de Fundo")]
+    @State private var selected = "holofote"
+    static let items: [(String, String)] = [("holofote", "Holofote"), ("documentario", "Documentário"), ("vidro", "Vidro"), ("orbita", "Órbita 3D"), ("cartoes", "Cartões\nAnimados"), ("checklist", "Linha do\nTempo")]
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(Self.items, id: \.0) { k, name in
-                        Button { apply(k) } label: {
-                            ZStack(alignment: .bottom) {
-                                Group {
-                                    if let ui = previews[k] { Image(uiImage: ui).resizable().scaledToFill() }
-                                    else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(ProgressView()) }
+            VStack(spacing: 16) {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
+                        ForEach(Self.items, id: \.0) { k, name in
+                            Button { selected = k } label: {
+                                VStack(spacing: 8) {
+                                    tileImage(k)
+                                        .frame(height: 104).frame(maxWidth: .infinity).clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected == k ? IX.gold : .clear, lineWidth: 2.5))
+                                        .overlay(alignment: .topTrailing) { if selected == k { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold).padding(5) } }
+                                    Text(name).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
                                 }
-                                .frame(height: 210).frame(maxWidth: .infinity).clipped()
-                                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                                Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.bottom, 10)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(IX.stroke))
-                        }.buttonStyle(.plain)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal).padding(.top, 8)
+                    HStack(spacing: 14) {
+                        Image(systemName: "diamond.fill").font(.title).foregroundStyle(LinearGradient(colors: [IX.blue, IX.violet], startPoint: .top, endPoint: .bottom))
+                        Text("Deixe seus vídeos ainda mais profissionais!").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                        Spacer()
                     }
-                }.padding()
-                Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? "Pause o vídeo no ponto desejado e toque num efeito. Holofote, documentário, vidro e órbita entram por 4 segundos ali, com texto tirado da sua fala; zoom e blur valem para o vídeo todo." : msg)
-                    .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal)
+                    .padding(18).background(IX.card, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(IX.stroke)).padding(.horizontal).padding(.top, 14)
+                    Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." : msg)
+                        .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button { apply(selected) } label: { IXGold(title: working ? "Aplicando…" : "Aplicar") }.buttonStyle(.plain).disabled(working).padding(.horizontal).padding(.bottom, 8)
             }
             .background(IX.bg)
             .navigationTitle("Efeitos Especiais").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(.white) } } }
             .task { await loadPreviews() }
+        }
+    }
+    @ViewBuilder private func tileImage(_ k: String) -> some View {
+        switch k {
+        case "cartoes":
+            LinearGradient(colors: [Color(red: 0.12, green: 0.15, blue: 0.5), Color(red: 0.25, green: 0.1, blue: 0.55)], startPoint: .top, endPoint: .bottom)
+                .overlay(HStack(alignment: .bottom, spacing: 6) {
+                    ForEach([0.35, 0.6, 0.85], id: \.self) { h in RoundedRectangle(cornerRadius: 3).fill(LinearGradient(colors: [IX.pink, IX.violet], startPoint: .top, endPoint: .bottom)).frame(width: 14, height: 60 * h) }
+                })
+        case "checklist":
+            ZStack {
+                if let ui = previews["orbita"] ?? previews["holofote"] { Image(uiImage: ui).resizable().scaledToFill().opacity(0.6) } else { IX.card2 }
+                HStack(spacing: 0) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Circle().fill([IX.gold, IX.violet, Color(red: 0.25, green: 0.6, blue: 1.0)][i]).frame(width: 12, height: 12)
+                        if i < 2 { Rectangle().fill(.white.opacity(0.7)).frame(width: 22, height: 2) }
+                    }
+                }.offset(y: 26)
+            }
+        default:
+            if let ui = previews[k] { Image(uiImage: ui).resizable().scaledToFill() }
+            else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(studio.current == nil ? AnyView(Image(systemName: "sparkles").foregroundStyle(.secondary)) : AnyView(ProgressView())) }
         }
     }
     private func loadPreviews() async {
@@ -122,14 +153,17 @@ struct EffectsGallerySheet: View {
         let ci = CIImage(cgImage: cg)
         let title = studio.coverTitle().split(separator: " ").prefix(2).joined(separator: " ")
         let ctx = CIContext()
-        for (k, _) in Self.items {
-            let out = FxRenderer.preview(k, ci, title: title.isEmpty ? "IRIX" : title)
+        for (k, _) in Self.items where FxRenderer.kinds.contains(k) {
+            let out = FxRenderer.preview(k, ci, title: title.isEmpty ? "Editto" : title)
             await Task.yield()
             if let im = ctx.createCGImage(out, from: CGRect(x: 0, y: 0, width: ci.extent.width, height: ci.extent.height)) { previews[k] = UIImage(cgImage: im) }
         }
     }
     private func apply(_ k: String) {
+        guard studio.current != nil else { msg = "Abra um vídeo no editor para colocar efeitos."; return }
         switch k {
+        case "cartoes":
+            dismiss(); onCards(); return
         case "zoom":
             studio.screenEdit("zoom dinâmico") { $0.intensity = 1 }; studio.live { _ in }
             msg = "Zoom dinâmico marcado: entra quando você tocar em Salvar vídeo."
@@ -322,7 +356,7 @@ struct ProfileView: View {
                     card("CONFIGURAÇÕES DA CONTA") {
                         row("pencil", "Editar Perfil", nil) { editing = true }
                         row("bell", "Notificações", nil) { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(u) } }
-                        row("wallet.pass", "Assinatura & Planos", nil) { info = ("Assinatura & Planos", "Você está usando o IRIX completo, com todos os recursos liberados. As IAs usadas (Gemini, Groq e a do iPhone) são grátis.") }
+                        row("wallet.pass", "Assinatura & Planos", nil) { info = ("Assinatura & Planos", "Você está usando o Editto completo, com todos os recursos liberados. As IAs usadas (Gemini, Groq e a do iPhone) são grátis.") }
                         row("lock", "Privacidade e Segurança", nil) { info = ("Privacidade e Segurança", "Seus vídeos, roteiros, ideias e chaves de IA ficam só neste iPhone. Para guardar uma cópia, use Ajustes → Backup. A IA recebe só o texto da fala quando você pede algo a ela.") }
                         row("gearshape", "Ajustes do app", nil) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openSettings() } }
                         row("questionmark.circle", "Ajuda & Suporte", nil) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openReport() } }

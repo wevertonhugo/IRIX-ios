@@ -86,7 +86,7 @@ struct CardsEditSheet: View {
                 TextField("Título (opcional)", text: $cards[k].title)
                 itemsField(k, "Passos separados por vírgula")
             case "editor":
-                TextField("Nome do painel (ex.: IRIX renderiza)", text: $cards[k].title)
+                TextField("Nome do painel (ex.: Editto renderiza)", text: $cards[k].title)
                 itemsField(k, "Trilhas separadas por vírgula (opcional)")
             case "holofote":
                 TextField("Texto neon (1 a 3 palavras)", text: $cards[k].title)

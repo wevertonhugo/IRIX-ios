@@ -516,7 +516,7 @@ final class IrixCompositor: NSObject, AVVideoCompositing {
             autoreleasepool {
                 guard let ins = request.videoCompositionInstruction as? IrixInstruction,
                       let out = request.renderContext.newPixelBuffer() else {
-                    request.finish(with: NSError(domain: "IRIX", code: 1)); return
+                    request.finish(with: NSError(domain: "EdittoKEEP", code: 1)); return
                 }
                 let t = request.compositionTime.seconds
                 var layers: [(Int, CVPixelBuffer)] = []

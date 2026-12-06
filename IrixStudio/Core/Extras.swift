@@ -3,7 +3,7 @@ import AVFoundation
 import Vision
 
 /// Porte de nexora/burned_text.py: o vídeo já tem legenda gravada na imagem? (OCR do Vision em 8 quadros,
-/// comparado com a fala). Se tiver, as legendas do IRIX ficam desligadas para não duplicar o texto.
+/// comparado com a fala). Se tiver, as legendas do Editto ficam desligadas para não duplicar o texto.
 enum BurnedText {
     static func detect(_ url: URL, _ tr: Transcript, samples: Int = 8) async -> (detected: Bool, ratio: Double, examples: [String]) {
         let asset = AVURLAsset(url: url)

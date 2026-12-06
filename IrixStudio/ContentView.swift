@@ -98,6 +98,12 @@ struct ContentView: View {
     @State private var musicFocus = false
     @State private var showProfile = false
     @State private var pickFor: String?
+    @State private var showNew = false
+    @State private var pickGallery = false
+    @State private var pickMany = false
+    @State private var showEditorMore = false
+    @State private var showSpeed = false
+    @State private var showProfileFull = false
     @Environment(\.scenePhase) private var scenePhase
     struct PrompterText: Identifiable { let id = UUID(); let text: String }
 
@@ -116,30 +122,18 @@ struct ContentView: View {
                         }
                     }
                     if studio.sourceURL == nil {
-                        if tab == 0 { homeTab } else { videosTab }
+                        switch tab {
+                        case 1: videosTab
+                        case 2: TemplatesTab(studio: studio, onTool: openTool)
+                        case 3: MoreTab(studio: studio, openProjects: { tab = 1 }, openTemplates: { tab = 2 }, openSettings: { showSettings = true },
+                                        openReport: { showReport = true }, openProfile: { showProfileFull = true })
+                        default: homeTab
+                        }
                     }
                     if studio.busy { processing }
                     if let v = studio.current, let player = studio.player, !studio.busy {
                         result(v, player)
                         if studio.liveTl != nil || !studio.liveRedo.isEmpty { liveBar }
-                        HStack(spacing: 10) {
-                            Button { studio.player?.pause(); showCaptions = true } label: { Label("T Legendas", systemImage: "captions.bubble").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                            Button { studio.player?.pause(); showCanvas = true } label: { Label("✥ Posicionar", systemImage: "move.3d").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                        }.font(.callout)
-                        if (studio.tr?.duration ?? 0) > 75 {
-                            Button { studio.player?.pause(); askClips = true } label: { Label("Vários Reels deste vídeo (melhores trechos)", systemImage: "scissors.badge.ellipsis").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
-                        }
-                        Button { studio.player?.pause(); showCarousel = true } label: { Label("Carrossel com os melhores momentos", systemImage: "rectangle.stack").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
-                        Button { studio.player?.pause(); showCards = true } label: { Label(((studio.liveTl ?? v.timeline).cards ?? []).isEmpty ? "Cartões animados (criar)" : "Editar os cartões animados (\((studio.liveTl ?? v.timeline).cards?.count ?? 0))", systemImage: "rectangle.on.rectangle.angled").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
-                        Button { studio.player?.pause(); showTextEdit = true } label: { Label("Editar pelo texto (e traduzir legendas)", systemImage: "text.badge.minus").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }.font(.callout)
-                        HStack(spacing: 10) {
-                            Button { openFull(player) } label: { Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                            Button { studio.player?.pause(); showPost = true } label: { Label("Texto do post", systemImage: "text.quote").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                        }.font(.callout)
-                        HStack(spacing: 10) {
-                            Button { studio.player?.pause(); showCover = true } label: { Label("Capa", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                            Button { showFormats = true } label: { Label("Outros formatos", systemImage: "aspectratio").frame(maxWidth: .infinity).padding(8).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                        }.font(.callout)
                         ChatPanel(studio: studio)
                         BrollPanel(studio: studio, v: v)
                         ReviewPanel(v: v)
@@ -204,19 +198,9 @@ struct ContentView: View {
             .sheet(isPresented: $showCover) { CoverSheet(studio: studio) }
             .sheet(isPresented: $showAllTools) { AllToolsSheet(onPick: { k in
                 showAllTools = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    switch k {
-                    case "narrado": showNarration = true
-                    case "ideias": showIdeas = true
-                    case "agenda": showAgenda = true
-                    case "teleprompter": prompter = PrompterText(text: "")
-                    case "roteiro": scriptTopic = ""; showScript = true
-                    case "stories": showStories = true
-                    default: tab = 1
-                    }
-                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openTool(k) }
             }) }
-            .sheet(isPresented: $showEffects) { EffectsGallerySheet(studio: studio) }
+            .sheet(isPresented: $showEffects) { EffectsGallerySheet(studio: studio, onCards: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showCards = true } }) }
             .sheet(isPresented: Binding(get: { pickFor != nil }, set: { if !$0 { pickFor = nil } })) {
                 ProjectPickSheet(studio: studio, title: pickFor == "carrossel" ? "Carrossel de qual vídeo?" : "B-roll em qual vídeo?") { id in
                     let what = pickFor
@@ -226,6 +210,15 @@ struct ContentView: View {
                         try? await Task.sleep(nanoseconds: 400_000_000)
                         if what == "carrossel" { showCarousel = true } else { showBrollAI = true }
                     }
+                }
+            }
+            .photosPicker(isPresented: $pickGallery, selection: $pick, matching: .videos, photoLibrary: .shared())
+            .photosPicker(isPresented: $pickMany, selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared())
+            .sheet(isPresented: $showProfileFull) { ProfileView(studio: studio, openSettings: { showSettings = true }, openReport: { showReport = true }) }
+            .sheet(isPresented: $showEditorMore) { editorMoreSheet }
+            .confirmationDialog("Velocidade do vídeo", isPresented: $showSpeed, titleVisibility: .visible) {
+                ForEach([1.0, 1.1, 1.2, 1.25, 1.5], id: \.self) { x in
+                    Button(x == 1 ? "Normal (1×)" : String(format: "%g×", x)) { studio.screenEdit(String(format: "velocidade %g×", x)) { $0.speed = x }; studio.live { _ in } }
                 }
             }
             .sheet(isPresented: $showProfile) { ProfileView(studio: studio, openSettings: { showSettings = true }, openReport: { showReport = true }) }
@@ -297,17 +290,23 @@ struct ContentView: View {
     private var header: some View {
         Group {
             if studio.sourceURL == nil {
-                HStack {
-                    IXLogo(size: 26)
-                    Spacer()
-                    Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3).foregroundStyle(.white) }
+                if tab == 0 || tab == 3 {
+                    HStack(spacing: 14) {
+                        IXLogo(size: 26)
+                        Spacer()
+                        if tab == 0 {
+                            Button { tab = 3 } label: { Image(systemName: "crown.fill").font(.subheadline).foregroundStyle(IX.gold).frame(width: 36, height: 36).background(IX.card2, in: Circle()) }
+                            Button { showSettings = true } label: { Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(.white.opacity(0.85)) }
+                        } else {
+                            HStack(spacing: 4) { Image(systemName: "crown.fill"); Text("Premium") }.font(.caption.weight(.bold)).foregroundStyle(IX.gold)
+                                .padding(.horizontal, 10).padding(.vertical, 6).background(IX.gold.opacity(0.15), in: Capsule())
+                        }
+                    }
                 }
             } else {
-                IXTopBar(title: studio.busy ? "Editando" : "Editar", back: { if !studio.busy { studio.closeProject(); tab = 0 } }) {
+                IXTopBar(title: studio.busy ? "Editando" : "Editor", back: { if !studio.busy { studio.closeProject(); tab = 0 } }) {
                     if studio.current != nil && !studio.busy {
-                        Button { Task { await studio.saveToPhotos(); showReady = true } } label: {
-                            Text("Exportar").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 8).background(IX.grad, in: Capsule())
-                        }
+                        Button { Task { await studio.saveToPhotos(); showReady = true } } label: { IXGold(title: "Exportar", full: false) }
                     } else {
                         Button { showSettings = true } label: { Image(systemName: "gearshape").font(.title3).foregroundStyle(.white) }
                     }
@@ -317,58 +316,111 @@ struct ContentView: View {
         }
     }
 
-    // MARK: tela inicial (protótipo)
+    // MARK: tela inicial (mockup Editto)
     private var homeTab: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // destaque
-            ZStack(alignment: .bottomLeading) {
-                Group {
-                    if let p = studio.projects.first, let ui = UIImage(contentsOfFile: p.thumb.path) {
-                        Image(uiImage: ui).resizable().scaledToFill()
-                    } else {
-                        LinearGradient(colors: [IX.purple.opacity(0.7), IX.bg, IX.orange.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            .overlay(IXPlayMark().frame(width: 90, height: 96).opacity(0.25).offset(x: 70, y: -30))
+        VStack(alignment: .leading, spacing: 14) {
+            Button { showNew = true } label: {
+                HStack(spacing: 18) {
+                    Image(systemName: "plus").font(.system(size: 30, weight: .regular)).foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Novo Projeto").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                        Text("Comece do zero ou com IA").font(.caption).foregroundStyle(.white.opacity(0.85))
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 24).frame(height: 92)
+                .background(IX.grad, in: RoundedRectangle(cornerRadius: 22))
+                .shadow(color: IX.violet.opacity(0.35), radius: 14, y: 6)
+            }.buttonStyle(.plain)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                Button { scriptTopic = ""; showScript = true } label: { homeTile("sparkles", "Roteiro\ncom IA", IX.violet) }
+                Button { storyActivity = ""; storyMoment = ""; showStories = true } label: { homeTile("bolt.fill", "Stories do\nMomento", IX.gold) }
+                Button { tab = 1 } label: { homeTile("folder.fill", "Meus\nProjetos", Color(red: 0.25, green: 0.6, blue: 1.0)) }
+                Button { showIdeas = true } label: { homeTile("lightbulb", "Ideias", IX.gold) }
+            }.buttonStyle(.plain)
+            HStack {
+                Text("Projetos Recentes").font(.headline).foregroundStyle(.white)
+                Spacer()
+                Button { tab = 1 } label: { HStack(spacing: 2) { Text("Ver todos"); Image(systemName: "chevron.right") }.font(.caption).foregroundStyle(.white.opacity(0.7)) }
+            }.padding(.top, 6)
+            if studio.projects.isEmpty {
+                Text("Seus vídeos editados aparecem aqui. Toque em Novo Projeto para começar.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(studio.projects.prefix(10)) { p in
+                            Button { Task { await studio.openProject(p.id) } } label: { recentCard(p) }.buttonStyle(.plain)
+                        }
                     }
                 }
-                .frame(height: 230).frame(maxWidth: .infinity).clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-                (Text("Transforme\nsuas ideias em\nvídeos ") + Text("incríveis").foregroundColor(IX.orange) + Text("!"))
-                    .font(.title2.weight(.heavy)).foregroundStyle(.white).padding(16)
-                Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).frame(width: 56, height: 56).background(.black.opacity(0.35), in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1.5))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(height: 230)
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-            .onTapGesture { if let p = studio.projects.first { Task { await studio.openProject(p.id) } } }
-            PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) {
-                IXButton(title: studio.projects.isEmpty ? "Criar meu primeiro vídeo" : "Criar um vídeo novo")
+            if needVideoMsg { Text("Carrossel e B-roll usam um vídeo editado: crie um vídeo primeiro.").font(.caption).foregroundStyle(.secondary) }
+        }
+        .confirmationDialog("Novo projeto", isPresented: $showNew, titleVisibility: .visible) {
+            Button("Gravar com teleprompter") { prompter = PrompterText(text: "") }
+            Button("Escolher vídeo da galeria") { pickGallery = true }
+            Button("Roteiro com IA") { scriptTopic = ""; showScript = true }
+            Button("Vídeo narrado (áudio + imagens)") { showNarration = true }
+            Button("Juntar vários vídeos") { pickMany = true }
+        }
+    }
+
+    private func homeTile(_ icon: String, _ title: String, _ color: Color) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 26, weight: .semibold)).foregroundStyle(color)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity).frame(height: 102)
+        .background(IX.card, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(IX.stroke))
+    }
+
+    private func recentCard(_ p: ProjectSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Group {
+                    if let ui = UIImage(contentsOfFile: p.thumb.path) { Image(uiImage: ui).resizable().scaledToFill() }
+                    else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(Image(systemName: "film").foregroundStyle(.secondary)) }
+                }
+                .frame(width: 150, height: 92).clipped()
+                Text(String(format: "%02d:%02d", Int(p.duration) / 60, Int(p.duration) % 60)).font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6)).padding(6)
             }
-            HStack {
-                Text("Ferramentas").font(.headline).foregroundStyle(.white)
-                Spacer()
-                Button { showAllTools = true } label: { HStack(spacing: 2) { Text("Ver todos"); Image(systemName: "chevron.right") }.font(.caption).foregroundStyle(.white.opacity(0.7)) }
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                Button { prompter = PrompterText(text: "") } label: { IXTool(icon: "text.viewfinder", title: "Teleprompter") }
-                Button { scriptTopic = ""; showScript = true } label: { IXTool(icon: "doc.text.fill", title: "Roteiro com IA") }
-                Button { storyActivity = ""; storyMoment = ""; showStories = true } label: { IXTool(icon: "circle.dashed.inset.filled", title: "Stories do momento", badge: "Novo") }
-                PhotosPicker(selection: $pick, matching: .videos, photoLibrary: .shared()) { IXTool(icon: "wand.and.stars", title: "Editar vídeo") }
-                Button { if studio.projects.isEmpty { needVideoMsg = true } else { pickFor = "carrossel" } } label: { IXTool(icon: "rectangle.stack.fill", title: "Carrossel") }
-                Button { if studio.projects.isEmpty { needVideoMsg = true } else { pickFor = "broll" } } label: { IXTool(icon: "photo.stack.fill", title: "B-roll IA") }
-            }
-            .buttonStyle(.plain)
-            if needVideoMsg {
-                Text("Carrossel e B-roll usam um vídeo editado: crie um vídeo primeiro.").font(.caption).foregroundStyle(.secondary)
-            }
-            ProfilePicker(studio: studio)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            Text(p.title).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+            Text(Self.when(p.updated)).font(.caption2).foregroundStyle(.white.opacity(0.5))
+        }
+        .frame(width: 150)
+    }
+
+    static func when(_ d: Date) -> String {
+        let cal = Calendar.current
+        let h = d.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(d) { return "Hoje • \(h)" }
+        if cal.isDateInYesterday(d) { return "Ontem • \(h)" }
+        return d.formatted(.dateTime.day().month(.abbreviated)) + " • " + h
+    }
+
+    private func openTool(_ k: String) {
+        switch k {
+        case "narrado": showNarration = true
+        case "ideias": showIdeas = true
+        case "agenda": showAgenda = true
+        case "teleprompter": prompter = PrompterText(text: "")
+        case "roteiro": scriptTopic = ""; showScript = true
+        case "stories": storyActivity = ""; storyMoment = ""; showStories = true
+        case "galeria": pickGallery = true
+        case "juntar": pickMany = true
+        case "carrossel": if studio.projects.isEmpty { tab = 0; needVideoMsg = true } else { pickFor = "carrossel" }
+        case "broll": if studio.projects.isEmpty { tab = 0; needVideoMsg = true } else { pickFor = "broll" }
+        default: tab = 1
         }
     }
 
     private var videosTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Meus Vídeos").font(.title2.weight(.bold)).foregroundStyle(.white)
-            Text("Abra um vídeo para editar, montar o carrossel ou trocar o B-roll.").font(.caption).foregroundStyle(.secondary)
+            Text("Biblioteca").font(.title2.weight(.bold)).foregroundStyle(.white)
+            Text("Seus projetos. Abra um vídeo para editar, montar o carrossel ou trocar o B-roll.").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { IXChip(icon: "square.stack.3d.up", title: "Juntar vídeos") }
                 PhotosPicker(selection: $queueItems, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { IXChip(icon: "list.number", title: "Fila de vídeos") }
@@ -381,19 +433,18 @@ struct ContentView: View {
     private var tabBar: some View {
         HStack {
             tabItem(0, "house.fill", "Início") { tab = 0 }
-            tabItem(1, "play.rectangle.on.rectangle", "Meus Vídeos") { tab = 1 }
-            tabItem(2, "lightbulb", "Ideias") { showIdeas = true }
-            tabItem(4, "calendar", "Calendário") { showAgenda = true }
-            tabItem(3, "person", "Perfil") { showProfile = true }
+            tabItem(1, "square.on.square", "Biblioteca") { tab = 1 }
+            tabItem(2, "square.grid.2x2", "Templates") { tab = 2 }
+            tabItem(3, "ellipsis", "Mais") { tab = 3 }
         }
-        .padding(.top, 8).padding(.bottom, 2)
-        .background(IX.bg.opacity(0.96).ignoresSafeArea(edges: .bottom))
+        .padding(.top, 10).padding(.bottom, 2)
+        .background(IX.bg.opacity(0.97).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(IX.stroke).frame(height: 1) }
     }
     private func tabItem(_ k: Int, _ icon: String, _ title: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            VStack(spacing: 3) { Image(systemName: icon).font(.system(size: 19)); Text(title).font(.system(size: 10, weight: .medium)) }
-                .foregroundStyle(tab == k ? AnyShapeStyle(IX.gradDiag) : AnyShapeStyle(Color.white.opacity(0.55)))
+            VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 19, weight: k == 3 ? .bold : .regular)); Text(title).font(.system(size: 10, weight: .medium)) }
+                .foregroundStyle(tab == k ? IX.gold : Color.white.opacity(0.55))
                 .frame(maxWidth: .infinity)
         }
     }
@@ -423,53 +474,100 @@ struct ContentView: View {
         VStack(spacing: 12) {
             ProgressView(value: studio.progress).tint(irixAccent)
             Text(studio.stage).font(.headline).multilineTextAlignment(.center)
-            Text("Pode sair do app: o IRIX avisa quando terminar. Em vídeos longos, deixar aberto é mais seguro.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text("Pode sair do app: o Editto avisa quando terminar. Em vídeos longos, deixar aberto é mais seguro.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.vertical, 24)
     }
 
-    /// tempo, play, desfazer/refazer, tira de quadros e barra de ferramentas (protótipo)
+    /// play, tempo e tela cheia; tira de quadros; ferramentas (mockup Editto)
     private func editorControls(_ v: VersionInfo, _ player: AVPlayer) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             HStack {
+                Button { if player.rate > 0 { player.pause() } else { player.play() } } label: {
+                    TimelineView(.periodic(from: .now, by: 0.3)) { _ in Image(systemName: player.rate > 0 ? "pause.fill" : "play.fill").font(.title2).foregroundStyle(.white).frame(width: 36) }
+                }
+                Spacer()
                 TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                     let cur = max(0, player.currentTime().seconds)
                     Text(String(format: "%02d:%02d", Int(cur) / 60, Int(cur) % 60)).foregroundStyle(.white)
                     + Text(String(format: " / %02d:%02d", Int(v.duration) / 60, Int(v.duration) % 60)).foregroundStyle(.white.opacity(0.5))
                 }
-                .font(.caption.monospacedDigit())
+                .font(.subheadline.monospacedDigit().weight(.semibold))
                 Spacer()
-                Button { if player.rate > 0 { player.pause() } else { player.play() } } label: { Image(systemName: "play.fill").font(.title2).foregroundStyle(.white) }
-                Spacer()
-                Button { studio.undoLive() } label: { Image(systemName: "arrow.uturn.backward").foregroundStyle(.white.opacity(studio.liveUndo.isEmpty ? 0.3 : 1)) }.disabled(studio.liveUndo.isEmpty)
-                Button { studio.redoLive() } label: { Image(systemName: "arrow.uturn.forward").foregroundStyle(.white.opacity(studio.liveRedo.isEmpty ? 0.3 : 1)) }.disabled(studio.liveRedo.isEmpty).padding(.leading, 14)
+                Button { openFull(player) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.title3).foregroundStyle(.white).frame(width: 36) }
             }
             FilmStrip(url: v.url, player: player, duration: v.duration)
-            TimelineEditor(studio: studio, v: v).padding(.horizontal, -16)
-            HStack {
-                toolButton("textformat", "Texto") { studio.player?.pause(); showTextEdit = true }
-                toolButton("face.smiling", "Figurinhas") { studio.player?.pause(); showCards = true }
-                toolButton("sparkles", "Efeitos") { studio.player?.pause(); showEffects = true }
-                toolButton("music.note", "Música") { studio.player?.pause(); showBrollAI = false; musicFocus = true }
-                toolButton("captions.bubble", "Legendas") { studio.player?.pause(); showCaptions = true }
-            }
             HStack(spacing: 10) {
-                Button { studio.player?.pause(); showBrollAI = true } label: { IXChip(icon: "photo.stack.fill", title: "B-roll com IA") }
-                Button { studio.player?.pause(); showCarousel = true } label: { IXChip(icon: "rectangle.stack.fill", title: "Carrossel") }
-            }.buttonStyle(.plain)
+                bigTool("textformat", "Legenda", [IX.blue, IX.violet]) { studio.player?.pause(); showCaptions = true }
+                bigTool("face.smiling.inverse", "Figurinha", [IX.gold, IX.orange]) { studio.player?.pause(); showCards = true }
+                bigTool("music.note", "Música", [IX.pink, IX.violet]) { studio.player?.pause(); musicFocus = true }
+                bigTool("sparkles", "Efeitos", [IX.violet, IX.blue]) { studio.player?.pause(); showEffects = true }
+            }
+            HStack {
+                smallTool("scissors", "Cortar") { studio.player?.pause(); showTextEdit = true }
+                smallTool("slider.horizontal.3", "Ajustar") { studio.player?.pause(); showCanvas = true }
+                smallTool("gauge.with.needle", "Velocidade") { showSpeed = true }
+                smallTool("ellipsis", "Mais") { studio.player?.pause(); showEditorMore = true }
+            }
+            TimelineEditor(studio: studio, v: v).padding(.horizontal, -16)
         }
     }
-    private func toolButton(_ icon: String, _ title: String, _ act: @escaping () -> Void) -> some View {
+    private func bigTool(_ icon: String, _ title: String, _ colors: [Color], _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 18)).frame(width: 40, height: 40).background(IX.card2, in: RoundedRectangle(cornerRadius: 10))
-                Text(title).font(.system(size: 10, weight: .medium))
-            }.foregroundStyle(.white).frame(maxWidth: .infinity)
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 24, weight: .bold)).foregroundStyle(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+            }
+            .frame(maxWidth: .infinity).frame(height: 70)
+            .background(IX.card2, in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
+    }
+    private func smallTool(_ icon: String, _ title: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            VStack(spacing: 6) { Image(systemName: icon).font(.system(size: 20)); Text(title).font(.system(size: 11, weight: .medium)) }
+                .foregroundStyle(.white).frame(maxWidth: .infinity)
+        }.buttonStyle(.plain)
+    }
+
+    /// tudo o que não cabe na barra do editor
+    private var editorMoreSheet: some View {
+        NavigationStack {
+            List {
+                Section("Editar") {
+                    moreRow("text.badge.minus", "Editar pelo texto e traduzir legendas") { showTextEdit = true }
+                    moreRow("captions.bubble", "Estilo e opções das legendas") { musicFocus = true }
+                    moreRow("rectangle.on.rectangle.angled", "Cartões animados") { showCards = true }
+                    moreRow("photo.stack", "B-roll com IA") { showBrollAI = true }
+                    moreRow("move.3d", "Posicionar e enquadrar") { showCanvas = true }
+                }
+                Section("Criar a partir deste vídeo") {
+                    moreRow("rectangle.stack", "Carrossel com os melhores momentos") { showCarousel = true }
+                    if (studio.tr?.duration ?? 0) > 75 { moreRow("scissors.badge.ellipsis", "Vários Reels (melhores trechos)") { askClips = true } }
+                    moreRow("photo.on.rectangle", "Capa") { showCover = true }
+                    moreRow("text.quote", "Texto do post") { showPost = true }
+                    moreRow("aspectratio", "Outros formatos (4:5, 1:1, 16:9)") { showFormats = true }
+                }
+                Section("Ver e enviar") {
+                    moreRow(guide.isEmpty ? "rectangle.dashed" : "rectangle.inset.filled", guide.isEmpty ? "Mostrar áreas cobertas pelo Instagram" : "Esconder áreas cobertas") { guide = guide.isEmpty ? "instagram" : "" }
+                    moreRow("square.and.arrow.up", "Compartilhar") { Task { if let u = await studio.deliverableURL() { shareURL = u } } }
+                    moreRow("square.and.arrow.down", studio.savedToPhotos ? "Já salvo nas Fotos" : "Salvar nas Fotos") { Task { await studio.saveToPhotos() } }
+                }
+            }
+            .scrollContentBackground(.hidden).background(IX.bg)
+            .navigationTitle("Mais").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { showEditorMore = false } label: { Image(systemName: "xmark") } } }
         }
+        .presentationDetents([.medium, .large])
+    }
+    private func moreRow(_ icon: String, _ title: String, _ act: @escaping () -> Void) -> some View {
+        Button {
+            showEditorMore = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { act() }
+        } label: { Label(title, systemImage: icon).foregroundStyle(.white) }
     }
 
     private func result(_ v: VersionInfo, _ player: AVPlayer) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if studio.versions.count > 1 {
                 Picker("Versão", selection: Binding(get: { studio.currentId ?? v.id }, set: { studio.select($0) })) {
                     ForEach(studio.versions) { Text($0.id).tag($0.id) }
@@ -477,44 +575,13 @@ struct ContentView: View {
             }
             PlayerView(player: showFull ? nil : player)
                 .aspectRatio(CGFloat(v.timeline.width) / CGFloat(v.timeline.height), contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: 520)
+                .frame(maxWidth: .infinity, maxHeight: 440)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay { if !guide.isEmpty { SafeAreaGuide(platform: guide) } }
-                .overlay(alignment: .topLeading) {
-                    Menu {
-                        Button("Sem guia") { guide = "" }
-                        Button("Instagram Reels") { guide = "instagram" }
-                        Button("TikTok") { guide = "tiktok" }
-                        Button("YouTube Shorts") { guide = "youtube" }
-                    } label: {
-                        Image(systemName: guide.isEmpty ? "rectangle.dashed" : "rectangle.inset.filled").font(.headline).padding(9)
-                            .background(.black.opacity(0.55), in: Circle()).foregroundStyle(guide.isEmpty ? .white : .red)
-                    }.padding(10)
-                }
-                .overlay(alignment: .topTrailing) {
-                    Button { openFull(player) } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.headline).padding(9)
-                            .background(.black.opacity(0.55), in: Circle()).foregroundStyle(.white)
-                    }.padding(10)
-                }
+                .overlay { if !guide.isEmpty { SafeAreaGuide(platform: guide).allowsHitTesting(false) } }
             editorControls(v, player)
-            Text("\(v.id) · \(v.label) · \(String(format: "%.1f s", v.duration / max(1, v.params.speed))) · \(v.timeline.sfx.count) efeito(s)" + (v.params.speed > 1.01 ? String(format: " · %.1f×", v.params.speed) : "")).font(.subheadline.weight(.semibold))
-            Text(v.summary).font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button {
-                    Task { await studio.saveToPhotos() }
-                } label: {
-                    Label(studio.savedToPhotos ? "Salvo" : "Salvar nas Fotos", systemImage: studio.savedToPhotos ? "checkmark.circle.fill" : "square.and.arrow.down")
-                        .frame(maxWidth: .infinity).padding(10)
-                        .background(studio.savedToPhotos ? Color.green.opacity(0.6) : irixAccent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
-                }.disabled(studio.savedToPhotos)
-                Button { Task { if let u = await studio.deliverableURL() { shareURL = u } } } label: {
-                    Label("Compartilhar", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).padding(10)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                }
-            }
-            DisclosureGroup("Decisões do diretor (\(v.decisions.count))", isExpanded: $showDecisions) {
+            DisclosureGroup("Decisões do diretor (\(v.decisions.count)) · \(v.id)", isExpanded: $showDecisions) {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text(v.summary).font(.caption).foregroundStyle(.secondary)
                     ForEach(Array(v.decisions.enumerated()), id: \.offset) { _, d in
                         HStack(alignment: .top, spacing: 6) {
                             Text(Director.fmtTime(d.start)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
@@ -523,14 +590,12 @@ struct ContentView: View {
                     }
                 }.padding(.top, 6)
             }
-            .font(.subheadline)
+            .font(.footnote).tint(.white.opacity(0.7))
         }
-        .padding()
-        .background(IX.card, in: RoundedRectangle(cornerRadius: 20))
     }
 }
 
-// MARK: - opções (mesmos controles do IRIX do Windows)
+// MARK: - opções (mesmos controles do Editto do Windows)
 /// player com tela cheia e velocidade (0.5x a 3x; só muda a reprodução)
 struct PlayerView: UIViewControllerRepresentable {
     let player: AVPlayer?
@@ -708,7 +773,7 @@ struct EditorOptions: View {
                 Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 Toggle("Preservar a pausa antes da frase final", isOn: p.keepPauseBeforeFinal)
                 Toggle("Destacar a frase final", isOn: p.highlightFinal)
-                Text("Com as duas opções desligadas, nenhuma palavra sai: o IRIX corta só as pausas. \"Escolher a melhor parte\" tira as regravações; \"Remover vícios\" tira também ãh, hum, tipo, né e frases refeitas.").font(.caption2).foregroundStyle(.secondary)
+                Text("Com as duas opções desligadas, nenhuma palavra sai: o Editto corta só as pausas. \"Escolher a melhor parte\" tira as regravações; \"Remover vícios\" tira também ãh, hum, tipo, né e frases refeitas.").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             group("Imagem e cor") {
@@ -725,7 +790,7 @@ struct EditorOptions: View {
             group("Áudio") {
                 Picker("Redução de ruído", selection: p.denoise) { Text("Desligada").tag("off"); Text("Leve").tag("leve"); Text("Forte").tag("forte") }
                 Picker("Redução de vento", selection: p.wind) { Text("Automática").tag("auto"); Text("Ligada").tag("on"); Text("Desligada").tag("off") }.pickerStyle(.segmented)
-                Text("Automática: o IRIX liga sozinho quando percebe vento no microfone (gravação na rua, parque, praia).").font(.caption2).foregroundStyle(.secondary)
+                Text("Automática: o Editto liga sozinho quando percebe vento no microfone (gravação na rua, parque, praia).").font(.caption2).foregroundStyle(.secondary)
                 slider("Volume da voz", p.voiceGainDb, -6...6, fmt: "%+.1f dB")
                 Picker("Equalizador", selection: Binding(get: { eqPreset }, set: { k in eqPreset = k; if let v = AudioEngine.eqPresets.first(where: { $0.0 == k }) { studio.params.eqBands = v.2 } })) {
                     ForEach(AudioEngine.eqPresets, id: \.0) { Text($0.1).tag($0.0) }
