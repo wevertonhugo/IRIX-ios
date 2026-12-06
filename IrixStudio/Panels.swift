@@ -308,6 +308,7 @@ struct ExtrasOptions: View {
                 }
                 Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
             }
+            Toggle("Estilos automáticos (a IA escolhe 2 a 4: texto atrás, título misto, sol, faixa…)", isOn: $studio.params.styles)
             Toggle("Efeitos especiais (holofote, documentário, vidro, órbita)", isOn: $studio.params.fx)
             if studio.params.fx {
                 Text("A IA escolhe até 2 momentos fortes: texto neon atrás da sua cabeça, você em preto e branco com frases atrás, widgets de vidro em volta ou telas girando ao seu redor. Usam o recorte da pessoa, então a edição fica um pouco mais lenta.").font(.caption2).foregroundStyle(.secondary)

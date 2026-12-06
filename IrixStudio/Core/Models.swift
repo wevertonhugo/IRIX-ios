@@ -175,6 +175,7 @@ struct EditParams: Codable {
     var cards = true                        // cartões animados no topo (estilo motion), criados pela fala
     var cardColor = "#FF7A1A"
     var fx = true                           // efeitos especiais com profundidade (holofote, documentário, vidro, órbita)
+    var styles = true                       // a IA escolhe 2 a 4 estilos de edição (texto atrás, título misto, sol…)
     var hookCaptionTop = false              // legenda no topo só durante o gancho
     var liveUI = false                      // estilo editor ao vivo: janela, painéis e barra no topo
     var cardsManual: [MotionCard]? = nil    // cartões que você editou (substituem os da IA)

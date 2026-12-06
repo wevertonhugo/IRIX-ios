@@ -518,6 +518,11 @@ final class Studio: ObservableObject {
                     notes.append("Cartões animados: " + cards.map { "\($0.kind) \"\($0.title.isEmpty ? $0.items.joined(separator: ", ") : $0.title)\"" }.joined(separator: "; "))
                 }
             }
+            if p.styles && p.cardsManual == nil {
+                setProgress("\(vid): Escolhendo os estilos de cada momento", 0.078)
+                let st = await StylePlanner.plan(an, tl, llm: settings.llm, log: &notes)
+                if !st.isEmpty { tl.cards = ((tl.cards ?? []) + st).sorted { $0.start < $1.start } }
+            }
             if false {
                 tl.liveHud = true
                 if tl.cardColor == nil { tl.cardColor = p.cardColor }
@@ -1328,7 +1333,7 @@ final class Studio: ObservableObject {
         if let llm = settings.llm, !said.isEmpty {
             let sys = """
             Crie o texto de um efeito visual de vídeo curto a partir da frase falada, em português do Brasil, usando só palavras e ideias da frase (não invente números ou nomes).
-            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa; checklist → "itens" com 3 a 4 etapas curtas (até 3 palavras) na ordem em que aparecem na frase e "titulo" opcional. st_atras → "titulo" com 1 a 3 palavras fortes da frase (vão gigantes atrás da pessoa); st_titulo → "titulo" com 1 a 2 palavras, "texto" com uma palavrinha de ligação (ex.: "das", "do", "com") e "destaque" com a palavra final; st_recorte e st_colagem → "titulo" com 1 a 2 palavras de impacto; st_sol → "texto" com 2 a 4 palavras calmas da frase; st_faixa → "titulo" com 2 a 3 palavras e "texto" com uma frase curta; st_nuvem → "itens" com 5 a 7 palavras soltas da frase e "titulo" com 2 palavras; st_contorno → "titulo" com 2 a 4 palavras, como se fossem escritas à mão; st_ondas → "itens" com 3 nomes de sons em caixa alta que combinem com a frase (ex.: WHOOSH, IMPACTO, POP, VIDRO, TORCIDA); st_dedo → "titulo" com um único emoji que combine com a frase.
+            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa; checklist → "itens" com 3 a 4 etapas curtas (até 3 palavras) na ordem em que aparecem na frase e "titulo" opcional. st_atras → "titulo" com 1 a 3 palavras fortes da frase (vão gigantes atrás da pessoa) e "destaque" com uma palavra curta dele para riscar, só se fizer sentido; st_titulo → "titulo" com 1 a 2 palavras, "texto" com uma palavrinha de ligação (ex.: "das", "do", "com") e "destaque" com a palavra final; st_recorte e st_colagem → "titulo" com 1 a 2 palavras de impacto; st_sol → "texto" com 2 a 4 palavras calmas da frase; st_faixa → "titulo" com 2 a 3 palavras e "texto" com uma frase curta; st_nuvem → "itens" com 5 a 7 palavras soltas da frase e "titulo" com 2 palavras; st_contorno → "titulo" com 2 a 4 palavras, como se fossem escritas à mão; st_ondas → "itens" com 3 nomes de sons em caixa alta que combinem com a frase (ex.: WHOOSH, IMPACTO, POP, VIDRO, TORCIDA); st_dedo → "titulo" com um único emoji que combine com a frase.
             Responda {"titulo":"","destaque":"","texto":"","itens":[]}
             """
             if let out = try? await llm.completeJSON(system: sys, user: "Frase: \(said)") {
@@ -1352,9 +1357,9 @@ final class Studio: ObservableObject {
         case "st_sol": if c.title.isEmpty { c.title = c.sub.isEmpty ? kw.prefix(3).joined(separator: " ").lowercased() : c.sub }; c.sub = ""
         case "st_nuvem": if c.items.count < 4 { c.items = kw.map { $0.uppercased() } + ["IDEIA", "RITMO", "ATENÇÃO"].prefix(max(0, 4 - kw.count)) }; if c.title.isEmpty { c.title = kw.first ?? "" }
         case "st_ondas": if c.items.isEmpty { c.items = [] }
-        case "st_dolly", "st_rosto", "st_corpo", "st_explosao": c.title = ""
+        case "st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_painel": c.title = ""
         case "st_dedo":
-            if let ch = c.title.first, ch.unicodeScalars.first?.properties.isEmojiPresentation == true { c.title = String(ch) } else { c.title = ""; c.icon = "star.fill" }
+            if let ch = c.title.first, ch.unicodeScalars.first?.properties.isEmojiPresentation == true { c.title = String(ch) } else { c.title = ""; c.icon = "robo" }
         default: if c.title.isEmpty { c.title = kw.first ?? "Editto" }
         }
         if c.kind == "st_dolly" { c.end = 3 } else if c.kind == "st_explosao" { c.end = 3 } else if c.kind.hasPrefix("st_") { c.end = 4 }

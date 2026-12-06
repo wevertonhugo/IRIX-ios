@@ -23,6 +23,7 @@ final class StyleFxRenderer {
         Info(id: "st_dedo", name: "Objeto no dedo", color: "#FF6A1A", icon: "hand.point.up.left.fill", tracking: true),
         Info(id: "st_ondas", name: "Ondas de som", color: "#FF9A2F", icon: "waveform", tracking: false),
         Info(id: "st_explosao", name: "Explosão de elementos", color: "#FF6A1A", icon: "sparkles", tracking: false),
+        Info(id: "st_painel", name: "Painel de editor", color: "#FF5A1F", icon: "cursorarrow.rays", tracking: false),
     ]
     static func isStyle(_ kind: String) -> Bool { kind.hasPrefix("st_") }
     static func info(_ kind: String) -> Info? { items.first { $0.id == kind } }
@@ -37,6 +38,7 @@ final class StyleFxRenderer {
         var band: CIImage? = nil
         var doodles: [CIImage] = []
         var scatter: [(CGPoint, Double)] = []
+        var models: [[Img]] = []
     }
     private var built: [Built] = []
     let W: CGFloat, H: CGFloat
@@ -68,7 +70,6 @@ final class StyleFxRenderer {
         var c = MotionCard(kind: kind, start: 0, end: 10, push: 0)
         c.color = color
         switch kind {
-        case "st_atras": c.title = "SÓ PALAVRAS"
         case "st_titulo": c.title = "O ESTILO"; c.sub = "das"; c.top = "PALAVRAS"; c.tag = "1"
         case "st_recorte", "st_colagem": c.title = "DIFERENTE"
         case "st_sol": c.title = "mais limpo e calmo"
@@ -76,7 +77,8 @@ final class StyleFxRenderer {
         case "st_nuvem": c.title = "ANIMAÇÕES DINÂMICAS"; c.items = ["IDEIA", "RITMO", "SENTIDO", "ATENÇÃO", "EDIÇÃO", "GRAVIDADE"]
         case "st_contorno": c.title = "e dos elementos"
         case "st_ondas": c.items = ["WHOOSH", "IMPACTO", "POP"]
-        case "st_dedo": c.icon = "star.fill"
+        case "st_dedo": c.icon = "robo"
+        case "st_atras": c.title = "SÓ PALAVRAS"; c.highlight = "SÓ"
         default: break
         }
         tl.cards = [c]
@@ -200,6 +202,26 @@ final class StyleFxRenderer {
                 imgs = lines.prefix(3).map { text($0, f, col) }
             }
             b.lines = imgs
+            // palavra riscada (ex.: "SÓ" cortado por uma linha)
+            let strike = c.highlight.uppercased().trimmingCharacters(in: .whitespaces)
+            if !strike.isEmpty, let k = lines.prefix(3).firstIndex(where: { $0.split(separator: " ").map(String.init).contains(strike) }) {
+                let f = Self.font(["AvenirNextCondensed-Heavy", "Futura-CondensedExtraBold"], W * 0.26 * min(1, W * 0.94 / max(1, widest)))
+                let line = lines[k]
+                let a = NSMutableAttributedString(string: line, attributes: [.font: f, .foregroundColor: col])
+                let sz = a.size(), pad: CGFloat = 4
+                let r = (line as NSString).range(of: strike)
+                let pre = NSAttributedString(string: (line as NSString).substring(to: r.location), attributes: [.font: f]).size().width
+                let ww = NSAttributedString(string: strike, attributes: [.font: f]).size().width
+                let size = CGSize(width: ceil(sz.width + pad * 2), height: ceil(sz.height + pad * 2))
+                let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+                let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+                    a.draw(at: CGPoint(x: pad, y: pad))
+                    let g = ctx.cgContext
+                    g.setStrokeColor(col.cgColor); g.setLineWidth(f.pointSize * 0.09); g.setLineCap(.butt)
+                    g.move(to: CGPoint(x: pad + pre - ww * 0.12, y: pad + sz.height * 0.62)); g.addLine(to: CGPoint(x: pad + pre + ww * 1.12, y: pad + sz.height * 0.42)); g.strokePath()
+                }
+                b.lines[k] = Img(img: CIImage(cgImage: ui.cgImage!), size: size)
+            }
         case "st_titulo":
             let f = Self.font(["Inter-Black", "Inter Black", "AvenirNext-Heavy"], W * 0.085)
             b.lines = [text(c.title.uppercased(), f, col, stroke: UIColor(white: 0.08, alpha: 1), strokeW: W * 0.006, shadow: true)]
@@ -281,6 +303,10 @@ final class StyleFxRenderer {
             if !c.title.isEmpty {
                 b.lines = [text(c.title, Self.font(["Noteworthy-Bold", "MarkerFelt-Wide", "ChalkboardSE-Bold"], W * 0.075), col, shadow: false)]
             }
+        case "st_dedo":
+            if c.title.isEmpty && (c.icon.isEmpty || c.icon == "robo") {
+                b.models = [Fx3D.frames("robo", color: col, size: W * 0.24).compactMap { ui in ui.cgImage.map { Img(img: CIImage(cgImage: $0), size: ui.size) } }]
+            }
         case "st_ondas":
             var labels = c.items
             if labels.isEmpty {
@@ -308,10 +334,14 @@ final class StyleFxRenderer {
                 }
                 b.extra.append(Img(img: CIImage(cgImage: ui.cgImage!), size: CGSize(width: side, height: side)))
             }
+            // objetos 3D de verdade no meio dos ícones
+            for (kind, cc) in [("esfera", UIColor.white), ("rosquinha", col), ("cubo", col), ("esfera", UIColor.white)] {
+                b.models.append(Fx3D.frames(kind, color: cc, size: W * 0.2).compactMap { ui in ui.cgImage.map { Img(img: CIImage(cgImage: $0), size: ui.size) } })
+            }
             var rnd: UInt64 = 5
             func next() -> Double { rnd = rnd &* 6364136223846793005 &+ 1442695040888963407; return Double(rnd >> 33) / Double(1 << 31) }
-            for k in 0..<syms.count {
-                let ang = Double(k) / Double(syms.count) * 2 * .pi + next() * 0.4
+            for k in 0..<(syms.count + 4) {
+                let ang = Double(k) / Double(syms.count + 4) * 2 * .pi + next() * 0.4
                 let rad = 0.3 + 0.2 * next()
                 b.scatter.append((CGPoint(x: cos(ang) * rad, y: sin(ang) * rad * 1.35), next()))
             }
@@ -559,6 +589,32 @@ final class StyleFxRenderer {
                         ring.lineWidth = W * 0.003; ring.stroke()
                     }
                 }
+                // régua graduada que corre com o giro da cabeça
+                let yawDeg = (f.yaw?.doubleValue ?? 0) * 180 / .pi
+                let rulerY = r.minY + r.height * 0.18
+                UIColor.white.withAlphaComponent(0.8).setStroke()
+                for tick in stride(from: -20, through: 60, by: 5) {
+                    let x = r.midX + CGFloat(Double(tick) - 20 - yawDeg) * r.width * 0.012
+                    guard x > r.minX - r.width * 0.3, x < r.maxX + r.width * 0.3 else { continue }
+                    let tl = UIBezierPath(); tl.lineWidth = 2
+                    tl.move(to: CGPoint(x: x, y: rulerY)); tl.addLine(to: CGPoint(x: x, y: rulerY - (tick % 10 == 0 ? W * 0.02 : W * 0.01))); tl.stroke()
+                    if tick % 10 == 0, tick > 0 {
+                        NSAttributedString(string: "\(tick)", attributes: [.font: Self.font(["Menlo-Bold"], W * 0.02), .foregroundColor: UIColor.white]).draw(at: CGPoint(x: x - W * 0.012, y: rulerY - W * 0.05))
+                    }
+                }
+                // cristais girando em volta
+                for k in 0..<4 {
+                    let ang = u * 0.9 + Double(k) * .pi / 2
+                    let cx = r.midX + CGFloat(cos(ang)) * r.width * 0.85, cy = r.midY + CGFloat(sin(ang)) * r.height * 0.55
+                    let spin = CGFloat(abs(cos(u * 2.5 + Double(k)))) * 0.8 + 0.2
+                    let hh = W * 0.035, ww = W * 0.02 * spin
+                    let d = UIBezierPath()
+                    d.move(to: CGPoint(x: cx, y: cy - hh)); d.addLine(to: CGPoint(x: cx + ww, y: cy)); d.addLine(to: CGPoint(x: cx, y: cy + hh)); d.addLine(to: CGPoint(x: cx - ww, y: cy)); d.close()
+                    d.move(to: CGPoint(x: cx - ww, y: cy)); d.addLine(to: CGPoint(x: cx + ww, y: cy))
+                    d.lineWidth = 2; UIColor.white.withAlphaComponent(0.85).setStroke(); d.stroke()
+                    col.withAlphaComponent(0.25).setFill(); d.fill()
+                }
+                col.setStroke(); col.setFill()
                 let mono = Self.font(["Menlo-Bold", "Courier-Bold"], W * 0.03)
                 NSAttributedString(string: "RASTREAMENTO FACIAL\n▸ VARRENDO \(String(format: "%03d", pct))%", attributes: [.font: mono, .foregroundColor: col, .kern: W * 0.002])
                     .draw(at: CGPoint(x: r.minX, y: r.minY - W * 0.1))
@@ -624,6 +680,7 @@ final class StyleFxRenderer {
             return alpha(lay, e).composited(over: img).cropped(to: frame)
 
         case "st_dedo":
+            let robot = c.title.isEmpty && (c.icon.isEmpty || c.icon == "robo")
             let hand = VNDetectHumanHandPoseRequest(); hand.maximumHandCount = 1
             try? VNImageRequestHandler(ciImage: small(img), options: [:]).perform([hand])
             if let p = try? hand.results?.first?.recognizedPoint(.indexTip), p.confidence > 0.3 {
@@ -633,6 +690,25 @@ final class StyleFxRenderer {
             guard let tip = lastTip else { return img }
             let bob = CGFloat(sin(u * 5)) * W * 0.008
             let s = W * 0.16
+            if robot, let frames = b.models.first, !frames.isEmpty {
+                let fr = frames[Int(u * 8) % frames.count]
+                let ctr = CGPoint(x: tip.x, y: H - (tip.y - s * 0.85 + bob))
+                var o = alpha(place(fr, center: ctr), e).composited(over: img)
+                let notes = canvas { _ in
+                    for k in 0..<3 {
+                        let ph = (u * 0.8 + Double(k) * 0.33).truncatingRemainder(dividingBy: 1)
+                        let pt = CGPoint(x: tip.x + W * 0.1 + CGFloat(k) * W * 0.03, y: tip.y - s * 1.1 - CGFloat(ph) * W * 0.15)
+                        if let im = UIImage(systemName: k % 2 == 0 ? "music.note" : "music.quarternote.3", withConfiguration: UIImage.SymbolConfiguration(pointSize: W * 0.04, weight: .bold))?
+                            .withTintColor(UIColor.white.withAlphaComponent(CGFloat(1 - ph)), renderingMode: .alwaysOriginal) { im.draw(at: pt) }
+                    }
+                    NSAttributedString(string: "PONTA DO DEDO\n▸ TOCANDO", attributes: [.font: Self.font(["Menlo-Bold"], W * 0.024), .foregroundColor: col])
+                        .draw(at: CGPoint(x: max(W * 0.04, tip.x - W * 0.42), y: tip.y - s * 0.9))
+                }
+                o = alpha(notes, e).composited(over: o)
+                let tag = pill("SFX · EDITTO", col)
+                o = alpha(place(tag, center: CGPoint(x: min(W - tag.size.width / 2 - 8, tip.x + W * 0.22), y: H - (tip.y - s * 0.4))), e).composited(over: o)
+                return o.cropped(to: frame)
+            }
             let lay = canvas { g in
                 let ctr = CGPoint(x: tip.x, y: tip.y - s * 0.75 + bob)
                 g.setShadow(offset: CGSize(width: 0, height: s * 0.06), blur: s * 0.2, color: col.withAlphaComponent(0.7).cgColor)
@@ -656,36 +732,53 @@ final class StyleFxRenderer {
             return alpha(lay, e).composited(over: img).cropped(to: frame)
 
         case "st_ondas":
-            var o = img
-            let lay = canvas { g in
-                for k in 0..<b.extra.count {
-                    let a = Self.ease((u - Double(k) * 0.35) / 0.6)
-                    guard a > 0 else { continue }
-                    let ctr = CGPoint(x: W / 2, y: H * 0.5)
-                    let rad = W * (0.32 + 0.07 * CGFloat(k))
-                    let a0 = Double.pi * (k % 2 == 0 ? 1.05 : 1.95), span = Double.pi * 0.75 * a
-                    let bars = 46
-                    col.withAlphaComponent(0.95).setStroke()
-                    for i in 0..<Int(Double(bars) * a) {
-                        let ang = a0 + (k % 2 == 0 ? 1 : -1) * span * Double(i) / Double(bars)
-                        let amp = W * 0.035 * CGFloat(0.35 + 0.65 * abs(sin(Double(i) * 0.7 + u * 9 + Double(k))))
-                        let dir = CGPoint(x: cos(ang), y: sin(ang))
-                        let l = UIBezierPath(); l.lineWidth = W * 0.004; l.lineCapStyle = .round
-                        l.move(to: CGPoint(x: ctr.x + dir.x * (rad - amp), y: ctr.y + dir.y * (rad - amp)))
-                        l.addLine(to: CGPoint(x: ctr.x + dir.x * (rad + amp), y: ctr.y + dir.y * (rad + amp))); l.stroke()
+            // as ondas enrolam no corpo: a parte de cima passa por trás de você, a de baixo pela frente
+            let mask = personMask(img)
+            func waves(_ behind: Bool) -> CIImage {
+                canvas { _ in
+                    for k in 0..<b.extra.count {
+                        let a = Self.ease((u - Double(k) * 0.35) / 0.6)
+                        guard a > 0 else { continue }
+                        let ctr = CGPoint(x: W / 2, y: H * 0.5)
+                        let rad = W * (0.32 + 0.07 * CGFloat(k))
+                        let a0 = Double.pi * (k % 2 == 0 ? 1.05 : 1.95), span = Double.pi * 0.75 * a
+                        let bars = 46
+                        col.withAlphaComponent(0.95).setStroke()
+                        for i in 0..<Int(Double(bars) * a) {
+                            let ang = a0 + (k % 2 == 0 ? 1 : -1) * span * Double(i) / Double(bars)
+                            let isBack = (i / 8) % 2 == 0
+                            guard isBack == behind else { continue }
+                            let amp = W * 0.035 * CGFloat(0.35 + 0.65 * abs(sin(Double(i) * 0.7 + u * 9 + Double(k))))
+                            let dir = CGPoint(x: cos(ang), y: sin(ang) * 0.55)
+                            let l = UIBezierPath(); l.lineWidth = W * 0.004; l.lineCapStyle = .round
+                            l.move(to: CGPoint(x: ctr.x + dir.x * (rad - amp), y: ctr.y + dir.y * (rad - amp)))
+                            l.addLine(to: CGPoint(x: ctr.x + dir.x * (rad + amp), y: ctr.y + dir.y * (rad + amp))); l.stroke()
+                        }
                     }
                 }
-                _ = g
             }
-            o = alpha(lay, out(0)).composited(over: o)
+            var o = alpha(waves(true), out(0)).composited(over: img)
+            if let mask { o = img.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: mask]).composited(over: o) }
+            o = alpha(waves(false), out(0)).composited(over: o)
             for (k, p) in b.extra.enumerated() {
                 let a = Self.ease((u - Double(k) * 0.35 - 0.4) / 0.3)
                 guard a > 0 else { continue }
                 let rad = W * (0.32 + 0.07 * CGFloat(k))
                 let ang = Double.pi * (k % 2 == 0 ? 1.05 : 1.95) + (k % 2 == 0 ? 1 : -1) * Double.pi * 0.75
-                let ux = W / 2 + CGFloat(cos(ang)) * rad, uy = H * 0.5 + CGFloat(sin(ang)) * rad
+                let ux = W / 2 + CGFloat(cos(ang)) * rad, uy = H * 0.5 + CGFloat(sin(ang)) * rad * 0.55
                 let x = min(W - p.size.width / 2 - 8, max(p.size.width / 2 + 8, ux))
                 o = alpha(place(p, center: CGPoint(x: x, y: H - uy), scale: 0.8 + 0.2 * CGFloat(a)), a * out(0)).composited(over: o)
+                if k == 0 {
+                    // engrenagem girando ao lado da primeira etiqueta
+                    let gear = canvas { _ in
+                        if let im = UIImage(systemName: "gearshape.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: W * 0.06, weight: .bold))?.withTintColor(col, renderingMode: .alwaysOriginal) {
+                            im.draw(at: .zero)
+                        }
+                    }.cropped(to: CGRect(x: 0, y: H - W * 0.09, width: W * 0.09, height: W * 0.09))
+                    let gi = Img(img: gear.transformed(by: CGAffineTransform(translationX: 0, y: -(H - W * 0.09))), size: CGSize(width: W * 0.09, height: W * 0.09))
+                    let gx = x > W / 2 ? x - p.size.width / 2 - W * 0.06 : x + p.size.width / 2 + W * 0.06
+                    o = alpha(place(gi, center: CGPoint(x: gx, y: H - uy), rotate: CGFloat(u * 3)), a * out(0)).composited(over: o)
+                }
             }
             return o.cropped(to: frame)
 
@@ -702,13 +795,67 @@ final class StyleFxRenderer {
                 let im = alpha(place(ic, center: p, scale: CGFloat(max(0.05, min(1.1, a))), rotate: CGFloat((r - 0.5) * 0.6 + sin(u + r * 4) * 0.08)), out(0))
                 if k % 2 == 0 { behind = im.composited(over: behind) } else { front = im.composited(over: front) }
             }
-            let count = min(b.extra.count, Int(u / 0.05))
+            for (m, frames) in b.models.enumerated() where !frames.isEmpty {
+                let k = b.extra.count + m
+                let (dir, r) = b.scatter[k]
+                guard u - Double(k) * 0.05 > 0 else { continue }
+                let a = Self.spring((u - Double(k) * 0.05) / 0.6)
+                let fr = frames[Int(u * 10 + r * 16) % frames.count]
+                let p = CGPoint(x: ctr.x + dir.x * W * CGFloat(a), y: ctr.y + dir.y * W * CGFloat(a))
+                let im = alpha(place(fr, center: p, scale: CGFloat(max(0.05, min(1.1, a)))), out(0))
+                if m % 2 == 0 { behind = im.composited(over: behind) } else { front = im.composited(over: front) }
+            }
+            let count = min(b.extra.count + b.models.count, Int(u / 0.05))
             let counter = text("+ ELEMENTOS ×\(count * 3)", Self.font(["Menlo-Bold", "Courier-Bold"], W * 0.03), .white, kern: W * 0.003)
             var o = behind
             if let person { o = person.composited(over: o) }
             o = front.composited(over: o)
             o = alpha(place(counter, center: CGPoint(x: W * 0.06 + counter.size.width / 2, y: H * 0.86)), e).composited(over: o)
             return o.cropped(to: frame)
+
+        case "st_painel":
+            // painel de editor falso: propriedades, caixa de seleção com alças e o cursor clicando
+            let target = CGRect(x: W * 0.52, y: H * 0.56, width: W * 0.32, height: W * 0.32)
+            let k = Self.ease((u - 0.6) / 0.7)
+            let lay = canvas { g in
+                let mono = Self.font(["Menlo-Bold", "Courier-Bold"], W * 0.024)
+                // painel
+                let pr = CGRect(x: W * 0.6, y: H * 0.12, width: W * 0.36, height: W * 0.62)
+                UIColor(white: 0.07, alpha: 0.88).setFill(); UIBezierPath(roundedRect: pr, cornerRadius: W * 0.02).fill()
+                var y = pr.minY + W * 0.025
+                for (i, row) in ["PROPRIEDADES", "Tipo: Vídeo", "Camadas  \(min(41, 30 + Int(u * 4)))", "Texto", "Forma", "Ícone", "Foto", "Objeto 3D", "Interface", "Vídeo", "Áudio"].enumerated() {
+                    let sel = row == "Vídeo"
+                    if sel { col.setFill(); UIBezierPath(roundedRect: CGRect(x: pr.minX + W * 0.015, y: y - W * 0.005, width: pr.width - W * 0.03, height: W * 0.042), cornerRadius: W * 0.008).fill() }
+                    if i >= 3 { (sel ? UIColor.white : col).setFill(); UIBezierPath(ovalIn: CGRect(x: pr.minX + W * 0.03, y: y + W * 0.01, width: W * 0.014, height: W * 0.014)).fill() }
+                    NSAttributedString(string: row, attributes: [.font: mono, .foregroundColor: i == 0 ? UIColor.white.withAlphaComponent(0.6) : .white]).draw(at: CGPoint(x: pr.minX + (i >= 3 ? W * 0.055 : W * 0.03), y: y))
+                    y += W * 0.05
+                }
+                // caixa de seleção
+                if k > 0 {
+                    col.setStroke()
+                    let box = UIBezierPath(rect: target); box.lineWidth = 2; box.stroke()
+                    UIColor.white.setFill()
+                    for (x, yy) in [(target.minX, target.minY), (target.maxX, target.minY), (target.minX, target.maxY), (target.maxX, target.maxY), (target.midX, target.minY), (target.midX, target.maxY), (target.minX, target.midY), (target.maxX, target.midY)] {
+                        let h = W * 0.016
+                        let hr = UIBezierPath(rect: CGRect(x: x - h / 2, y: yy - h / 2, width: h, height: h)); hr.fill(); col.setStroke(); hr.lineWidth = 2; hr.stroke()
+                    }
+                    let chip = NSAttributedString(string: " Elemento 07 ", attributes: [.font: mono, .foregroundColor: UIColor.white])
+                    col.setFill(); UIBezierPath(roundedRect: CGRect(x: target.minX, y: target.minY - W * 0.05, width: chip.size().width, height: chip.size().height + 4), cornerRadius: 4).fill()
+                    chip.draw(at: CGPoint(x: target.minX, y: target.minY - W * 0.048))
+                    let xy = NSAttributedString(string: " X \(Int(target.midX + CGFloat(sin(u * 3)) * 8)) Y \(Int(target.midY * 2)) ", attributes: [.font: mono, .foregroundColor: UIColor.white])
+                    UIColor(white: 0.1, alpha: 0.85).setFill(); UIBezierPath(roundedRect: CGRect(x: target.midX - xy.size().width / 2, y: target.maxY + W * 0.02, width: xy.size().width, height: xy.size().height + 4), cornerRadius: 4).fill()
+                    xy.draw(at: CGPoint(x: target.midX - xy.size().width / 2, y: target.maxY + W * 0.022))
+                }
+                // cursor indo até a caixa e clicando
+                let c0 = CGPoint(x: W * 0.2, y: H * 0.85), c1 = CGPoint(x: target.maxX - W * 0.05, y: target.maxY - W * 0.05)
+                let cp = CGPoint(x: c0.x + (c1.x - c0.x) * CGFloat(k), y: c0.y + (c1.y - c0.y) * CGFloat(k))
+                let click = u > 1.4 && u < 1.6
+                if let cur = UIImage(systemName: "cursorarrow", withConfiguration: UIImage.SymbolConfiguration(pointSize: W * (click ? 0.05 : 0.06), weight: .bold))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                    g.setShadow(offset: CGSize(width: 1, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.6).cgColor)
+                    cur.draw(at: cp)
+                }
+            }
+            return alpha(lay, e).composited(over: img).cropped(to: frame)
 
         default:
             _ = col

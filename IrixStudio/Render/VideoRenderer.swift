@@ -424,11 +424,13 @@ final class FrameRenderer {
         case "anel":
             // anel de luz que se abre do centro na cor escolhida
             let k = 1 - p
-            let r = max(W, H) * 0.08 + max(W, H) * 0.7 * k
+            // nasce em volta do rosto
+            let fc = CIVector(x: W / 2, y: H * (1 - CGFloat(tl.faceY)))
+            let r = W * 0.22 + max(W, H) * 0.6 * k
             let cc = CIColor(color: tcol)
-            let ring = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: W / 2, y: H * 0.6), "inputRadius0": r * 0.86, "inputRadius1": r,
+            let ring = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": fc, "inputRadius0": r * 0.86, "inputRadius1": r,
                                                                        "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0), "inputColor1": CIColor(red: cc.red, green: cc.green, blue: cc.blue, alpha: p)])!.outputImage!
-            let outer = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: W / 2, y: H * 0.6), "inputRadius0": r, "inputRadius1": r * 1.12,
+            let outer = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": fc, "inputRadius0": r, "inputRadius1": r * 1.12,
                                                                         "inputColor0": CIColor(red: cc.red, green: cc.green, blue: cc.blue, alpha: p), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0)])!.outputImage!
             let glow = ring.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: outer]).cropped(to: frame)
             let lit = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6 * p])

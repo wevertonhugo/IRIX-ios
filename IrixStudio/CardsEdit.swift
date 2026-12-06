@@ -145,7 +145,7 @@ struct CardsEditSheet: View {
                     Text("Efeito especial: \(PackFxRenderer.name(cards[k].kind))").font(.subheadline)
                 } else if StyleFxRenderer.isStyle(cards[k].kind) {
                     Text("Estilo: \(StyleFxRenderer.info(cards[k].kind)?.name ?? cards[k].kind)").font(.subheadline)
-                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo"].contains(cards[k].kind) {
+                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel"].contains(cards[k].kind) {
                         TextField("Texto", text: $cards[k].title, axis: .vertical)
                     }
                     if cards[k].kind == "st_titulo" {
@@ -154,6 +154,7 @@ struct CardsEditSheet: View {
                         TextField("Número do selo (opcional)", text: $cards[k].tag)
                     }
                     if cards[k].kind == "st_faixa" { TextField("Texto pequeno", text: $cards[k].sub) }
+                    if cards[k].kind == "st_atras" { TextField("Palavra para riscar (opcional)", text: $cards[k].highlight) }
                     if cards[k].kind == "st_dedo" { TextField("Emoji (ex.: 🤖) ou deixe vazio para o ícone", text: $cards[k].title) }
                     if ["st_nuvem", "st_ondas"].contains(cards[k].kind) {
                         TextField("Palavras (separe por vírgula)", text: Binding(get: { cards[k].items.joined(separator: ", ") },
