@@ -162,6 +162,7 @@ struct EditParams: Codable {
     var captionEmojis = false               // emoji que combina com a fala, em cima da legenda
     var captionKeywords = false             // palavras importantes em outra cor
     var captionKeyColor = ""                // cor das palavras importantes (#RRGGBB; vazio = automática)
+    var captionBoxColor = ""                // fundo dos modelos de legenda (#RRGGBB; vazio = cor do modelo)
     var wind = "auto"                       // redução de vento: auto | on | off
     var bgMode = ""                         // fundo atrás de você: "" (original) | blur | color | image
     var bgColor = "#1F6BFF"                 // cor do fundo (bgMode = color)
@@ -324,6 +325,7 @@ struct CaptionPos: Codable {
     var color = ""
     var textCase = "auto"
     var keyColor = ""
+    var boxColor = ""                       // fundo dos modelos de legenda (#hex; vazio = cor do modelo)
 }
 
 struct ManualSfx: Codable, Equatable { var srcT: Double; var kind: String }
@@ -477,5 +479,6 @@ extension CaptionPos {
         color = try c.decodeIfPresent(String.self, forKey: .color) ?? ""
         textCase = try c.decodeIfPresent(String.self, forKey: .textCase) ?? "auto"
         keyColor = try c.decodeIfPresent(String.self, forKey: .keyColor) ?? ""
+        boxColor = try c.decodeIfPresent(String.self, forKey: .boxColor) ?? ""
     }
 }

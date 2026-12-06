@@ -749,6 +749,12 @@ struct EditorOptions: View {
                         ColorPicker("Cor das letras", selection: hexBinding(p.captionColor, fallback: .white), supportsOpacity: false)
                         if !studio.params.captionColor.isEmpty { Button("Padrão") { studio.params.captionColor = "" }.font(.caption) }
                     }
+                    if CaptionRenderer.templates[studio.params.captionStyle] != nil {
+                        HStack {
+                            ColorPicker("Cor do fundo da legenda", selection: hexBinding(p.captionBoxColor, fallback: .black), supportsOpacity: false)
+                            if !studio.params.captionBoxColor.isEmpty { Button("Do modelo") { studio.params.captionBoxColor = "" }.font(.caption) }
+                        }
+                    }
                     Picker("Formato das letras", selection: p.captionCase) { Text("Do estilo").tag("auto"); Text("MAIÚSCULAS").tag("upper"); Text("Normal").tag("normal"); Text("minúsculas").tag("lower") }
                     slider("Tamanho", p.captionScale, 0.6...1.6, fmt: "%.0f%%", mult: 100)
                     slider("Posição (− sobe, + desce)", p.captionOffset, -0.25...0.25, fmt: "%+.2f")

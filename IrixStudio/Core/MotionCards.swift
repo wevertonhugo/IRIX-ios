@@ -339,11 +339,13 @@ final class CardRenderer {
     struct Built { var card: MotionCard; var panel: CIImage; var layers: [Layer]; var origin: CGPoint }
     private var built: [Built] = []
     let W: CGFloat, H: CGFloat
-    let accent: UIColor
+    let baseAccent: UIColor
+    private(set) var accent: UIColor
 
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
-        accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
+        baseAccent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
+        accent = baseAccent
         for c in tl.cards ?? [] where !StyleFxRenderer.isStyle(c.kind) && !PackFxRenderer.isPack(c.kind) && !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
@@ -438,6 +440,7 @@ final class CardRenderer {
         let pw = (W * 0.92).rounded(), ph = (H * CGFloat(MotionCards.band)).rounded()
         let pad = pw * 0.06
         let origin = CGPoint(x: (W - pw) / 2, y: H - H * CGFloat(MotionCards.topMargin) - ph)
+        accent = c.color.flatMap { CaptionRenderer.color(hex: $0) } ?? baseAccent   // cada cartão pode ter a sua cor
         let acc = accent
         // fundo do cartão: escuro com brilho na cor de destaque
         guard let panel = layer(CGRect(x: 0, y: 0, width: pw, height: ph), ph: ph, { g, s in

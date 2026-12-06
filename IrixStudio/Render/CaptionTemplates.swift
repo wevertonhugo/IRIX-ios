@@ -39,7 +39,9 @@ extension CaptionRenderer {
     }
 
     /// desenha a legenda no modelo: cada parte é (palavra, cor); `hi` é a palavra falada agora
-    static func templateImage(_ style: String, parts: [(String, UIColor)], hi: Int?, font: UIFont, maxWidth: CGFloat) -> UIImage? {
+    static func templateImage(_ style: String, parts: [(String, UIColor)], hi: Int?, font: UIFont, maxWidth: CGFloat, box: UIColor? = nil) -> UIImage? {
+        /// a cor de fundo escolhida entra no lugar da cor do modelo, mantendo a transparência dele
+        func fillc(_ def: UIColor) -> UIColor { box.map { $0.withAlphaComponent(def.cgColor.alpha) } ?? def }
         guard let tp = templates[style], !parts.isEmpty else { return nil }
         if style == "bilhete" {
             // cada letra num pedaço de papel; a cor do destaque entra na paleta dos papéis
@@ -121,19 +123,19 @@ extension CaptionRenderer {
             case "cinema":
                 g.saveGState()
                 g.setShadow(offset: .zero, blur: s * 1.1, color: UIColor.black.withAlphaComponent(0.75).cgColor)
-                UIColor.black.withAlphaComponent(0.32).setFill()
+                fillc(UIColor.black.withAlphaComponent(0.32)).setFill()
                 UIBezierPath(roundedRect: bg.insetBy(dx: s * 0.2, dy: s * 0.15), cornerRadius: bg.height / 2).fill()
                 g.restoreGState()
             case "vidro":
                 let p = UIBezierPath(roundedRect: bg, cornerRadius: s * 0.45)
-                hx("1C2230").withAlphaComponent(0.76).setFill(); p.fill()
+                fillc(hx("1C2230").withAlphaComponent(0.76)).setFill(); p.fill()
                 g.saveGState(); p.addClip()
                 grad([UIColor.white.withAlphaComponent(0.16), UIColor.white.withAlphaComponent(0)], CGPoint(x: 0, y: bg.minY), CGPoint(x: 0, y: bg.midY))
                 g.restoreGState()
                 UIColor.white.withAlphaComponent(0.55).setStroke(); p.lineWidth = max(1.5, s * 0.04); p.stroke()
             case "neon":
                 let p = UIBezierPath(roundedRect: bg, cornerRadius: bg.height / 2)
-                hx("0C0E18").withAlphaComponent(0.92).setFill(); p.fill()
+                fillc(hx("0C0E18").withAlphaComponent(0.92)).setFill(); p.fill()
                 g.saveGState()
                 g.setShadow(offset: .zero, blur: s * 0.5, color: hx("FF2AB4").withAlphaComponent(0.7).cgColor)
                 g.addPath(p.cgPath); g.setLineWidth(s * 0.12); g.replacePathWithStrokedPath(); g.clip()
@@ -143,7 +145,7 @@ extension CaptionRenderer {
                 let d = s * 0.32
                 UIBezierPath(ovalIn: CGRect(x: bg.minX + padX * 0.75, y: bg.midY - d / 2, width: d, height: d)).fill()
             case "jornal":
-                hx("0E1626").withAlphaComponent(0.94).setFill(); UIBezierPath(rect: bg).fill()
+                fillc(hx("0E1626").withAlphaComponent(0.94)).setFill(); UIBezierPath(rect: bg).fill()
                 hx("D61826").setFill(); UIBezierPath(rect: CGRect(x: bg.minX, y: bg.minY, width: leftExtra, height: bg.height)).fill()
                 UIColor.white.withAlphaComponent(0.85).setFill(); UIBezierPath(rect: CGRect(x: bg.minX + leftExtra, y: bg.maxY - s * 0.06, width: bg.width - leftExtra, height: s * 0.06)).fill()
                 let tf = UIFont.systemFont(ofSize: s * 0.36, weight: .black)
@@ -156,15 +158,15 @@ extension CaptionRenderer {
                 tag.draw(at: CGPoint(x: bg.minX + s * 0.3, y: bg.minY - topExtra + (topExtra - tf.lineHeight) / 2))
             case "pill":
                 g.saveGState(); g.setShadow(offset: CGSize(width: 0, height: s * 0.08), blur: s * 0.3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
-                UIColor.white.setFill(); UIBezierPath(roundedRect: bg, cornerRadius: s * 0.32).fill(); g.restoreGState()
+                fillc(UIColor.white).setFill(); UIBezierPath(roundedRect: bg, cornerRadius: s * 0.32).fill(); g.restoreGState()
             case "marcatexto":
                 let k = s * 0.35
                 let p = UIBezierPath()
                 p.move(to: CGPoint(x: bg.minX + k, y: bg.minY)); p.addLine(to: CGPoint(x: bg.maxX, y: bg.minY + s * 0.05))
                 p.addLine(to: CGPoint(x: bg.maxX - k, y: bg.maxY)); p.addLine(to: CGPoint(x: bg.minX, y: bg.maxY - s * 0.05)); p.close()
-                hx("FFE824").withAlphaComponent(0.95).setFill(); p.fill()
+                fillc(hx("FFE824").withAlphaComponent(0.95)).setFill(); p.fill()
             case "vhs":
-                UIColor.black.withAlphaComponent(0.72).setFill(); UIBezierPath(rect: bg).fill()
+                fillc(UIColor.black.withAlphaComponent(0.72)).setFill(); UIBezierPath(rect: bg).fill()
                 UIColor.white.withAlphaComponent(0.06).setFill()
                 var y = bg.minY; while y < bg.maxY { UIBezierPath(rect: CGRect(x: bg.minX, y: y, width: bg.width, height: max(1, s * 0.04))).fill(); y += s * 0.12 }
                 let c = s * 0.4, lw = max(2, s * 0.07)
@@ -174,24 +176,24 @@ extension CaptionRenderer {
                     p.move(to: CGPoint(x: cx + c * dx, y: cy)); p.addLine(to: CGPoint(x: cx, y: cy)); p.addLine(to: CGPoint(x: cx, y: cy + c * dy)); p.stroke()
                 }
             case "documentario":
-                hx("121316").withAlphaComponent(0.9).setFill(); UIBezierPath(rect: bg).fill()
+                fillc(hx("121316").withAlphaComponent(0.9)).setFill(); UIBezierPath(rect: bg).fill()
                 hx("DAB260").setFill(); UIBezierPath(rect: CGRect(x: bg.minX, y: bg.minY, width: leftExtra, height: bg.height)).fill()
             case "hq":
                 let off = s * 0.18
                 hx("FFD600").setFill(); UIBezierPath(roundedRect: bg.offsetBy(dx: off, dy: off), cornerRadius: s * 0.12).fill()
                 let p = UIBezierPath(roundedRect: bg, cornerRadius: s * 0.12)
-                UIColor.white.setFill(); p.fill()
+                fillc(UIColor.white).setFill(); p.fill()
                 UIColor.black.setStroke(); p.lineWidth = max(2, s * 0.09); p.stroke()
                 hx("FF3B5C").setFill(); let d = s * 0.22
                 UIBezierPath(ovalIn: CGRect(x: bg.minX + s * 0.15, y: bg.minY + s * 0.15, width: d, height: d)).fill()
             case "fita":
-                hx("0A0A0C").withAlphaComponent(0.84).setFill(); UIBezierPath(roundedRect: bg, cornerRadius: s * 0.12).fill()
+                fillc(hx("0A0A0C").withAlphaComponent(0.84)).setFill(); UIBezierPath(roundedRect: bg, cornerRadius: s * 0.12).fill()
             case "gradiente":
                 let p = UIBezierPath(roundedRect: bg, cornerRadius: bg.height / 2)
                 g.saveGState(); g.setShadow(offset: .zero, blur: s * 0.9, color: hx("EC4899").withAlphaComponent(0.7).cgColor)
                 hx("EC4899").setFill(); p.fill(); g.restoreGState()
                 g.saveGState(); p.addClip()
-                grad([hx("6D28D9"), hx("EC4899"), hx("F97316")], CGPoint(x: bg.minX, y: 0), CGPoint(x: bg.maxX, y: 0))
+                grad(box.map { [$0, $0.withAlphaComponent(0.8)] } ?? [hx("6D28D9"), hx("EC4899"), hx("F97316")], CGPoint(x: bg.minX, y: 0), CGPoint(x: bg.maxX, y: 0))
                 g.restoreGState()
             default: break
             }
@@ -239,14 +241,14 @@ extension CaptionRenderer {
         guard let img = cachedImage(key, {
             if style == "bilhete" {
                 let col = accent
-                return Self.templateImage(style, parts: words.map { ($0, $0 == words.first ? col : tp.text) }, hi: nil, font: font, maxWidth: maxWidth).flatMap { $0.cgImage }.map { CIImage(cgImage: $0) }
+                return Self.templateImage(style, parts: words.map { ($0, $0 == words.first ? col : tp.text) }, hi: nil, font: font, maxWidth: maxWidth, box: boxColor).flatMap { $0.cgImage }.map { CIImage(cgImage: $0) }
             }
             let parts: [(String, UIColor)] = words.enumerated().map { j, w in
                 if j == k && style != "hormozi" { return (w, accent) }
                 if j < ev.words.count && ev.words[j].key { return (w, keyCol) }
                 return (w, prim)
             }
-            return Self.templateImage(style, parts: parts, hi: k >= 0 ? k : nil, font: font, maxWidth: maxWidth).flatMap { $0.cgImage }.map { CIImage(cgImage: $0) }
+            return Self.templateImage(style, parts: parts, hi: k >= 0 ? k : nil, font: font, maxWidth: maxWidth, box: boxColor).flatMap { $0.cgImage }.map { CIImage(cgImage: $0) }
         }) else { return nil }
         let since = t - ev.outStart
         let pop: CGFloat = since < 0.1 ? CGFloat(0.9 + 0.1 * since / 0.1) : 1

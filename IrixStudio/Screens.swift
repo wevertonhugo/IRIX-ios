@@ -107,6 +107,13 @@ struct EffectsGallerySheet: View {
                                                                      set: { colors[selected] = $0.hexString; refreshStyle(selected) }), supportsOpacity: false)
                         .padding(.horizontal)
                 }
+                if section == "camadas" {
+                    HStack {
+                        ColorPicker("Cor da camada", selection: Binding(get: { Color(hexString: colors[selected] ?? "#FFFFFF") ?? .white },
+                                                                          set: { colors[selected] = $0.hexString; refreshPack(selected) }), supportsOpacity: false)
+                        if colors[selected] != nil { Button("Original") { colors[selected] = nil; refreshPack(selected) }.font(.caption) }
+                    }.padding(.horizontal)
+                }
                 if section == "filtros" || section == "camadas" {
                     Picker("Duração", selection: $duration) { Text("2 s").tag(2.0); Text("4 s").tag(4.0); Text("8 s").tag(8.0); Text("Vídeo todo").tag(0.0) }
                         .pickerStyle(.segmented).padding(.horizontal)
@@ -237,6 +244,11 @@ struct EffectsGallerySheet: View {
             }
         }.padding(.horizontal).padding(.top, 8)
     }
+    private func refreshPack(_ k: String) {
+        guard let base = smallBase else { return }
+        let out = PackFxRenderer.render(k, base, t: 0.4, amount: 0.75, tint: colors[k].flatMap { CaptionRenderer.color(hex: $0) })
+        if let cg = CIContext().createCGImage(out, from: base.extent) { packPreviews[k] = UIImage(cgImage: cg) }
+    }
     private func refreshStyle(_ k: String) {
         guard StyleFxRenderer.isStyle(k), let base = smallBase else { return }
         let out = StyleFxRenderer.preview(k, base, color: colors[k])
@@ -314,7 +326,9 @@ struct EffectsGallerySheet: View {
             return
         }
         if PackFxRenderer.isPack(k) {
-            studio.addCardHere(MotionCard(kind: k, start: 0, end: max(2, duration), push: 0), whole: duration == 0)
+            var pc = MotionCard(kind: k, start: 0, end: max(2, duration), push: 0)
+            if k.hasPrefix("ov_") { pc.color = colors[k] }
+            studio.addCardHere(pc, whole: duration == 0)
             msg = "\(PackFxRenderer.name(k)) colocado. Veja na prévia; para gravar no vídeo final, toque em Salvar vídeo."
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dismiss() }
             return

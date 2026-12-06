@@ -79,6 +79,16 @@ final class ScreensTests: XCTestCase {
         }
         let cap = CaptionGallerySheet.preview("bilhete", "amarelo")
         imgs.append(cap)
+        // camada tingida e cartão com cor própria
+        if let cg = ctx.createCGImage(PackFxRenderer.render("ov_10_confetti", src, t: 0.4, amount: 0.8, tint: UIColor(red: 0.2, green: 0.8, blue: 1, alpha: 1)), from: src.extent) { imgs.append(UIImage(cgImage: cg)) }
+        var tl = Timeline(sourceWidth: Int(W), sourceHeight: Int(H), width: Int(W), height: Int(H), fps: 30, clips: [])
+        var card = MotionCard(kind: "titulo", start: 0, end: 5, title: "Cor própria", highlight: "própria"); card.color = "#2EC4B6"
+        tl.cards = [card]; tl.cardColor = "#FF7A1A"
+        if let ov = CardRenderer(tl).overlay(at: 2), let cg = ctx.createCGImage(ov.composited(over: src), from: src.extent) { imgs.append(UIImage(cgImage: cg)) }
+        // legenda Pill com fundo escolhido
+        if let pill = CaptionRenderer.templateImage("pill", parts: [("Fundo", .white), ("escolhido", .yellow)], hi: 1, font: .systemFont(ofSize: 40, weight: .black), maxWidth: 500, box: UIColor(red: 0.1, green: 0.2, blue: 0.6, alpha: 1)) {
+            imgs.append(UIGraphicsImageRenderer(size: CGSize(width: 540, height: 960)).image { c in UIColor.gray.setFill(); c.fill(CGRect(x: 0, y: 0, width: 540, height: 960)); pill.draw(at: CGPoint(x: 20, y: 440)) })
+        }
         // objetos 3D
         let objs = ["esfera", "rosquinha", "cubo", "robo"].compactMap { Fx3D.frames($0, color: .orange, size: 200, frames: 4).first }
         XCTAssertEqual(objs.count, 4)

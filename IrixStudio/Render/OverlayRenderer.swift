@@ -20,7 +20,8 @@ final class OverlayRenderer {
     }
     private var built: [Built] = []
     let W: CGFloat, H: CGFloat
-    let accent: UIColor
+    let baseAccent: UIColor
+    private(set) var accent: UIColor
     private let frame: CGRect
     private let clear: CIImage
     static let yellow = UIColor(red: 1, green: 0.86, blue: 0.1, alpha: 1)
@@ -29,7 +30,8 @@ final class OverlayRenderer {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         frame = CGRect(x: 0, y: 0, width: W, height: H)
         clear = CIImage(color: .clear).cropped(to: frame)
-        accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
+        baseAccent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
+        accent = baseAccent
         for c in tl.cards ?? [] where Self.kinds.contains(c.kind) { built.append(build(c)) }
     }
     var isEmpty: Bool { built.isEmpty }
@@ -94,6 +96,7 @@ final class OverlayRenderer {
     // MARK: montagem
 
     private func build(_ c: MotionCard) -> Built {
+        accent = c.color.flatMap { CaptionRenderer.color(hex: $0) } ?? baseAccent
         var b = Built(card: c)
         let y = Self.yellow
         switch c.kind {

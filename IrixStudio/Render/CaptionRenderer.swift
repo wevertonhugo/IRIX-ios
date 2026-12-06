@@ -66,6 +66,7 @@ final class CaptionRenderer {
     let size: CGFloat
     let marginV: CGFloat
     let keyCol: UIColor
+    let boxColor: UIColor?
     let alignTop: Bool
     let hookTopUntil: Double
     let maxWidth: CGFloat
@@ -85,6 +86,7 @@ final class CaptionRenderer {
         var acc = def.accent
         if let h = Self.highlights[cp.highlight], ["moderna", "impacto", "karaoke", "classica", "caixa"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
         accent = acc
+        boxColor = Self.color(hex: cp.boxColor)
         keyCol = Self.color(hex: cp.keyColor) ?? Self.templates[style]?.key ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
         prim = Self.color(hex: cp.color) ?? def.prim
         fontName = cp.font.isEmpty ? def.font : cp.font

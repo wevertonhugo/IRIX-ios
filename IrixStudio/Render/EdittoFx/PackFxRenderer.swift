@@ -39,17 +39,19 @@ final class PackFxRenderer {
         for c in cards where t >= c.start && t < c.end {
             let fade = min(1, (t - c.start) / 0.3, (c.end - t) / 0.3)
             let amount = 0.7
-            out = Self.render(c.kind, out, t: t - c.start, amount: amount, mix: fade)
+            out = Self.render(c.kind, out, t: t - c.start, amount: amount, mix: fade, tint: c.color.flatMap { CaptionRenderer.color(hex: $0) })
         }
         return out
     }
 
     /// aplica um efeito do pacote a um quadro (também usado nas prévias)
-    static func render(_ kind: String, _ src: CIImage, t: Double, amount: Double, mix: Double = 1) -> CIImage {
+    static func render(_ kind: String, _ src: CIImage, t: Double, amount: Double, mix: Double = 1, tint: UIColor? = nil) -> CIImage {
         let ext = src.extent
         var fx: CIImage
         if kind.hasPrefix("ov_") {
-            guard let ov = overlayImage(kind) else { return src }
+            guard var ov = overlayImage(kind) else { return src }
+            // camada tingida na cor escolhida (mantém luz e sombra da original)
+            if let tint { ov = ov.applyingFilter("CIColorMonochrome", parameters: [kCIInputColorKey: CIColor(color: tint), kCIInputIntensityKey: 1]).applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: 0.08]) }
             let base = ext.origin == .zero ? src : src.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
             fx = EdittoOverlayComposer.overlay(ov, on: base, opacity: CGFloat(0.35 + 0.65 * amount))
             if ext.origin != .zero { fx = fx.transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY)) }

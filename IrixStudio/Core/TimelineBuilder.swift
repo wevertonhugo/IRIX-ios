@@ -467,6 +467,7 @@ enum TimelineBuilder {
             pos.offset = params.captionOffset; pos.scale = params.captionScale; pos.highlight = params.captionHighlight
             pos.font = params.captionFont; pos.color = params.captionColor; pos.textCase = params.captionCase
             pos.keyColor = params.captionKeyColor
+            pos.boxColor = params.captionBoxColor
             tl.captionPos = pos
         }
         return tl

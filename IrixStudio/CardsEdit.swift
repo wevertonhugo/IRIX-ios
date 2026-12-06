@@ -166,8 +166,8 @@ struct CardsEditSheet: View {
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
                 }
             }
-            if StyleFxRenderer.isStyle(cards[k].kind) ? StyleFxRenderer.info(cards[k].kind)?.color != nil : FxRenderer.kinds.contains(cards[k].kind) {
-                ColorPicker("Cor deste efeito", selection: Binding(
+            if !(cards[k].kind.hasPrefix("fx_") || cards[k].kind.hasPrefix("fx2_") || cards[k].kind == "st_dolly") {
+                ColorPicker(cards[k].kind.hasPrefix("ov_") ? "Cor desta camada" : StyleFxRenderer.isStyle(cards[k].kind) || FxRenderer.kinds.contains(cards[k].kind) ? "Cor deste efeito" : "Cor deste cartão", selection: Binding(
                     get: { Color(uiColor: CaptionRenderer.color(hex: cards[k].color ?? StyleFxRenderer.info(cards[k].kind)?.color ?? color) ?? .orange) },
                     set: { cards[k].color = Self.hex($0) }), supportsOpacity: false)
             }
