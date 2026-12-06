@@ -98,39 +98,14 @@ struct EffectsGallerySheet: View {
                 Picker("", selection: $section) {
                     Text("Destaques").tag("destaques"); Text("Filtros").tag("filtros"); Text("Camadas").tag("camadas"); Text("Sons").tag("sons")
                 }.pickerStyle(.segmented).padding(.horizontal)
-                .onChange(of: section) { _, v in
-                    selected = v == "filtros" ? PackFxRenderer.filters[0].id : v == "camadas" ? PackFxRenderer.overlays[0].id : v == "sons" ? PackFxRenderer.sounds[0].id : "holofote"
-                }
+                .onChange(of: section) { _, v in selected = pick(for: v) }
                 if section == "filtros" || section == "camadas" {
                     Picker("Duração", selection: $duration) { Text("2 s").tag(2.0); Text("4 s").tag(4.0); Text("8 s").tag(8.0); Text("Vídeo todo").tag(0.0) }
                         .pickerStyle(.segmented).padding(.horizontal)
                 }
                 ScrollView {
-                    if section == "sons" { soundsList } else if section != "destaques" { packGrid } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
-                        ForEach(Self.items, id: \.0) { k, name in
-                            Button { selected = k } label: {
-                                VStack(spacing: 8) {
-                                    tileImage(k)
-                                        .frame(height: 104).frame(maxWidth: .infinity).clipped()
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected == k ? IX.gold : .clear, lineWidth: 2.5))
-                                        .overlay(alignment: .topTrailing) { if selected == k { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold).padding(5) } }
-                                    Text(name).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
-                                }
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.horizontal).padding(.top, 8)
-                    HStack(spacing: 14) {
-                        Image(systemName: "diamond.fill").font(.title).foregroundStyle(LinearGradient(colors: [IX.blue, IX.violet], startPoint: .top, endPoint: .bottom))
-                        Text("Deixe seus vídeos ainda mais profissionais!").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-                        Spacer()
-                    }
-                    .padding(18).background(IX.card, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(IX.stroke)).padding(.horizontal).padding(.top, 14)
-                    }
-                    Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? (section == "sons" ? "Pause no ponto desejado, escolha o som (toque para ouvir) e toque em Aplicar." : section == "destaques" ? "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." : "Pause no ponto desejado, escolha o efeito e a duração e toque em Aplicar. Ele aparece na prévia na hora.") : msg)
-                        .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
+                    sectionContent
+                    hintText
                 }
                 Button { apply(selected) } label: { IXGold(title: working ? "Aplicando…" : "Aplicar") }.buttonStyle(.plain).disabled(working).padding(.horizontal).padding(.bottom, 8)
             }
@@ -139,6 +114,50 @@ struct EffectsGallerySheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(.white) } } }
             .task { await loadPreviews(); await loadPackPreviews() }
         }
+    }
+    @ViewBuilder private var sectionContent: some View {
+        if section == "sons" { soundsList }
+        else if section != "destaques" { packGrid }
+        else {
+            highlightsGrid
+            HStack(spacing: 14) {
+                Image(systemName: "diamond.fill").font(.title).foregroundStyle(LinearGradient(colors: [IX.blue, IX.violet], startPoint: .top, endPoint: .bottom))
+                Text("Deixe seus vídeos ainda mais profissionais!").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+            }
+            .padding(18).background(IX.card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(IX.stroke)).padding(.horizontal).padding(.top, 14)
+        }
+    }
+    private var hint: String {
+        if working { return "A IA está lendo o que você fala nesse ponto…" }
+        if !msg.isEmpty { return msg }
+        if section == "sons" { return "Pause no ponto desejado, escolha o som (toque para ouvir) e toque em Aplicar." }
+        if section == "destaques" { return "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." }
+        return "Pause no ponto desejado, escolha o efeito e a duração e toque em Aplicar. Ele aparece na prévia na hora."
+    }
+    private var hintText: some View {
+        Text(hint).font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var highlightsGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
+            ForEach(Self.items, id: \.0) { k, name in
+                Button { selected = k } label: { highlightTile(k, name) }.buttonStyle(.plain)
+            }
+        }.padding(.horizontal).padding(.top, 8)
+    }
+    private func highlightTile(_ k: String, _ name: String) -> some View {
+        VStack(spacing: 8) {
+            tileImage(k)
+                .frame(height: 104).frame(maxWidth: .infinity).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected == k ? IX.gold : .clear, lineWidth: 2.5))
+                .overlay(alignment: .topTrailing) { if selected == k { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold).padding(5) } }
+            Text(name).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+        }
+    }
+    private func pick(for v: String) -> String {
+        v == "filtros" ? PackFxRenderer.filters[0].id : v == "camadas" ? PackFxRenderer.overlays[0].id : v == "sons" ? PackFxRenderer.sounds[0].id : "holofote"
     }
     @ViewBuilder private func tileImage(_ k: String) -> some View {
         switch k {
