@@ -195,8 +195,8 @@ final class StyleFxRenderer {
             let f0 = Self.font(["AvenirNextCondensed-Heavy", "Futura-CondensedExtraBold"], W * 0.26)
             var imgs = lines.prefix(3).map { text($0, f0, col) }
             let widest = imgs.map(\.size.width).max() ?? 1
-            if widest > W * 1.1 {
-                let f = Self.font(["AvenirNextCondensed-Heavy", "Futura-CondensedExtraBold"], W * 0.26 * W * 1.1 / widest)
+            if widest > W * 0.94 {
+                let f = Self.font(["AvenirNextCondensed-Heavy", "Futura-CondensedExtraBold"], W * 0.26 * W * 0.94 / widest)
                 imgs = lines.prefix(3).map { text($0, f, col) }
             }
             b.lines = imgs
@@ -219,7 +219,8 @@ final class StyleFxRenderer {
         case "st_recorte", "st_colagem":
             let t = c.title.uppercased()
             if !t.isEmpty {
-                let h = min(W * 0.12, W * 0.9 / CGFloat(max(6, min(12, t.count))) * 1.45)
+                let longest = t.split(separator: " ").map(\.count).max() ?? t.count
+                let h = min(W * 0.12, W * 0.86 / (CGFloat(max(5, longest)) * 1.06))
                 b.letters = Self.ransomLetters(t, height: h, accent: col).map { ui in
                     ui.cgImage.map { Img(img: CIImage(cgImage: $0), size: ui.size) } ?? Img(img: clear.cropped(to: CGRect(x: 0, y: 0, width: h * 0.4, height: 1)), size: CGSize(width: h * 0.4, height: 1))
                 }
@@ -267,10 +268,12 @@ final class StyleFxRenderer {
             if words.isEmpty { words = ["IDEIA", "RITMO", "ATENÇÃO"] }
             var rnd: UInt64 = 11
             func next() -> Double { rnd = rnd &* 6364136223846793005 &+ 1442695040888963407; return Double(rnd >> 33) / Double(1 << 31) }
-            for k in 0..<14 {
+            // grade com sorteio leve, para as palavras não se encostarem
+            for k in 0..<12 {
                 let w = words[k % words.count].uppercased()
                 b.extra.append(text(w, mono, k % 3 == 0 ? col : UIColor.white.withAlphaComponent(0.55), kern: W * 0.003))
-                b.scatter.append((CGPoint(x: W * (0.08 + 0.84 * next()), y: H * (0.18 + 0.7 * next())), next()))
+                let gx = Double(k % 3), gy = Double(k / 3)
+                b.scatter.append((CGPoint(x: W * (0.17 + 0.31 * gx + 0.08 * (next() - 0.5)), y: H * (0.3 + 0.15 * gy + 0.05 * (next() - 0.5))), next()))
             }
             if !c.title.isEmpty { b.lines = [text(c.title.uppercased(), Self.font(["Menlo-Bold", "Courier-Bold"], W * 0.032), col, kern: W * 0.006)] }
             b.letters = words.prefix(5).enumerated().map { i, w in text((i == 0 ? "+ " : "  ") + w.uppercased(), Self.font(["Menlo-Bold", "Courier-Bold"], W * 0.032), .white) }
