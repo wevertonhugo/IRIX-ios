@@ -107,6 +107,7 @@ struct TeleprompterView: View {
     @State private var snapshot: [String: Any] = [:]
     @State private var pointer = 0
     @State private var display = 0.0                 // palavra que está sendo lida (contínuo, para rolar suave)
+    @State private var holdUntil = Date.distantPast
     @State private var rate = 2.3                    // palavras por segundo (aprende com a sua fala)
     @State private var lastHit = Date.distantPast
     @State private var topsCache: [CGFloat] = []
@@ -205,9 +206,9 @@ struct TeleprompterView: View {
         let wide = place == "topo" || place == "centro" || place == "baixo"
         let lead = place == "direita" || place == "esquerda" || place == "baixo"
         let w: CGFloat = wide ? size.width - 36 : size.width * 0.5
-        let h: CGFloat = place == "topo" ? size.height * 0.36 : place == "baixo" ? size.height * 0.27 : size.height * 0.5
+        let h: CGFloat = place == "topo" ? size.height * 0.36 : place == "baixo" ? size.height * 0.34 : size.height * 0.5
         let x: CGFloat = place == "direita" ? size.width - w / 2 - 12 : place == "esquerda" ? w / 2 + 12 : size.width / 2
-        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 64 : place == "baixo" ? size.height * 0.6 : h / 2 + 100
+        let y: CGFloat = place == "centro" ? size.height * 0.45 : place == "topo" ? h / 2 + 64 : place == "baixo" ? size.height * 0.57 : h / 2 + 100
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(backdrop))
             styledText
@@ -223,7 +224,7 @@ struct TeleprompterView: View {
         .frame(width: w, height: h)
         .clipped()
         .contentShape(Rectangle())
-        .onTapGesture { if scrollMode != "voz" { scrolling.toggle() } }
+        .onTapGesture { if scrollMode != "voz" { scrolling.toggle() } else { backOneLine() } }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .overlay(alignment: .bottom) {
             HStack(spacing: 10) {
@@ -241,7 +242,10 @@ struct TeleprompterView: View {
             .padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.55), in: Capsule()).offset(y: 24)
         }
         .position(x: x, y: y)
-        .gesture(DragGesture().onChanged { g in offset = max(0, offset - g.translation.height / 10) })
+        .gesture(DragGesture().onChanged { g in
+            offset = max(0, offset - g.translation.height / 10)
+            if scrollMode == "voz" { holdUntil = Date().addingTimeInterval(1.5) }
+        }.onEnded { _ in if scrollMode == "voz" { anchorToOffset() } })
     }
 
     @ViewBuilder private var styledText: some View {
@@ -293,6 +297,25 @@ struct TeleprompterView: View {
         return topsCache
     }
 
+    /// na rolagem pela voz: tocar no texto volta uma linha (e o acompanhamento continua dali)
+    private func backOneLine() {
+        let tops = wordTops()
+        guard !tops.isEmpty else { return }
+        let i = max(0, min(tops.count - 1, Int(display)))
+        let cur = tops[i]
+        guard let prevTop = tops[..<i].last(where: { $0 < cur - 1 }) else { pointer = 0; display = 0; return }
+        let j = tops.firstIndex(where: { abs($0 - prevTop) < 1 }) ?? 0
+        pointer = j; display = Double(j); lastHit = Date(); holdUntil = .distantPast
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    /// depois de arrastar: a palavra que ficou na linha de leitura vira o ponto de partida
+    private func anchorToOffset() {
+        let tops = wordTops()
+        guard let j = tops.firstIndex(where: { $0 >= offset - 2 }) else { return }
+        pointer = j; display = Double(j); lastHit = Date()
+        holdUntil = Date().addingTimeInterval(0.4)
+    }
+
     /// acompanha a fala: alinha as últimas palavras ouvidas com o roteiro (aceita palavra trocada, pulada ou a mais)
     private func follow(_ heard: [String]) {
         heardCount += 1
@@ -313,7 +336,11 @@ struct TeleprompterView: View {
                     else { j -= 1; skips += 1 }                                                    // palavra do roteiro não ouvida
                 }
                 let dist = k - pointer
-                let ok = sc >= 2 || (dist >= -1 && dist <= 6 && last.count >= 4)
+                // palavra solta só avança pouco; pulos maiores exigem mais palavras batendo em sequência
+                let strong = sc >= 2 && (h.suffix(sc).contains { $0.count >= 5 } || sc >= 3)
+                var ok = sc >= 2 || (dist >= -1 && dist <= 3 && last.count >= 5)
+                if dist > 8 && !(strong && sc >= 3) { ok = false }
+                if dist > 20 && sc < 4 { ok = false }
                 guard ok else { continue }
                 // voltar atrás só com bastante certeza (você releu um trecho)
                 if dist < -2 && sc < 3 { continue }
@@ -324,6 +351,7 @@ struct TeleprompterView: View {
         }
         guard let b = best else { return }
         let newP = b.k + 1
+        if newP - pointer > 15 && b.sc < 4 { return }      // pulo grande sem certeza: ignora
         let now = Date()
         if newP > pointer {
             let dt = now.timeIntervalSince(lastHit)
@@ -342,7 +370,8 @@ struct TeleprompterView: View {
         let gap = Date().timeIntervalSince(lastHit)
         if speaking && gap < 3 { display = min(display + rate / 30, Double(pointer) + 3) }
         // o reconhecimento ficou mudo mas você continua falando: segue no seu ritmo (até 12 palavras) enquanto ele volta
-        else if speaking && pointer > 0 && gap < 20 { display = min(display + rate * 0.85 / 30, Double(pointer) + 12) }
+        else if speaking && pointer > 0 && gap < 8 { display = min(display + rate * 0.6 / 30, Double(pointer) + 4) }
+        if holdUntil > Date() { return }                    // você arrastou o texto: ele fica onde você deixou
         let tops = wordTops()
         guard !tops.isEmpty else { return }
         let i = max(0, min(tops.count - 1, Int(display)))
@@ -487,7 +516,7 @@ struct TeleprompterView: View {
                     if m == "manual" { scrolling = true }
                 }
                 if scrollMode != "voz" { HStack { Image(systemName: "tortoise"); Slider(value: $speed, in: 10...160); Image(systemName: "hare") } }
-                Text(scrollMode == "voz" ? "O texto acompanha o que você fala (reconhecimento no próprio iPhone)." : scrollMode == "manual" ? "Rola agora mesmo na velocidade escolhida. Toque no texto para pausar e arraste para ajustar." : "Rola sozinho na velocidade escolhida quando a gravação começa.")
+                Text(scrollMode == "voz" ? "O texto acompanha o que você fala (reconhecimento no próprio iPhone). Se ele adiantar, toque no texto para voltar uma linha ou arraste até onde você está." : scrollMode == "manual" ? "Rola agora mesmo na velocidade escolhida. Toque no texto para pausar e arraste para ajustar." : "Rola sozinho na velocidade escolhida quando a gravação começa.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
