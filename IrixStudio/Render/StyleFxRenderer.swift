@@ -281,7 +281,7 @@ final class StyleFxRenderer {
         case "st_ondas":
             var labels = c.items
             if labels.isEmpty {
-                labels = tl.sfx.filter { $0.t >= c.start - 0.2 && $0.t <= c.end }.map { (SFXPlanner.menu[$0.kind] ?? $0.kind).split(separator: " ").first.map(String.init) ?? $0.kind }
+                labels = tl.sfx.filter { $0.t >= c.start - 0.2 && $0.t <= c.end }.map { $0.kind.replacingOccurrences(of: "_", with: " ") }
             }
             if labels.isEmpty { labels = ["WHOOSH", "IMPACTO", "POP"] }
             b.extra = labels.prefix(4).map { pill("• " + $0.uppercased(), col) }
@@ -376,7 +376,7 @@ final class StyleFxRenderer {
         let u = t - c.start, left = c.end - t
         let e = Self.ease(u / 0.35) * min(1, left / 0.3)
         guard e > 0.002 else { return img }
-        let out: (Double) -> Double = { min(1, left / 0.3) }
+        let out: (Double) -> Double = { _ in min(1, left / 0.3) }
 
         switch c.kind {
         case "st_dolly":
@@ -581,8 +581,7 @@ final class StyleFxRenderer {
                 let lw = W * 0.006
                 var n = 0
                 if let bp, let pts = try? bp.recognizedPoints(.all) {
-                    let J = VNHumanBodyPoseObservation.JointName.self
-                    let pairs: [(J, J)] = [(.neck, .leftShoulder), (.neck, .rightShoulder), (.leftShoulder, .leftElbow), (.leftElbow, .leftWrist), (.rightShoulder, .rightElbow), (.rightElbow, .rightWrist),
+                    let pairs: [(VNHumanBodyPoseObservation.JointName, VNHumanBodyPoseObservation.JointName)] = [(.neck, .leftShoulder), (.neck, .rightShoulder), (.leftShoulder, .leftElbow), (.leftElbow, .leftWrist), (.rightShoulder, .rightElbow), (.rightElbow, .rightWrist),
                                            (.neck, .root), (.root, .leftHip), (.root, .rightHip), (.leftHip, .leftKnee), (.leftKnee, .leftAnkle), (.rightHip, .rightKnee), (.rightKnee, .rightAnkle), (.neck, .nose)]
                     for (a, z) in pairs {
                         guard let p1 = pts[a], let p2 = pts[z], p1.confidence > 0.3, p2.confidence > 0.3 else { continue }
@@ -601,8 +600,7 @@ final class StyleFxRenderer {
                     }
                 }
                 if let hp, let pts = try? hp.recognizedPoints(.all) {
-                    let H2 = VNHumanHandPoseObservation.JointName.self
-                    let chains: [[H2]] = [[.wrist, .thumbCMC, .thumbMP, .thumbIP, .thumbTip], [.wrist, .indexMCP, .indexPIP, .indexDIP, .indexTip],
+                    let chains: [[VNHumanHandPoseObservation.JointName]] = [[.wrist, .thumbCMC, .thumbMP, .thumbIP, .thumbTip], [.wrist, .indexMCP, .indexPIP, .indexDIP, .indexTip],
                                           [.wrist, .middleMCP, .middlePIP, .middleDIP, .middleTip], [.wrist, .ringMCP, .ringPIP, .ringDIP, .ringTip],
                                           [.wrist, .littleMCP, .littlePIP, .littleDIP, .littleTip]]
                     UIColor.white.setStroke()
