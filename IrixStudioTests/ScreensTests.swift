@@ -79,6 +79,13 @@ final class ScreensTests: XCTestCase {
         }
         let cap = CaptionGallerySheet.preview("bilhete", "amarelo")
         imgs.append(cap)
+        // objetos 3D
+        let objs = ["esfera", "rosquinha", "cubo", "robo"].compactMap { Fx3D.frames($0, color: .orange, size: 200, frames: 4).first }
+        XCTAssertEqual(objs.count, 4)
+        imgs.append(UIGraphicsImageRenderer(size: CGSize(width: 540, height: 960)).image { ctx in
+            UIColor.darkGray.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 540, height: 960))
+            for (i, o) in objs.enumerated() { o.draw(in: CGRect(x: CGFloat(i % 2) * 270 + 35, y: CGFloat(i / 2) * 300 + 150, width: 200, height: 200)) }
+        })
         let cols = 5, w: CGFloat = 216, h: CGFloat = 384
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: w * CGFloat(cols), height: h * CGFloat((imgs.count + cols - 1) / cols))).image { _ in
             for (i, im) in imgs.enumerated() { im.draw(in: CGRect(x: CGFloat(i % cols) * w, y: CGFloat(i / cols) * h, width: w, height: h)) }
