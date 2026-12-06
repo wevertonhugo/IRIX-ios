@@ -69,21 +69,16 @@ public final class EdittoEffectsEngine {
             return addGrain(f.outputImage ?? input, time: time, amount: a * 0.12)
         case .chromaticShift:
             let shift = CGFloat(1 + 7 * a)
-            let red = input.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)
-            ]).transformed(by: CGAffineTransform(translationX: shift, y: 0))
-            let blue = input.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 1, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)
-            ]).transformed(by: CGAffineTransform(translationX: -shift, y: 0))
-            return composite([input, red, blue], extent: input.extent)
+            let src = input.clampedToExtent()
+            func channel(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, dx: CGFloat) -> CIImage {
+                src.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+                ]).transformed(by: CGAffineTransform(translationX: dx, y: 0))
+            }
+            let red = channel(1, 0, 0, dx: shift), green = channel(0, 1, 0, dx: 0), blue = channel(0, 0, 1, dx: -shift)
+            return red.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: green])
+                .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: blue]).cropped(to: input.extent)
         case .noirContrast:
             return input.applyingFilter("CIPhotoEffectNoir")
                 .applyingFilter("CIColorControls", parameters: [
@@ -95,10 +90,10 @@ public final class EdittoEffectsEngine {
                 .cropped(to: input.extent)
             return blend(blur, over: input, opacity: 0.12 + 0.28 * a)
         case .sharpenPop:
-            return input.applyingFilter("CIUnsharpMask", parameters: [
+            return input.clampedToExtent().applyingFilter("CIUnsharpMask", parameters: [
                 kCIInputRadiusKey: 1.5 + 2.5 * a,
                 kCIInputIntensityKey: 0.35 + 1.1 * a
-            ])
+            ]).cropped(to: input.extent)
         case .coolTech:
             return input.applyingFilter("CIColorControls", parameters: [
                 kCIInputSaturationKey: 1.05 + 0.2 * a,

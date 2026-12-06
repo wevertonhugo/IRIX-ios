@@ -34,32 +34,31 @@ public final class EdittoEffectsEngineV2 {
         let a = CGFloat(min(1, max(0, amount)))
         switch effect {
         case .edgeGlow:
-            let edges = source.applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 3 + 7*a])
-                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 2])
-            let neon = edges.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.2, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0.7, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0)
-            ])
-            return mix(source, neon, opacity: 0.25 + 0.65*a)
+            let edges = source.clampedToExtent().applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 3 + 7*a])
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.6])
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 0.15*a, y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: 0.75*a, y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: a, y: 0, z: 0, w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+                ])
+            return edges.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: source]).cropped(to: source.extent)
         case .pixelMosaic:
             let scale = 8 + 42*a
-            return source.applyingFilter("CIPixellate", parameters: [
+            return source.clampedToExtent().applyingFilter("CIPixellate", parameters: [
                 kCIInputScaleKey: scale,
                 kCIInputCenterKey: CIVector(x: source.extent.midX, y: source.extent.midY)
             ]).cropped(to: source.extent)
         case .comicPoster:
             let poster = source.applyingFilter("CIColorPosterize", parameters: ["inputLevels": 4 + 8*(1-a)])
-            let edges = source.applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 2.5 + 4*a])
-                .applyingFilter("CIColorInvert")
-            return mix(poster, edges, opacity: 0.12 + 0.3*a)
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.3])
+            let lines = source.clampedToExtent().applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 2.5 + 4*a])
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 2])
+                .applyingFilter("CIColorInvert").cropped(to: source.extent)
+            return lines.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: poster]).cropped(to: source.extent)
         case .thermalMap:
-            let gray = source.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
-            let heat = gray.applyingFilter("CITemperatureAndTint", parameters: [
-                "inputNeutral": CIVector(x: 6500, y: 0),
-                "inputTargetNeutral": CIVector(x: 3000 + 1500*a, y: 0)
-            ]).applyingFilter("CIColorInvert")
-            return mix(source, heat, opacity: 0.35 + 0.65*a)
+            let heat = source.applyingFilter("CIThermal")
+            return mix(source, heat.cropped(to: source.extent), opacity: 0.35 + 0.65*a)
         case .vhsTape:
             let chroma = source.applyingFilter("CIColorControls", parameters: [
                 kCIInputSaturationKey: 0.75, kCIInputContrastKey: 1.12
@@ -105,20 +104,11 @@ public final class EdittoEffectsEngineV2 {
                 .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.65])
             return mix(source, ghost.cropped(to: source.extent), opacity: 0.12 + 0.28*a)
         case .spotlight:
-            let center = CIVector(x: source.extent.midX, y: source.extent.midY)
-            let mask = CIImage(color: .black).cropped(to: source.extent)
-                .applyingFilter("CIRadialGradient", parameters: [
-                    "inputCenter": center,
-                    "inputRadius0": min(source.extent.width, source.extent.height) * (0.12 + 0.18*a),
-                    "inputRadius1": max(source.extent.width, source.extent.height) * 0.72,
-                    "inputColor0": CIColor.white,
-                    "inputColor1": CIColor.black
-                ]).cropped(to: source.extent)
-            let dark = source.applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.48*a])
-            return dark.applyingFilter("CIBlendWithMask", parameters: [
-                kCIInputBackgroundImageKey: source,
-                kCIInputMaskImageKey: mask
-            ])
+            let r = min(source.extent.width, source.extent.height) * (0.45 + 0.25*(1-a))
+            return source.applyingFilter("CIVignetteEffect", parameters: [
+                kCIInputCenterKey: CIVector(x: source.extent.midX, y: source.extent.midY),
+                kCIInputRadiusKey: r, kCIInputIntensityKey: 0.6 + 0.4*a, "inputFalloff": 0.6
+            ]).cropped(to: source.extent)
         }
     }
 
