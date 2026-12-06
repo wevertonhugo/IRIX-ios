@@ -212,13 +212,15 @@ final class StyleFxRenderer {
                 let r = (line as NSString).range(of: strike)
                 let pre = NSAttributedString(string: (line as NSString).substring(to: r.location), attributes: [.font: f]).size().width
                 let ww = NSAttributedString(string: strike, attributes: [.font: f]).size().width
-                let size = CGSize(width: ceil(sz.width + pad * 2), height: ceil(sz.height + pad * 2))
+                let mx = ww * 0.3
+                let size = CGSize(width: ceil(sz.width + pad * 2 + mx * 2), height: ceil(sz.height + pad * 2))
                 let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
                 let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
-                    a.draw(at: CGPoint(x: pad, y: pad))
+                    a.draw(at: CGPoint(x: pad + mx, y: pad))
                     let g = ctx.cgContext
-                    g.setStrokeColor(col.cgColor); g.setLineWidth(f.pointSize * 0.09); g.setLineCap(.butt)
-                    g.move(to: CGPoint(x: pad + pre - ww * 0.12, y: pad + sz.height * 0.62)); g.addLine(to: CGPoint(x: pad + pre + ww * 1.12, y: pad + sz.height * 0.42)); g.strokePath()
+                    // linha branca passando por cima da palavra e sobrando dos dois lados
+                    g.setStrokeColor(UIColor.white.cgColor); g.setLineWidth(f.pointSize * 0.08); g.setLineCap(.round)
+                    g.move(to: CGPoint(x: pad + mx + pre - mx * 0.9, y: pad + sz.height * 0.64)); g.addLine(to: CGPoint(x: pad + mx + pre + ww + mx * 0.9, y: pad + sz.height * 0.4)); g.strokePath()
                 }
                 b.lines[k] = Img(img: CIImage(cgImage: ui.cgImage!), size: size)
             }
