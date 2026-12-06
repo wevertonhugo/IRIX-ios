@@ -8,6 +8,7 @@ import UserNotifications
 struct IrixApp: App {
     init() {
         IrixLog.installCrashNote()
+        VoiceKeys.shared.install()
         let b = Bundle.main
         IrixLog.add("app aberto · v\(b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Updates.currentRun)) · \(IrixLog.deviceModel) · iOS \(UIDevice.current.systemVersion)")
     }
