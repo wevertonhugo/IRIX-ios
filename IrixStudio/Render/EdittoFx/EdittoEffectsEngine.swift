@@ -77,8 +77,8 @@ public final class EdittoEffectsEngine {
                 ]).transformed(by: CGAffineTransform(translationX: dx, y: 0))
             }
             let red = channel(1, 0, 0, dx: shift), green = channel(0, 1, 0, dx: 0), blue = channel(0, 0, 1, dx: -shift)
-            return red.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: green])
-                .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: blue]).cropped(to: input.extent)
+            return red.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: green])
+                .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: blue]).cropped(to: input.extent)
         case .noirContrast:
             return input.applyingFilter("CIPhotoEffectNoir")
                 .applyingFilter("CIColorControls", parameters: [

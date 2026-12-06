@@ -42,7 +42,7 @@ public final class EdittoEffectsEngineV2 {
                     "inputBVector": CIVector(x: a, y: 0, z: 0, w: 0),
                     "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
                 ])
-            return edges.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: source]).cropped(to: source.extent)
+            return edges.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: source]).cropped(to: source.extent)
         case .pixelMosaic:
             let scale = 8 + 42*a
             return source.clampedToExtent().applyingFilter("CIPixellate", parameters: [
