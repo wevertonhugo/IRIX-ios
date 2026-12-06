@@ -100,9 +100,17 @@ struct LLMClient {
     /// qual IA respondeu por último (para mostrar em Ajustes)
     static var lastUsed: String { UserDefaults.standard.string(forKey: "llm_last_used") ?? "" }
 
+    /// IA que acabou de falhar (limite grátis, lentidão) fica de fora por alguns minutos, para não esperar por ela em cada etapa
+    private static var pausedUntil: [String: Date] = [:]
+    private static let pauseLock = NSLock()
+    private static func paused(_ n: String) -> Bool { pauseLock.lock(); defer { pauseLock.unlock() }; return (pausedUntil[n] ?? .distantPast) > Date() }
+    private static func pause(_ n: String, _ s: TimeInterval) { pauseLock.lock(); pausedUntil[n] = Date().addingTimeInterval(s); pauseLock.unlock() }
+
     func complete(system: String, user: String, maxTokens: Int = 1500, json: Bool = false) async throws -> String {
         var errs: [String] = []
-        for p in providers {
+        let live = providers.filter { !Self.paused($0.name) }
+        for p in (live.isEmpty ? providers : live) {
+            let started = Date()
             do {
                 let t: String
                 switch p {
@@ -113,9 +121,26 @@ struct LLMClient {
                 }
                 UserDefaults.standard.set("\(p.name) às \(Date().formatted(date: .omitted, time: .shortened))", forKey: "llm_last_used")
                 return t
-            } catch { errs.append(error.localizedDescription) }
+            } catch {
+                errs.append(error.localizedDescription)
+                // limite atingido: 3 min de folga; demorou e falhou: 5 min; erro rápido: 1 min
+                if case LLMError.http(_, 429, _) = error { Self.pause(p.name, 180) }
+                else if Date().timeIntervalSince(started) > 15 { Self.pause(p.name, 300) }
+                else if case .apple = p {} else { Self.pause(p.name, 60) }
+            }
         }
         throw LLMError.all(errs)
+    }
+
+    /// para etapas opcionais (cartões, estilos): se a IA não responder no prazo, a etapa segue pelas regras
+    static func withDeadline<T: Sendable>(_ seconds: Double, _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { g in
+            g.addTask { try await op() }
+            g.addTask { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); throw LLMError.empty("a IA demorou mais de \(Int(seconds)) s") }
+            let r = try await g.next()!
+            g.cancelAll()
+            return r
+        }
     }
 
     func completeJSON(system: String, user: String) async throws -> [String: Any] {
@@ -177,7 +202,7 @@ struct LLMClient {
 
     private static func post(_ url: String, _ headers: [String: String], _ body: [String: Any], _ name: String) async throws -> [String: Any] {
         var req = URLRequest(url: URL(string: url)!)
-        req.httpMethod = "POST"; req.timeoutInterval = 60
+        req.httpMethod = "POST"; req.timeoutInterval = 30
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)

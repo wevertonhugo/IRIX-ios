@@ -103,7 +103,7 @@ enum MotionCards {
         guard sents.count >= 2 else { return [] }
         var raw: [(Int, MotionCard)] = []
         if let llm {
-            do { raw = try await askAI(llm, sents, duration: tl.duration, fx: fx, onlyFx: onlyFx, live: live) }
+            do { raw = try await LLMClient.withDeadline(30) { try await askAI(llm, sents, duration: tl.duration, fx: fx, onlyFx: onlyFx, live: live) } }
             catch { log.append("Cartões: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
         }
         if onlyFx { raw = raw.filter { FxRenderer.kinds.contains($0.1.kind) || LiveUIRenderer.kinds.contains($0.1.kind) } }

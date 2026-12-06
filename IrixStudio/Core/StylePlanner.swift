@@ -12,7 +12,7 @@ enum StylePlanner {
         let want = tl.duration < 20 ? 2 : tl.duration < 45 ? 3 : 4
         var raw: [(Int, MotionCard)] = []
         if let llm {
-            do { raw = try await askAI(llm, sents, want: want) }
+            do { raw = try await LLMClient.withDeadline(30) { try await askAI(llm, sents, want: want) } }
             catch { log.append("Estilos: a IA não respondeu (\(error.localizedDescription)); usei as regras.") }
         }
         if raw.count < want { raw += rules(sents, want: want - raw.count, avoid: Set(raw.map(\.0)), used: Set(raw.map(\.1.kind))) }

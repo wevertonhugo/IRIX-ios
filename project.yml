@@ -16,7 +16,7 @@ targets:
         CFBundleDisplayName: Editto
         CFBundleDevelopmentRegion: pt-BR
         CFBundleLocalizations: [pt-BR]
-        CFBundleShortVersionString: "4.4.1"
+        CFBundleShortVersionString: "4.4.2"
         CFBundleVersion: "31"
         UILaunchScreen: {}
         UIAppFonts: [Anton-Regular.ttf, Inter-Black.ttf, Inter-Regular.ttf, Inter-SemiBold.ttf, InterDisplay-Light.ttf, InterDisplay-Medium.ttf]
