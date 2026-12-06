@@ -464,6 +464,7 @@ final class Studio: ObservableObject {
                 if !st.isEmpty { notes.append("Figurinhas: " + st.map(\.text).joined(separator: " ")) }
             }
             let nTrans = TransitionPlanner.apply(&tl, mode: p.transitions)
+            tl.transitionColor = p.transitionColor; if tl.cardColor == nil { tl.cardColor = p.cardColor }
             if nTrans > 0 { notes.append("\(nTrans) transição(ões) nos cortes entre frases.") }
             // tela final com chamada
             let endText = p.endCard.trimmingCharacters(in: .whitespaces)
@@ -512,6 +513,7 @@ final class Studio: ObservableObject {
                     tl.broll.removeAll { b in !b.manual && b.react == nil && cards.contains { b.outStart < $0.end + 0.2 && $0.start < b.outEnd + 0.2 } }
                     tl.cards = cards
                     tl.cardColor = p.cardColor
+                    tl.transitionColor = p.transitionColor
                     MotionCards.applyPush(&tl, vision: vision)
                     notes.append("Cartões animados: " + cards.map { "\($0.kind) \"\($0.title.isEmpty ? $0.items.joined(separator: ", ") : $0.title)\"" }.joined(separator: "; "))
                 }
@@ -519,6 +521,7 @@ final class Studio: ObservableObject {
             if false {
                 tl.liveHud = true
                 if tl.cardColor == nil { tl.cardColor = p.cardColor }
+                tl.transitionColor = p.transitionColor
                 var n = 0
                 for k in tl.clips.indices where ["flash", "zoom", "glitch"].contains(tl.clips[k].transitionIn) { n += 1; if n % 3 == 1 { tl.clips[k].transitionIn = "cor"; tl.clips[k].transitionDur = 0.16 } }
             }
@@ -1325,7 +1328,7 @@ final class Studio: ObservableObject {
         if let llm = settings.llm, !said.isEmpty {
             let sys = """
             Crie o texto de um efeito visual de vídeo curto a partir da frase falada, em português do Brasil, usando só palavras e ideias da frase (não invente números ou nomes).
-            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa; checklist → "itens" com 3 a 4 etapas curtas (até 3 palavras) na ordem em que aparecem na frase e "titulo" opcional.
+            Efeito "\(kind)". Regras: holofote → "titulo" com 1 a 3 palavras de impacto; documentario → "itens" com 2 a 3 frases curtíssimas (até 3 palavras, terminando com ponto) e "destaque" (uma delas); vidro → "titulo" (número ou palavra grande), "texto" (legenda curta) e "itens" com 3 "Rótulo: valor" tirados da fala; orbita → "itens" com 3 a 5 coisas concretas e visuais da frase (1 ou 2 palavras cada), que viram a busca dos B-rolls nas telas girando em volta da pessoa; checklist → "itens" com 3 a 4 etapas curtas (até 3 palavras) na ordem em que aparecem na frase e "titulo" opcional. st_atras → "titulo" com 1 a 3 palavras fortes da frase (vão gigantes atrás da pessoa); st_titulo → "titulo" com 1 a 2 palavras, "texto" com uma palavrinha de ligação (ex.: "das", "do", "com") e "destaque" com a palavra final; st_recorte e st_colagem → "titulo" com 1 a 2 palavras de impacto; st_sol → "texto" com 2 a 4 palavras calmas da frase; st_faixa → "titulo" com 2 a 3 palavras e "texto" com uma frase curta; st_nuvem → "itens" com 5 a 7 palavras soltas da frase e "titulo" com 2 palavras; st_contorno → "titulo" com 2 a 4 palavras, como se fossem escritas à mão; st_ondas → "itens" com 3 nomes de sons em caixa alta que combinem com a frase (ex.: WHOOSH, IMPACTO, POP, VIDRO, TORCIDA); st_dedo → "titulo" com um único emoji que combine com a frase.
             Responda {"titulo":"","destaque":"","texto":"","itens":[]}
             """
             if let out = try? await llm.completeJSON(system: sys, user: "Frase: \(said)") {
@@ -1341,8 +1344,20 @@ final class Studio: ObservableObject {
         case "checklist": if c.items.count < 3 { c.items = kw.count >= 3 ? Array(kw.prefix(4)) : kw + ["Passo 1", "Passo 2", "Passo 3"].prefix(3 - kw.count) }; c.end = 5
         case "documentario": if c.items.count < 2 { c.items = kw.prefix(3).map { $0.uppercased() + "." } }
         case "vidro": if c.title.isEmpty { c.title = said.range(of: #"\d+([.,]\d+)?"#, options: .regularExpression).map { String(said[$0]) } ?? (kw.first ?? "1") }; if c.items.count < 3 { c.items = kw.prefix(3).map { "\($0): ✓" } }
+        case "st_titulo":
+            if c.title.isEmpty { c.title = kw.first ?? "O estilo" }
+            if c.sub.isEmpty { c.sub = c.highlight.isEmpty ? "" : "das" }
+            c.top = c.highlight.isEmpty ? (kw.dropFirst().first ?? "") : c.highlight
+            c.tag = "1"
+        case "st_sol": if c.title.isEmpty { c.title = c.sub.isEmpty ? kw.prefix(3).joined(separator: " ").lowercased() : c.sub }; c.sub = ""
+        case "st_nuvem": if c.items.count < 4 { c.items = kw.map { $0.uppercased() } + ["IDEIA", "RITMO", "ATENÇÃO"].prefix(max(0, 4 - kw.count)) }; if c.title.isEmpty { c.title = kw.first ?? "" }
+        case "st_ondas": if c.items.isEmpty { c.items = [] }
+        case "st_dolly", "st_rosto", "st_corpo", "st_explosao": c.title = ""
+        case "st_dedo":
+            if let ch = c.title.first, ch.unicodeScalars.first?.properties.isEmojiPresentation == true { c.title = String(ch) } else { c.title = ""; c.icon = "star.fill" }
         default: if c.title.isEmpty { c.title = kw.first ?? "Editto" }
         }
+        if c.kind == "st_dolly" { c.end = 3 } else if c.kind == "st_explosao" { c.end = 3 } else if c.kind.hasPrefix("st_") { c.end = 4 }
         return c
     }
 
@@ -1355,8 +1370,9 @@ final class Studio: ObservableObject {
         c.start = (t * 10).rounded() / 10; c.end = min(tl.duration, c.start + d)
         if whole { c.start = 0; c.end = tl.duration }
         // efeitos do pacote são outra camada: só substituem efeitos do pacote no mesmo trecho
-        let pack = PackFxRenderer.isPack(c.kind)
-        var list = (tl.cards ?? []).filter { PackFxRenderer.isPack($0.kind) != pack || $0.end <= c.start - 0.1 || $0.start >= c.end + 0.1 }
+        func layer(_ k: String) -> Int { PackFxRenderer.isPack(k) ? 1 : StyleFxRenderer.isStyle(k) ? 2 : 0 }
+        let lay = layer(c.kind)
+        var list = (tl.cards ?? []).filter { layer($0.kind) != lay || $0.end <= c.start - 0.1 || $0.start >= c.end + 0.1 }
         list.append(c); list.sort { $0.start < $1.start }
         let final = list
         screenEdit("efeito \(c.kind) em \(String(format: "%.1f", t))s") { $0.cardsManual = final; $0.cards = true }

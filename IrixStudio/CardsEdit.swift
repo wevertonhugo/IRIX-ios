@@ -143,13 +143,34 @@ struct CardsEditSheet: View {
             default:
                 if PackFxRenderer.isPack(cards[k].kind) {
                     Text("Efeito especial: \(PackFxRenderer.name(cards[k].kind))").font(.subheadline)
+                } else if StyleFxRenderer.isStyle(cards[k].kind) {
+                    Text("Estilo: \(StyleFxRenderer.info(cards[k].kind)?.name ?? cards[k].kind)").font(.subheadline)
+                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo"].contains(cards[k].kind) {
+                        TextField("Texto", text: $cards[k].title, axis: .vertical)
+                    }
+                    if cards[k].kind == "st_titulo" {
+                        TextField("Palavra em letra cursiva", text: $cards[k].sub)
+                        TextField("Última linha", text: $cards[k].top)
+                        TextField("Número do selo (opcional)", text: $cards[k].tag)
+                    }
+                    if cards[k].kind == "st_faixa" { TextField("Texto pequeno", text: $cards[k].sub) }
+                    if cards[k].kind == "st_dedo" { TextField("Emoji (ex.: 🤖) ou deixe vazio para o ícone", text: $cards[k].title) }
+                    if ["st_nuvem", "st_ondas"].contains(cards[k].kind) {
+                        TextField("Palavras (separe por vírgula)", text: Binding(get: { cards[k].items.joined(separator: ", ") },
+                                                                                set: { cards[k].items = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }))
+                    }
                 } else {
                 TextField("Título", text: $cards[k].title, axis: .vertical)
                 TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
                 }
             }
-            if !PackFxRenderer.isPack(cards[k].kind) && !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) && !(OverlayRenderer.kinds.contains(cards[k].kind) && cards[k].kind != "objeto") {
+            if StyleFxRenderer.isStyle(cards[k].kind) ? StyleFxRenderer.info(cards[k].kind)?.color != nil : FxRenderer.kinds.contains(cards[k].kind) {
+                ColorPicker("Cor deste efeito", selection: Binding(
+                    get: { Color(uiColor: CaptionRenderer.color(hex: cards[k].color ?? StyleFxRenderer.info(cards[k].kind)?.color ?? color) ?? .orange) },
+                    set: { cards[k].color = Self.hex($0) }), supportsOpacity: false)
+            }
+            if !StyleFxRenderer.isStyle(cards[k].kind) && !PackFxRenderer.isPack(cards[k].kind) && !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) && !(OverlayRenderer.kinds.contains(cards[k].kind) && cards[k].kind != "objeto") {
                 Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
                                                    set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
                     ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
@@ -216,10 +237,10 @@ struct CardsEditSheet: View {
 
     private func save() {
         // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
-        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro", "antes_depois", "circulo", "objeto", "cta"].contains($0.kind) && !$0.kind.hasPrefix("ui_") && !PackFxRenderer.isPack($0.kind)) }.map { c -> MotionCard in
-            var c = c; if PackFxRenderer.isPack(c.kind) || FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) || (OverlayRenderer.kinds.contains(c.kind) && !["antes_depois", "apps", "proibido"].contains(c.kind)) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro", "antes_depois", "circulo", "objeto", "cta"].contains($0.kind) && !$0.kind.hasPrefix("ui_") && !PackFxRenderer.isPack($0.kind) && !StyleFxRenderer.isStyle($0.kind)) }.map { c -> MotionCard in
+            var c = c; if StyleFxRenderer.isStyle(c.kind) || PackFxRenderer.isPack(c.kind) || FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) || (OverlayRenderer.kinds.contains(c.kind) && !["antes_depois", "apps", "proibido"].contains(c.kind)) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
         }.sorted { $0.start < $1.start }
-        let main = list.indices.filter { !PackFxRenderer.isPack(list[$0].kind) }
+        let main = list.indices.filter { !PackFxRenderer.isPack(list[$0].kind) && !StyleFxRenderer.isStyle(list[$0].kind) }
         for (a, b) in zip(main, main.dropFirst()) where list[a].end > list[b].start - 0.1 { list[a].end = max(list[a].start + 1, list[b].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
         let final = list, col = color

@@ -179,7 +179,8 @@ struct EditParams: Codable {
     var liveUI = false                      // estilo editor ao vivo: janela, painéis e barra no topo
     var cardsManual: [MotionCard]? = nil    // cartões que você editou (substituem os da IA)
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
-    var transitions = "off"                 // off | auto | flash | zoom | glitch
+    var transitions = "off"                 // off | auto | flash | zoom | glitch | zoomblur | anel | pb
+    var transitionColor: String? = nil
     var reactPath: String? = nil            // vídeo ou foto que você comenta (reagir)
     var reactKind = "video"                 // video | image
     var reactLayout = "pip"                 // pip (você num quadro pequeno) | split (tela dividida)
@@ -390,6 +391,7 @@ struct Timeline: Codable {
     var stickers: [StickerEvent]? = nil     // figurinhas animadas
     var cards: [MotionCard]? = nil          // cartões animados no topo
     var cardColor: String? = nil
+    var transitionColor: String? = nil       // cor das transições (anel, cor)
     var liveHud: Bool? = nil
     var hookTopUntil: Double? = nil         // legenda no topo até este tempo (gancho)                // barra "editando ao vivo" no topo
     var bg: String? = nil                   // fundo trocado atrás da pessoa: blur | color:#hex | image:caminho

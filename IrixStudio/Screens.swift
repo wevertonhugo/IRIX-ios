@@ -90,15 +90,23 @@ struct EffectsGallerySheet: View {
     @State private var section = "destaques"
     @State private var duration = 4.0
     @State private var packPreviews: [String: UIImage] = [:]
+    @State private var stylePreviews: [String: UIImage] = [:]
+    @State private var colors: [String: String] = [:]
+    @State private var smallBase: CIImage?
     @State private var player: AVAudioPlayer?
     static let items: [(String, String)] = [("holofote", "Holofote"), ("documentario", "Documentário"), ("vidro", "Vidro"), ("orbita", "Órbita 3D"), ("cartoes", "Cartões\nAnimados"), ("checklist", "Linha do\nTempo")]
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Picker("", selection: $section) {
-                    Text("Destaques").tag("destaques"); Text("Filtros").tag("filtros"); Text("Camadas").tag("camadas"); Text("Sons").tag("sons")
+                    Text("Destaques").tag("destaques"); Text("Estilos").tag("estilos"); Text("Filtros").tag("filtros"); Text("Camadas").tag("camadas"); Text("Sons").tag("sons")
                 }.pickerStyle(.segmented).padding(.horizontal)
                 .onChange(of: section) { _, v in selected = pick(for: v) }
+                if let def = defaultColor(selected) {
+                    ColorPicker("Cor do efeito", selection: Binding(get: { Color(hexString: colors[selected] ?? def) ?? .orange },
+                                                                     set: { colors[selected] = $0.hexString; refreshStyle(selected) }), supportsOpacity: false)
+                        .padding(.horizontal)
+                }
                 if section == "filtros" || section == "camadas" {
                     Picker("Duração", selection: $duration) { Text("2 s").tag(2.0); Text("4 s").tag(4.0); Text("8 s").tag(8.0); Text("Vídeo todo").tag(0.0) }
                         .pickerStyle(.segmented).padding(.horizontal)
@@ -117,6 +125,7 @@ struct EffectsGallerySheet: View {
     }
     @ViewBuilder private var sectionContent: some View {
         if section == "sons" { soundsList }
+        else if section == "estilos" { stylesGrid }
         else if section != "destaques" { packGrid }
         else {
             highlightsGrid
@@ -133,6 +142,7 @@ struct EffectsGallerySheet: View {
         if working { return "A IA está lendo o que você fala nesse ponto…" }
         if !msg.isEmpty { return msg }
         if section == "sons" { return "Pause no ponto desejado, escolha o som (toque para ouvir) e toque em Aplicar." }
+        if section == "estilos" { return StyleFxRenderer.info(selected)?.tracking == true ? "Pause no ponto desejado, escolha o estilo e a cor e toque em Aplicar. Este segue o seu rosto, corpo ou mão, então a exportação fica um pouco mais lenta." : "Pause no ponto desejado, escolha o estilo e a cor e toque em Aplicar. O texto sai do que você fala ali, e dá para editar em Figurinha (cartões)." }
         if section == "destaques" { return "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." }
         return "Pause no ponto desejado, escolha o efeito e a duração e toque em Aplicar. Ele aparece na prévia na hora."
     }
@@ -157,7 +167,7 @@ struct EffectsGallerySheet: View {
         }
     }
     private func pick(for v: String) -> String {
-        v == "filtros" ? PackFxRenderer.filters[0].id : v == "camadas" ? PackFxRenderer.overlays[0].id : v == "sons" ? PackFxRenderer.sounds[0].id : "holofote"
+        v == "estilos" ? StyleFxRenderer.items[0].id : v == "filtros" ? PackFxRenderer.filters[0].id : v == "camadas" ? PackFxRenderer.overlays[0].id : v == "sons" ? PackFxRenderer.sounds[0].id : "holofote"
     }
     @ViewBuilder private func tileImage(_ k: String) -> some View {
         switch k {
@@ -202,6 +212,37 @@ struct EffectsGallerySheet: View {
         }.padding(.horizontal).padding(.top, 8)
     }
 
+    private func defaultColor(_ k: String) -> String? {
+        if StyleFxRenderer.isStyle(k) { return StyleFxRenderer.info(k)?.color }
+        if FxRenderer.kinds.contains(k) { return studio.params.cardColor }
+        return nil
+    }
+    private var stylesGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
+            ForEach(StyleFxRenderer.items, id: \.id) { it in
+                Button { selected = it.id } label: {
+                    VStack(spacing: 6) {
+                        Group {
+                            if let ui = stylePreviews[it.id] { Image(uiImage: ui).resizable().scaledToFill() }
+                            else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(Image(systemName: it.icon).font(.title2).foregroundStyle(.white.opacity(0.7))) }
+                        }
+                        .frame(height: 104).frame(maxWidth: .infinity).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected == it.id ? IX.gold : .clear, lineWidth: 2.5))
+                        .overlay(alignment: .topTrailing) { if selected == it.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold).padding(5) } }
+                        .overlay(alignment: .bottomLeading) { if it.tracking { Image(systemName: "figure.wave").font(.caption2).padding(4).background(.black.opacity(0.5), in: Circle()).foregroundStyle(.white).padding(4) } }
+                        Text(it.name).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+                    }
+                }.buttonStyle(.plain)
+            }
+        }.padding(.horizontal).padding(.top, 8)
+    }
+    private func refreshStyle(_ k: String) {
+        guard StyleFxRenderer.isStyle(k), let base = smallBase else { return }
+        let out = StyleFxRenderer.preview(k, base, color: colors[k])
+        if let cg = CIContext().createCGImage(out, from: base.extent) { stylePreviews[k] = UIImage(cgImage: cg) }
+    }
+
     private var soundsList: some View {
         VStack(spacing: 8) {
             ForEach(PackFxRenderer.sounds, id: \.id) { snd in
@@ -236,7 +277,13 @@ struct EffectsGallerySheet: View {
                 .cropped(to: CGRect(x: 0, y: 0, width: 270, height: 480))
         }
         base = base.transformed(by: CGAffineTransform(translationX: -base.extent.minX, y: -base.extent.minY))
+        smallBase = base
         let ctx = CIContext()
+        for it in StyleFxRenderer.items {
+            let out = StyleFxRenderer.preview(it.id, base, color: colors[it.id])
+            if let cg = ctx.createCGImage(out, from: base.extent) { stylePreviews[it.id] = UIImage(cgImage: cg) }
+            await Task.yield()
+        }
         let ids = PackFxRenderer.filters.map(\.id) + PackFxRenderer.overlays.map(\.id)
         for id in ids {
             let out = PackFxRenderer.render(id, base, t: 0.4, amount: 0.75)
@@ -284,7 +331,8 @@ struct EffectsGallerySheet: View {
         default:
             working = true
             Task {
-                let c = await studio.fxFromSpeech(k)
+                var c = await studio.fxFromSpeech(k)
+                if let hex = colors[k] { c.color = hex }
                 studio.addCardHere(c)
                 working = false
                 msg = "Efeito colocado com o que você fala nesse ponto. Veja na prévia; para gravar no vídeo final, toque em Salvar vídeo."

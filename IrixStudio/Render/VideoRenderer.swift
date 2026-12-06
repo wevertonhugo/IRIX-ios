@@ -15,6 +15,7 @@ final class FrameRenderer {
     let liveUI: LiveUIRenderer
     let overlays: OverlayRenderer
     let pack: PackFxRenderer
+    let styles: StyleFxRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
     let brollOrientation: [Int: CGImagePropertyOrientation]
@@ -48,6 +49,7 @@ final class FrameRenderer {
         self.liveUI = LiveUIRenderer(tl)
         self.overlays = OverlayRenderer(tl)
         self.pack = PackFxRenderer(tl)
+        self.styles = StyleFxRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         if let bg = tl.bg, bg.hasPrefix("image:") {
@@ -384,6 +386,7 @@ final class FrameRenderer {
         let preGrade = img.composited(over: black)
         img = grade(preGrade)
         if !pack.isEmpty, pack.active(t) { img = pack.apply(img, t: t) }
+        if !styles.isEmpty, styles.active(t) { img = styles.apply(img, t: t) }
         if !fx.isEmpty, broll == nil, fx.active(t) { img = fx.apply(img, t: t) }
         if !overlays.isEmpty, overlays.active(t) { img = overlays.apply(img, raw: preGrade, t: t) }
         if !liveUI.isEmpty { img = liveUI.apply(img, t: t) }
@@ -405,13 +408,34 @@ final class FrameRenderer {
     func cutTransition(_ img: CIImage, clip k: Int, t: Double) -> CIImage {
         let c = tl.clips[k]
         let kind = c.transitionIn
-        guard ["flash", "zoom", "glitch", "pontos", "cor", "chicote"].contains(kind) else { return img }
+        guard ["flash", "zoom", "glitch", "pontos", "cor", "chicote", "zoomblur", "anel", "pb"].contains(kind) else { return img }
         let d = max(0.08, c.transitionDur)
         let since = t - outStarts[k]
         guard since >= 0, since < d else { return img }
         let p = CGFloat(1 - since / d)          // 1 → 0
         let frame = CGRect(x: 0, y: 0, width: W, height: H)
+        let tcol = CaptionRenderer.color(hex: tl.transitionColor ?? tl.cardColor ?? MotionCards.defaultColor) ?? .orange
         switch kind {
+        case "zoomblur":
+            // entra de perto, com desfoque de movimento forte
+            let s = 1 + 0.55 * p * p
+            let z = img.transformed(by: CGAffineTransform(translationX: -W / 2, y: -H * 0.6).concatenating(CGAffineTransform(scaleX: s, y: s)).concatenating(CGAffineTransform(translationX: W / 2, y: H * 0.6)))
+            return z.clampedToExtent().applyingFilter("CIZoomBlur", parameters: [kCIInputCenterKey: CIVector(x: W / 2, y: H * 0.6), kCIInputAmountKey: 60 * p]).cropped(to: frame)
+        case "anel":
+            // anel de luz que se abre do centro na cor escolhida
+            let k = 1 - p
+            let r = max(W, H) * 0.08 + max(W, H) * 0.7 * k
+            let cc = CIColor(color: tcol)
+            let ring = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: W / 2, y: H * 0.6), "inputRadius0": r * 0.86, "inputRadius1": r,
+                                                                       "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0), "inputColor1": CIColor(red: cc.red, green: cc.green, blue: cc.blue, alpha: p)])!.outputImage!
+            let outer = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: W / 2, y: H * 0.6), "inputRadius0": r, "inputRadius1": r * 1.12,
+                                                                        "inputColor0": CIColor(red: cc.red, green: cc.green, blue: cc.blue, alpha: p), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0)])!.outputImage!
+            let glow = ring.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: outer]).cropped(to: frame)
+            let lit = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6 * p])
+            return glow.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: lit]).cropped(to: frame)
+        case "pb":
+            // começa em preto e branco com contraste e ganha cor
+            return img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 - p, kCIInputContrastKey: 1 + 0.25 * p]).cropped(to: frame)
         case "pontos":
             // a imagem chega em pontinhos e vai se formando
             let sc = max(1, 70 * p * p)
@@ -427,7 +451,7 @@ final class FrameRenderer {
             let moved = img.clampedToExtent().transformed(by: CGAffineTransform(translationX: dx, y: 0))
             return moved.applyingFilter("CIMotionBlur", parameters: [kCIInputRadiusKey: 70 * p, kCIInputAngleKey: 0]).cropped(to: frame)
         case "cor":
-            let col = CIColor(color: CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange)
+            let col = CIColor(color: tcol)
             return CIImage(color: CIColor(red: col.red, green: col.green, blue: col.blue, alpha: min(1, 1.1 * p))).cropped(to: frame).composited(over: img)
         case "zoom":
             let s = 1 + 0.18 * p

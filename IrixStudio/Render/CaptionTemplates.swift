@@ -24,9 +24,10 @@ extension CaptionRenderer {
         "documentario": Template(name: "Documentário", font: "Georgia Bold Italic", rel: 0.036, upper: false, wordHi: false, text: hx("F3EEE2"), accent: hx("DAB260"), key: hx("DAB260"), limits: (7, 36), vpos: 0.16),
         "hq": Template(name: "HQ Pop", font: "Inter Black", rel: 0.044, upper: true, wordHi: true, text: hx("111111"), accent: hx("FF3B5C"), key: hx("FF3B5C"), limits: (3, 18), vpos: 0.28),
         "fita": Template(name: "Fita preta", font: "Inter SemiBold", rel: 0.034, upper: false, wordHi: false, text: .white, accent: hx("FFE01B"), key: hx("FFE01B"), limits: (8, 40), vpos: 0.12),
+        "bilhete": Template(name: "Bilhete recortado", font: "Inter Black", rel: 0.05, upper: true, wordHi: false, text: .black, accent: hx("E63946"), key: hx("E63946"), limits: (2, 14), vpos: 0.28),
         "gradiente": Template(name: "Gradiente CTA", font: "Inter Black", rel: 0.042, upper: true, wordHi: false, text: .white, accent: hx("FFF3B0"), key: hx("FFF3B0"), limits: (4, 24), vpos: 0.30),
     ]
-    static let templateOrder = ["hormozi", "neon", "pill", "hq", "gradiente", "marcatexto", "vidro", "cinema", "jornal", "documentario", "fita", "vhs"]
+    static let templateOrder = ["bilhete", "hormozi", "neon", "pill", "hq", "gradiente", "marcatexto", "vidro", "cinema", "jornal", "documentario", "fita", "vhs"]
 
     static func tplCase(_ text: String, _ tp: Template, _ c: String) -> String {
         var t = text.trimmingCharacters(in: .whitespaces)
@@ -40,6 +41,34 @@ extension CaptionRenderer {
     /// desenha a legenda no modelo: cada parte é (palavra, cor); `hi` é a palavra falada agora
     static func templateImage(_ style: String, parts: [(String, UIColor)], hi: Int?, font: UIFont, maxWidth: CGFloat) -> UIImage? {
         guard let tp = templates[style], !parts.isEmpty else { return nil }
+        if style == "bilhete" {
+            // cada letra num pedaço de papel; a cor do destaque entra na paleta dos papéis
+            let accent = parts.first { $0.1 != tp.text }?.1 ?? tp.accent
+            let letters = StyleFxRenderer.ransomLetters(parts.map(\.0).joined(separator: " "), height: font.pointSize * 1.3, accent: accent, seed: parts.count * 13 + 7)
+            var rows: [[UIImage]] = [[]]
+            var wcur: CGFloat = 0
+            for l in letters {
+                let w = max(l.size.width * 0.82, font.pointSize * 0.4)
+                if wcur + w > maxWidth, !rows[rows.count - 1].isEmpty { rows.append([]); wcur = 0 }
+                rows[rows.count - 1].append(l); wcur += w
+            }
+            let rowH = font.pointSize * 1.3 * 1.15
+            let width = rows.map { $0.reduce(CGFloat(0)) { $0 + max($1.size.width * 0.82, font.pointSize * 0.4) } }.max() ?? 1
+            let size = CGSize(width: ceil(width + font.pointSize), height: ceil(rowH * CGFloat(rows.count) + font.pointSize * 0.6))
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+            return UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+                for (ri, row) in rows.enumerated() {
+                    let rw = row.reduce(CGFloat(0)) { $0 + max($1.size.width * 0.82, font.pointSize * 0.4) }
+                    var x = (size.width - rw) / 2
+                    let cy = font.pointSize * 0.3 + rowH * (CGFloat(ri) + 0.5)
+                    for l in row {
+                        let w = max(l.size.width * 0.82, font.pointSize * 0.4)
+                        if l.size.width > 0 { l.draw(at: CGPoint(x: x + w / 2 - l.size.width / 2, y: cy - l.size.height / 2)) }
+                        x += w
+                    }
+                }
+            }
+        }
         let s = font.pointSize
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
         let space = (" " as NSString).size(withAttributes: attrs).width
@@ -208,6 +237,10 @@ extension CaptionRenderer {
         if tp.wordHi && !ev.words.isEmpty { for (j, w) in ev.words.enumerated() where w.outStart <= t || j == 0 { k = j } }
         let key = "tpl-\(style)-\(ev.wi)-\(k)-\(ev.emphasis)"
         guard let img = cachedImage(key, {
+            if style == "bilhete" {
+                let col = accent
+                return Self.templateImage(style, parts: words.map { ($0, $0 == words.first ? col : tp.text) }, hi: nil, font: font, maxWidth: maxWidth).flatMap { $0.cgImage }.map { CIImage(cgImage: $0) }
+            }
             let parts: [(String, UIColor)] = words.enumerated().map { j, w in
                 if j == k && style != "hormozi" { return (w, accent) }
                 if j < ev.words.count && ev.words[j].key { return (w, keyCol) }

@@ -96,6 +96,7 @@ final class FxRenderer {
         var behind: [CIImage] = []
         var front: [CIImage] = []
         let c = b.card
+        let accent = c.color.flatMap { CaptionRenderer.color(hex: $0) } ?? self.accent
 
         switch c.kind {
         case "holofote":
@@ -233,6 +234,7 @@ final class FxRenderer {
     }
 
     private func build(_ c: MotionCard) -> Built {
+        let accent = c.color.flatMap { CaptionRenderer.color(hex: $0) } ?? self.accent
         var b = Built(card: c)
         let acc = accent
         switch c.kind {

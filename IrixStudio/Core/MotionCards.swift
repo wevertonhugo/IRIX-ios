@@ -17,6 +17,7 @@ struct MotionCard: Codable, Equatable {
     var icon: String = ""       // símbolo do iPhone (SF Symbol)
     var push: Double = 0.16     // quanto o vídeo desce (fração da altura)
     var media: [String]? = nil  // órbita: B-rolls (imagens ou vídeos) que rodam nas telas
+    var color: String? = nil    // cor própria deste efeito (#hex); sem ela usa a cor geral
 }
 
 enum MotionCards {
@@ -325,7 +326,7 @@ enum MotionCards {
             }
             let head = tops.isEmpty ? 0.2 : tops.min()!
             let need = topMargin + band + 0.015 - head
-            cards[k].push = PackFxRenderer.isPack(cards[k].kind) || FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) || (OverlayRenderer.kinds.contains(cards[k].kind) && !["antes_depois", "apps", "proibido"].contains(cards[k].kind)) ? 0 : max(0, min(0.4, need))
+            cards[k].push = StyleFxRenderer.isStyle(cards[k].kind) || PackFxRenderer.isPack(cards[k].kind) || FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) || (OverlayRenderer.kinds.contains(cards[k].kind) && !["antes_depois", "apps", "proibido"].contains(cards[k].kind)) ? 0 : max(0, min(0.4, need))
         }
         tl.cards = cards
     }
@@ -343,7 +344,7 @@ final class CardRenderer {
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
-        for c in tl.cards ?? [] where !PackFxRenderer.isPack(c.kind) && !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
+        for c in tl.cards ?? [] where !StyleFxRenderer.isStyle(c.kind) && !PackFxRenderer.isPack(c.kind) && !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
     var isEmpty: Bool { built.isEmpty }

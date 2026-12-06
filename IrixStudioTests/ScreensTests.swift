@@ -59,4 +59,30 @@ final class ScreensTests: XCTestCase {
         print("FRAME_pacote_BEGIN" + sheet.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "FRAME_END")
         XCTAssertEqual(AudioEngine.packSound("bass_drop")?.count, 2)
     }
+
+    /// os novos estilos (texto atrás, título misto, recorte, colagem, sol, faixa, nuvem…) numa imagem de exemplo
+    func testStyles() {
+        let W: CGFloat = 540, H: CGFloat = 960
+        let base = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+            .applyingFilter("CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: H), "inputPoint1": CIVector(x: W, y: 0),
+                                                          "inputColor0": CIColor(red: 0.25, green: 0.3, blue: 0.4), "inputColor1": CIColor(red: 0.5, green: 0.4, blue: 0.3)])
+            .cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        let body = CIImage(color: CIColor(red: 0.1, green: 0.1, blue: 0.12)).cropped(to: CGRect(x: 150, y: 0, width: 240, height: 520))
+        let head = CIImage(color: CIColor(red: 0.85, green: 0.65, blue: 0.55)).cropped(to: CGRect(x: 205, y: 520, width: 130, height: 170))
+        let src = head.composited(over: body.composited(over: base))
+        let ctx = CIContext()
+        var imgs: [UIImage] = []
+        for it in StyleFxRenderer.items {
+            let out = StyleFxRenderer.preview(it.id, src, color: it.id == "st_atras" ? "#2EC4B6" : nil)
+            XCTAssertEqual(out.extent.width, W, accuracy: 1, it.id)
+            if let cg = ctx.createCGImage(out, from: src.extent) { imgs.append(UIImage(cgImage: cg)) }
+        }
+        let cap = CaptionGallerySheet.preview("bilhete", "amarelo")
+        imgs.append(cap)
+        let cols = 5, w: CGFloat = 216, h: CGFloat = 384
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: w * CGFloat(cols), height: h * CGFloat((imgs.count + cols - 1) / cols))).image { _ in
+            for (i, im) in imgs.enumerated() { im.draw(in: CGRect(x: CGFloat(i % cols) * w, y: CGFloat(i / cols) * h, width: w, height: h)) }
+        }
+        print("FRAME_estilos_BEGIN" + sheet.jpegData(compressionQuality: 0.6)!.base64EncodedString() + "FRAME_END")
+    }
 }

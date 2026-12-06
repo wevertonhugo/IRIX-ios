@@ -92,7 +92,7 @@ enum StickerPlanner {
 enum TransitionPlanner {
     static func apply(_ tl: inout Timeline, mode: String) -> Int {
         guard mode != "off", tl.clips.count > 1 else { return 0 }
-        let kinds = mode == "auto" ? ["zoom", "flash", "chicote", "zoom", "glitch", "pontos"] : [mode]
+        let kinds = mode == "auto" ? ["zoom", "flash", "chicote", "zoomblur", "glitch", "anel", "pb", "pontos"] : [mode]
         var n = 0
         var lastT = -10.0
         let starts = tl.clipOutStarts()
@@ -103,7 +103,8 @@ enum TransitionPlanner {
             let newSentence = c.sentenceId != p.sentenceId
             guard !continuous, newSentence, starts[k] - lastT > 3 else { continue }
             tl.clips[k].transitionIn = kinds[n % kinds.count]
-            tl.clips[k].transitionDur = tl.clips[k].transitionIn == "pontos" ? 0.45 : tl.clips[k].transitionIn == "chicote" ? 0.22 : 0.2
+            let tk = tl.clips[k].transitionIn
+            tl.clips[k].transitionDur = tk == "pontos" ? 0.45 : tk == "chicote" ? 0.22 : tk == "anel" ? 0.4 : tk == "pb" ? 0.5 : tk == "zoomblur" ? 0.28 : 0.2
             lastT = starts[k]; n += 1
         }
         return n
