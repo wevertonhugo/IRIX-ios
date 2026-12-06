@@ -507,7 +507,8 @@ struct ScriptSheet: View {
     @State private var showHooks = false
     @Environment(\.dismiss) private var dismiss
     @State private var format = "dica"
-    @State private var topic = ""
+    @AppStorage("roteiro_tema_rascunho") private var topic = ""
+    @FocusState private var topicFocus: Bool
     @State private var audience = ""
     @State private var points = ""
     @State private var cta = 0
@@ -520,6 +521,10 @@ struct ScriptSheet: View {
     @State private var importTxt = false
     @State private var writing = false
     @FocusState private var editing: Bool
+    private func generate() {
+        topicFocus = false
+        if studio.settings.llm != nil { Task { await buildAI(rewrite: false) } } else { build() }
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -530,6 +535,10 @@ struct ScriptSheet: View {
                         ZStack(alignment: .bottomTrailing) {
                             TextField("Fale sobre 3 dicas para manter a saúde dos olhos...", text: Binding(get: { topic }, set: { topic = String($0.prefix(200)) }), axis: .vertical)
                                 .lineLimit(3...6).padding(14).frame(minHeight: 110, alignment: .topLeading)
+                                .focused($topicFocus)
+                                .onChange(of: topicFocus) { _, f in
+                                    VoiceKeys.shared.extra = f ? ("Gerar roteiro", "sparkles", { generate() }) : nil
+                                }
                                 .background(IX.card2, in: RoundedRectangle(cornerRadius: 16))
                             Text("\(topic.count)/200").font(.caption2).foregroundStyle(.secondary).padding(10)
                         }
@@ -543,7 +552,7 @@ struct ScriptSheet: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        Button { if studio.settings.llm != nil { Task { await buildAI(rewrite: false) } } else { build() } } label: {
+                        Button { generate() } label: {
                             IXButton(title: aiBusy ? "A IA está escrevendo…" : "Gerar Roteiro", icon: "sparkles")
                         }.buttonStyle(.plain).disabled(aiBusy)
                         if !aiMsg.isEmpty { Text(aiMsg).font(.caption).foregroundStyle(.orange) }

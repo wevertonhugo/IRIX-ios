@@ -17,11 +17,18 @@ final class VoiceKeys: NSObject {
     private var partial = ""
     private var silence: Timer?
     private(set) var listening = false
+    /// botão extra da tela atual (ex.: "Gerar roteiro"), mostrado ao lado do Guardar
+    var extra: (title: String, icon: String, action: () -> Void)? { didSet { bar.setExtra(extra.map { ($0.title, $0.icon) }) } }
 
     func install() {
         guard !installed else { return }
         installed = true
         bar.onMic = { [weak self] in self?.toggle() }
+        bar.onDone = { [weak self] in self?.done() }
+        bar.onExtra = { [weak self] in
+            guard let self, let a = self.extra?.action else { return }
+            self.done(); a()
+        }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(began(_:)), name: UITextField.textDidBeginEditingNotification, object: nil)
         nc.addObserver(self, selector: #selector(began(_:)), name: UITextView.textDidBeginEditingNotification, object: nil)
@@ -43,6 +50,13 @@ final class VoiceKeys: NSObject {
 
     @objc private func ended(_ n: Notification) {
         if (n.object as? UIResponder) === field, listening { stop(insert: true) }
+    }
+
+    /// guarda o que foi digitado (o texto fica no campo) e fecha o teclado
+    private func done() {
+        if listening { stop(insert: true) }
+        (field as? UIView)?.endEditing(true)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func toggle() {
@@ -133,7 +147,7 @@ final class VoiceKeys: NSObject {
             }
             f.insertText(piece)
         }
-        bar.set(listening: false, text: text.isEmpty ? "" : "Pronto. Toque no microfone para falar mais")
+        bar.set(listening: false, text: text.isEmpty ? "" : "Pronto. Fale mais ou toque em Guardar")
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 }
@@ -141,8 +155,12 @@ final class VoiceKeys: NSObject {
 /// barra em cima do teclado com o microfone
 final class VoiceBar: UIInputView {
     var onMic: (() -> Void)?
+    var onDone: (() -> Void)?
+    var onExtra: (() -> Void)?
     private let button = UIButton(type: .system)
     private let label = UILabel()
+    private let doneButton = UIButton(type: .system)
+    private let extraButton = UIButton(type: .system)
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 50), inputViewStyle: .keyboard)
@@ -161,9 +179,28 @@ final class VoiceBar: UIInputView {
         label.textColor = .secondaryLabel
         label.numberOfLines = 1
         label.lineBreakMode = .byTruncatingHead
-        label.text = "Toque para ditar com a voz"
-        let stack = UIStackView(arrangedSubviews: [button, label])
-        stack.spacing = 12
+        label.text = "Ditar com a voz"
+        var dc = UIButton.Configuration.gray()
+        dc.cornerStyle = .capsule
+        dc.image = UIImage(systemName: "checkmark")
+        dc.title = "Guardar"
+        dc.imagePadding = 5
+        dc.baseForegroundColor = .white
+        dc.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        doneButton.configuration = dc
+        doneButton.addAction(UIAction { [weak self] _ in self?.onDone?() }, for: .touchUpInside)
+        var ec = UIButton.Configuration.filled()
+        ec.cornerStyle = .capsule
+        ec.baseBackgroundColor = UIColor(red: 1.0, green: 0.45, blue: 0.2, alpha: 1)
+        ec.imagePadding = 5
+        ec.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        extraButton.configuration = ec
+        extraButton.isHidden = true
+        extraButton.addAction(UIAction { [weak self] _ in self?.onExtra?() }, for: .touchUpInside)
+        backgroundColor = UIColor(red: 0.09, green: 0.08, blue: 0.13, alpha: 1)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let stack = UIStackView(arrangedSubviews: [button, label, extraButton, doneButton])
+        stack.spacing = 8
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -174,7 +211,18 @@ final class VoiceBar: UIInputView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
         ])
-        button.setContentHuggingPriority(.required, for: .horizontal)
+        for b in [button, doneButton, extraButton] {
+            b.setContentHuggingPriority(.required, for: .horizontal)
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+    }
+
+    func setExtra(_ e: (String, String)?) {
+        extraButton.isHidden = e == nil
+        var c = extraButton.configuration
+        c?.title = e?.0
+        c?.image = e.map { UIImage(systemName: $0.1) } ?? nil
+        extraButton.configuration = c
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -184,7 +232,7 @@ final class VoiceBar: UIInputView {
         cfg?.image = UIImage(systemName: listening ? "stop.fill" : "mic.fill")
         cfg?.baseBackgroundColor = listening ? .systemRed : UIColor(red: 0.55, green: 0.33, blue: 1.0, alpha: 1)
         button.configuration = cfg
-        label.text = text.isEmpty ? "Toque para ditar com a voz" : text
+        label.text = text.isEmpty ? "Ditar com a voz" : text
         label.textColor = listening ? .label : .secondaryLabel
     }
 }
