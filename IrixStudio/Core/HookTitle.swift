@@ -98,12 +98,15 @@ enum SFXPlanner {
                                           "ding": "sino suave (chamada final)", "vineboom": "boom de meme (ênfase forte)", "impact": "pancada (abertura / virada)",
                                           "camera": "obturador (foto)", "glitch": "glitch digital (corte rápido)", "typing": "teclado (texto na tela)",
                                           "notify": "notificação (pergunta / \"sabia que\")", "cash": "caixa registradora (dinheiro)",
-                                          "scratch": "arranhão de disco (\"mas...\" / virada)", "bubble": "bolha (aparição leve)", "braam": "impacto de cinema (final)"]
+                                          "scratch": "arranhão de disco (\"mas...\" / virada)", "bubble": "bolha (aparição leve)", "braam": "impacto de cinema (final)",
+                                          "whoosh_soft": "whoosh suave (Editto)", "pop_ui": "pop de interface (Editto)", "impact_soft": "impacto suave (Editto)", "shimmer": "brilho (Editto)",
+                                          "riser_sweep": "subida riser (Editto)", "digital_click": "clique digital (Editto)", "magic_sparkle": "brilho mágico (Editto)", "bass_drop": "bass drop (Editto)"]
     /// ordem de exibição para escolher à mão
-    static let menu = ["whoosh", "swoosh", "pop", "bubble", "tick", "boom", "vineboom", "impact", "braam", "riser", "ding", "notify", "cash", "camera", "glitch", "typing", "scratch"]
+    static let menu = ["whoosh", "swoosh", "pop", "bubble", "tick", "boom", "vineboom", "impact", "braam", "riser", "ding", "notify", "cash", "camera", "glitch", "typing", "scratch", "whoosh_soft", "pop_ui", "impact_soft", "shimmer", "riser_sweep", "digital_click", "magic_sparkle", "bass_drop"]
     static let density: [String: (Int, Double)] = ["A": (5, 2.5), "B": (14, 1.2), "C": (5, 2.0)]
     static let baseGain: [String: Double] = ["whoosh": -2, "swoosh": -4, "pop": -6, "tick": -8, "boom": -3, "riser": -6, "ding": -8,
-                                             "vineboom": -3, "impact": -3, "camera": -6, "glitch": -9, "typing": -9, "notify": -7, "cash": -6, "scratch": -6, "bubble": -6, "braam": -4]
+                                             "vineboom": -3, "impact": -3, "camera": -6, "glitch": -9, "typing": -9, "notify": -7, "cash": -6, "scratch": -6, "bubble": -6, "braam": -4,
+                                             "whoosh_soft": -3, "pop_ui": -5, "impact_soft": -3, "shimmer": -6, "riser_sweep": -5, "digital_click": -7, "magic_sparkle": -6, "bass_drop": -4]
 
     static let moneyWords = ["dinheiro", "reais", "real", "grana", "lucro", "faturar", "faturamento", "vender", "venda", "vendas", "salário", "milhão", "milhões", "mil reais", "r$", "pix", "renda"]
     static let turnWords = ["mas", "só que", "porém", "entretanto", "acontece que", "o problema", "só tem um"]

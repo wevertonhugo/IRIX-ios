@@ -325,7 +325,7 @@ enum MotionCards {
             }
             let head = tops.isEmpty ? 0.2 : tops.min()!
             let need = topMargin + band + 0.015 - head
-            cards[k].push = FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) || (OverlayRenderer.kinds.contains(cards[k].kind) && !["antes_depois", "apps", "proibido"].contains(cards[k].kind)) ? 0 : max(0, min(0.4, need))
+            cards[k].push = PackFxRenderer.isPack(cards[k].kind) || FxRenderer.kinds.contains(cards[k].kind) || LiveUIRenderer.kinds.contains(cards[k].kind) || (OverlayRenderer.kinds.contains(cards[k].kind) && !["antes_depois", "apps", "proibido"].contains(cards[k].kind)) ? 0 : max(0, min(0.4, need))
         }
         tl.cards = cards
     }
@@ -343,7 +343,7 @@ final class CardRenderer {
     init(_ tl: Timeline) {
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         accent = CaptionRenderer.color(hex: tl.cardColor ?? MotionCards.defaultColor) ?? .orange
-        for c in tl.cards ?? [] where !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
+        for c in tl.cards ?? [] where !PackFxRenderer.isPack(c.kind) && !FxRenderer.kinds.contains(c.kind) && !LiveUIRenderer.kinds.contains(c.kind) && !OverlayRenderer.kinds.contains(c.kind) { if let b = build(c) { built.append(b) } }
     }
 
     var isEmpty: Bool { built.isEmpty }

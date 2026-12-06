@@ -1347,13 +1347,16 @@ final class Studio: ObservableObject {
     }
 
     /// coloca um cartão ou efeito no ponto pausado (aparece na prévia na hora e fica guardado nas próximas edições)
-    func addCardHere(_ c0: MotionCard) {
+    func addCardHere(_ c0: MotionCard, whole: Bool = false) {
         guard let tl = editTl else { return }
         let t = max(0.2, player?.currentTime().seconds ?? 0)
         var c = c0
         let d = max(1.5, c0.end - c0.start)
         c.start = (t * 10).rounded() / 10; c.end = min(tl.duration, c.start + d)
-        var list = (tl.cards ?? []).filter { $0.end <= c.start - 0.1 || $0.start >= c.end + 0.1 }
+        if whole { c.start = 0; c.end = tl.duration }
+        // efeitos do pacote são outra camada: só substituem efeitos do pacote no mesmo trecho
+        let pack = PackFxRenderer.isPack(c.kind)
+        var list = (tl.cards ?? []).filter { PackFxRenderer.isPack($0.kind) != pack || $0.end <= c.start - 0.1 || $0.start >= c.end + 0.1 }
         list.append(c); list.sort { $0.start < $1.start }
         let final = list
         screenEdit("efeito \(c.kind) em \(String(format: "%.1f", t))s") { $0.cardsManual = final; $0.cards = true }

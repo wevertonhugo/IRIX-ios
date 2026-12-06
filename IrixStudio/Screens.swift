@@ -87,11 +87,26 @@ struct EffectsGallerySheet: View {
     @State private var msg = ""
     @State private var working = false
     @State private var selected = "holofote"
+    @State private var section = "destaques"
+    @State private var duration = 4.0
+    @State private var packPreviews: [String: UIImage] = [:]
+    @State private var player: AVAudioPlayer?
     static let items: [(String, String)] = [("holofote", "Holofote"), ("documentario", "Documentário"), ("vidro", "Vidro"), ("orbita", "Órbita 3D"), ("cartoes", "Cartões\nAnimados"), ("checklist", "Linha do\nTempo")]
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
+                Picker("", selection: $section) {
+                    Text("Destaques").tag("destaques"); Text("Filtros").tag("filtros"); Text("Camadas").tag("camadas"); Text("Sons").tag("sons")
+                }.pickerStyle(.segmented).padding(.horizontal)
+                .onChange(of: section) { _, v in
+                    selected = v == "filtros" ? PackFxRenderer.filters[0].id : v == "camadas" ? PackFxRenderer.overlays[0].id : v == "sons" ? PackFxRenderer.sounds[0].id : "holofote"
+                }
+                if section == "filtros" || section == "camadas" {
+                    Picker("Duração", selection: $duration) { Text("2 s").tag(2.0); Text("4 s").tag(4.0); Text("8 s").tag(8.0); Text("Vídeo todo").tag(0.0) }
+                        .pickerStyle(.segmented).padding(.horizontal)
+                }
                 ScrollView {
+                    if section == "sons" { soundsList } else if section != "destaques" { packGrid } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
                         ForEach(Self.items, id: \.0) { k, name in
                             Button { selected = k } label: {
@@ -113,7 +128,8 @@ struct EffectsGallerySheet: View {
                     }
                     .padding(18).background(IX.card, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(IX.stroke)).padding(.horizontal).padding(.top, 14)
-                    Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." : msg)
+                    }
+                    Text(working ? "A IA está lendo o que você fala nesse ponto…" : msg.isEmpty ? (section == "sons" ? "Pause no ponto desejado, escolha o som (toque para ouvir) e toque em Aplicar." : section == "destaques" ? "Pause o vídeo no ponto desejado, escolha o efeito e toque em Aplicar. Ele entra por 4 segundos ali, com o texto tirado da sua fala." : "Pause no ponto desejado, escolha o efeito e a duração e toque em Aplicar. Ele aparece na prévia na hora.") : msg)
                         .font(.caption).foregroundStyle(msg.isEmpty ? Color.secondary : Color.green).padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button { apply(selected) } label: { IXGold(title: working ? "Aplicando…" : "Aplicar") }.buttonStyle(.plain).disabled(working).padding(.horizontal).padding(.bottom, 8)
@@ -121,7 +137,7 @@ struct EffectsGallerySheet: View {
             .background(IX.bg)
             .navigationTitle("Efeitos Especiais").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(.white) } } }
-            .task { await loadPreviews() }
+            .task { await loadPreviews(); await loadPackPreviews() }
         }
     }
     @ViewBuilder private func tileImage(_ k: String) -> some View {
@@ -146,6 +162,70 @@ struct EffectsGallerySheet: View {
             else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(studio.current == nil ? AnyView(Image(systemName: "sparkles").foregroundStyle(.secondary)) : AnyView(ProgressView())) }
         }
     }
+    private var packGrid: some View {
+        let items: [(String, String)] = section == "filtros" ? PackFxRenderer.filters.map { ($0.id, $0.name) } : PackFxRenderer.overlays.map { ($0.id, $0.name) }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
+            ForEach(items, id: \.0) { k, name in
+                Button { selected = k } label: {
+                    VStack(spacing: 6) {
+                        Group {
+                            if let ui = packPreviews[k] { Image(uiImage: ui).resizable().scaledToFill() }
+                            else { LinearGradient(colors: [IX.card2, IX.card], startPoint: .top, endPoint: .bottom).overlay(ProgressView()) }
+                        }
+                        .frame(height: 104).frame(maxWidth: .infinity).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected == k ? IX.gold : .clear, lineWidth: 2.5))
+                        .overlay(alignment: .topTrailing) { if selected == k { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold).padding(5) } }
+                        Text(name).font(.caption.weight(.medium)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2)
+                    }
+                }.buttonStyle(.plain)
+            }
+        }.padding(.horizontal).padding(.top, 8)
+    }
+
+    private var soundsList: some View {
+        VStack(spacing: 8) {
+            ForEach(PackFxRenderer.sounds, id: \.id) { snd in
+                Button {
+                    selected = snd.id
+                    if let u = Bundle.main.url(forResource: snd.id, withExtension: "wav") { player = try? AVAudioPlayer(contentsOf: u); player?.play() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: selected == snd.id ? "speaker.wave.2.fill" : "speaker.wave.1").foregroundStyle(selected == snd.id ? IX.gold : .white.opacity(0.7)).frame(width: 26)
+                        Text(snd.name).foregroundStyle(.white)
+                        Spacer()
+                        if selected == snd.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(IX.gold) }
+                    }
+                    .padding(14).background(IX.card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected == snd.id ? IX.gold : IX.stroke))
+                }.buttonStyle(.plain)
+            }
+        }.padding(.horizontal).padding(.top, 8)
+    }
+
+    /// prévia de cada filtro e camada no quadro pausado (ou numa imagem de exemplo)
+    private func loadPackPreviews() async {
+        var base: CIImage
+        if let v = studio.current, let cg = await FilmStrip.frame(v.url, at: max(0.5, studio.player?.currentTime().seconds ?? 1)) {
+            let ci = CIImage(cgImage: cg)
+            let k = 270 / ci.extent.width
+            base = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        } else {
+            base = CIImage(color: CIColor(red: 0.2, green: 0.22, blue: 0.35)).cropped(to: CGRect(x: 0, y: 0, width: 270, height: 480))
+                .applyingFilter("CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: 480), "inputPoint1": CIVector(x: 270, y: 0),
+                                                              "inputColor0": CIColor(red: 0.45, green: 0.3, blue: 0.9), "inputColor1": CIColor(red: 0.95, green: 0.5, blue: 0.25)])
+                .cropped(to: CGRect(x: 0, y: 0, width: 270, height: 480))
+        }
+        base = base.transformed(by: CGAffineTransform(translationX: -base.extent.minX, y: -base.extent.minY))
+        let ctx = CIContext()
+        let ids = PackFxRenderer.filters.map(\.id) + PackFxRenderer.overlays.map(\.id)
+        for id in ids {
+            let out = PackFxRenderer.render(id, base, t: 0.4, amount: 0.75)
+            if let cg = ctx.createCGImage(out, from: base.extent) { packPreviews[id] = UIImage(cgImage: cg) }
+            await Task.yield()
+        }
+    }
+
     private func loadPreviews() async {
         guard let v = studio.current else { return }
         let t = max(0.5, studio.player?.currentTime().seconds ?? 1)
@@ -161,6 +241,18 @@ struct EffectsGallerySheet: View {
     }
     private func apply(_ k: String) {
         guard studio.current != nil else { msg = "Abra um vídeo no editor para colocar efeitos."; return }
+        if section == "sons" {
+            studio.addSfx(k, atOut: max(0, studio.player?.currentTime().seconds ?? 0))
+            msg = "Som colocado no ponto pausado. Ele entra no vídeo final quando você tocar em Salvar vídeo."
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dismiss() }
+            return
+        }
+        if PackFxRenderer.isPack(k) {
+            studio.addCardHere(MotionCard(kind: k, start: 0, end: max(2, duration), push: 0), whole: duration == 0)
+            msg = "\(PackFxRenderer.name(k)) colocado. Veja na prévia; para gravar no vídeo final, toque em Salvar vídeo."
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dismiss() }
+            return
+        }
         switch k {
         case "cartoes":
             dismiss(); onCards(); return

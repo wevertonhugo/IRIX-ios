@@ -218,7 +218,30 @@ enum AudioEngine {
         (0..<n).map { i in let t = Double(i) / sr; return min(1, t / max(attack, 1e-3)) * exp(-max(0, t - attack) / max(release, 1e-3)) }
     }
 
+    /// sons do pacote Editto (WAV no app), convertidos para 48 kHz estéreo
+    static func packSound(_ kind: String) -> [[Float]]? {
+        guard let url = Bundle.main.url(forResource: kind, withExtension: "wav"), let f = try? AVAudioFile(forReading: url),
+              let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)), (try? f.read(into: buf)) != nil,
+              let ch = buf.floatChannelData else { return nil }
+        let n = Int(buf.frameLength), srcSr = f.processingFormat.sampleRate
+        guard n > 1 else { return nil }
+        let chs = Int(f.processingFormat.channelCount)
+        let m = Int(Double(n) * sr / srcSr)
+        var L = [Float](repeating: 0, count: m), R = [Float](repeating: 0, count: m)
+        for i in 0..<m {
+            let x = Double(i) * srcSr / sr
+            let j = min(n - 2, Int(x)), fr = Float(x - Double(j))
+            let l = ch[0][j] * (1 - fr) + ch[0][j + 1] * fr
+            let r = chs > 1 ? ch[1][j] * (1 - fr) + ch[1][j + 1] * fr : l
+            L[i] = l; R[i] = r
+        }
+        let peak = max(1e-6, max(L.map(abs).max() ?? 0, R.map(abs).max() ?? 0))
+        let k = 0.6 / peak
+        return [L.map { $0 * k }, R.map { $0 * k }]
+    }
+
     static func synth(_ kind: String) -> [[Float]] {
+        if let s = packSound(kind) { return s }
         var L: [Double] = [], R: [Double] = []
         switch kind {
         case "whoosh", "swoosh":

@@ -14,6 +14,7 @@ final class FrameRenderer {
     let fx: FxRenderer
     let liveUI: LiveUIRenderer
     let overlays: OverlayRenderer
+    let pack: PackFxRenderer
     let context = CIContext(options: [.cacheIntermediates: false])
     let W: CGFloat, H: CGFloat
     let brollOrientation: [Int: CGImagePropertyOrientation]
@@ -46,6 +47,7 @@ final class FrameRenderer {
         self.fx = FxRenderer(tl)
         self.liveUI = LiveUIRenderer(tl)
         self.overlays = OverlayRenderer(tl)
+        self.pack = PackFxRenderer(tl)
         self.brollOrientation = brollOrientation
         W = CGFloat(tl.width); H = CGFloat(tl.height)
         if let bg = tl.bg, bg.hasPrefix("image:") {
@@ -381,6 +383,7 @@ final class FrameRenderer {
         } else if let j = broll, let b = brollImage(j, brollBuffer, t: t) { img = placeBroll(b, over: img.composited(over: black)) }
         let preGrade = img.composited(over: black)
         img = grade(preGrade)
+        if !pack.isEmpty, pack.active(t) { img = pack.apply(img, t: t) }
         if !fx.isEmpty, broll == nil, fx.active(t) { img = fx.apply(img, t: t) }
         if !overlays.isEmpty, overlays.active(t) { img = overlays.apply(img, raw: preGrade, t: t) }
         if !liveUI.isEmpty { img = liveUI.apply(img, t: t) }

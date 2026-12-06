@@ -141,11 +141,15 @@ struct CardsEditSheet: View {
                 TextField("Nome", text: $cards[k].title)
                 TextField("Mensagem", text: $cards[k].sub, axis: .vertical)
             default:
+                if PackFxRenderer.isPack(cards[k].kind) {
+                    Text("Efeito especial: \(PackFxRenderer.name(cards[k].kind))").font(.subheadline)
+                } else {
                 TextField("Título", text: $cards[k].title, axis: .vertical)
                 TextField("Palavra em destaque (colorida)", text: $cards[k].highlight)
                 TextField("Texto de baixo (opcional)", text: $cards[k].sub)
+                }
             }
-            if !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) && !(OverlayRenderer.kinds.contains(cards[k].kind) && cards[k].kind != "objeto") {
+            if !PackFxRenderer.isPack(cards[k].kind) && !["comando", "grafico", "checklist", "editor", "holofote", "documentario", "vidro", "orbita"].contains(cards[k].kind) && !LiveUIRenderer.kinds.contains(cards[k].kind) && !(OverlayRenderer.kinds.contains(cards[k].kind) && cards[k].kind != "objeto") {
                 Picker("Ícone", selection: Binding(get: { Self.iconKeys.first { MotionCards.icons[$0] == cards[k].icon } ?? "animacao" },
                                                    set: { cards[k].icon = MotionCards.icons[$0] ?? "sparkles" })) {
                     ForEach(Self.iconKeys, id: \.self) { key in Label(key.capitalized, systemImage: MotionCards.icons[key] ?? "sparkles").tag(key) }
@@ -212,10 +216,11 @@ struct CardsEditSheet: View {
 
     private func save() {
         // um cartão por vez: se dois se cruzam, o de cima termina antes do próximo
-        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro", "antes_depois", "circulo", "objeto", "cta"].contains($0.kind) && !$0.kind.hasPrefix("ui_")) }.map { c -> MotionCard in
-            var c = c; if FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) || (OverlayRenderer.kinds.contains(c.kind) && !["antes_depois", "apps", "proibido"].contains(c.kind)) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
+        var list = cards.filter { !($0.title.trimmingCharacters(in: .whitespaces).isEmpty && $0.items.isEmpty && !["editor", "vidro", "antes_depois", "circulo", "objeto", "cta"].contains($0.kind) && !$0.kind.hasPrefix("ui_") && !PackFxRenderer.isPack($0.kind)) }.map { c -> MotionCard in
+            var c = c; if PackFxRenderer.isPack(c.kind) || FxRenderer.kinds.contains(c.kind) || LiveUIRenderer.kinds.contains(c.kind) || (OverlayRenderer.kinds.contains(c.kind) && !["antes_depois", "apps", "proibido"].contains(c.kind)) { c.push = 0 } else if c.push < 0.01 { c.push = 0.16 }; return c
         }.sorted { $0.start < $1.start }
-        for i in list.indices.dropLast() where list[i].end > list[i + 1].start - 0.1 { list[i].end = max(list[i].start + 1, list[i + 1].start - 0.1) }
+        let main = list.indices.filter { !PackFxRenderer.isPack(list[$0].kind) }
+        for (a, b) in zip(main, main.dropFirst()) where list[a].end > list[b].start - 0.1 { list[a].end = max(list[a].start + 1, list[b].start - 0.1) }
         if let d = studio.editTl?.duration { list = list.filter { $0.start < d - 0.5 }.map { var c = $0; c.end = min(c.end, d); return c } }
         let final = list, col = color
         studio.screenEdit("cartões animados editados") { $0.cards = true; $0.cardsManual = final; $0.cardColor = col }
