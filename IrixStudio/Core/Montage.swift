@@ -6,6 +6,11 @@ import Vision
 /// Cada take é analisado (nitidez, luz, tremor, fala, horário em que foi gravado), o melhor trecho de cada um é escolhido,
 /// tudo entra em ordem de horário com transições suaves, e a IA organiza capítulos e o título.
 /// Capítulos, relógio, visual de documentário, abertura e fim viram camadas editáveis (cartões de estilo).
+final class MontageOnce: @unchecked Sendable {
+    private var done = false; private let lock = NSLock()
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}
+
 enum Montage {
     struct Options {
         var title = ""            // abertura (vazio = a IA sugere)
@@ -19,9 +24,7 @@ enum Montage {
 
     /// espera no máximo `seconds`; se travar, segue com `fallback` (não depende do trabalho aceitar cancelamento)
     static func race<T: Sendable>(_ seconds: Double, fallback: T, _ op: @escaping @Sendable () async -> T) async -> T {
-        final class Once: @unchecked Sendable { var done = false; let lock = NSLock()
-            func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true } }
-        let once = Once()
+        let once = MontageOnce()
         return await withCheckedContinuation { (c: CheckedContinuation<T, Never>) in
             let work = Task { let v = await op(); if once.claim() { c.resume(returning: v) } }
             Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); if once.claim() { work.cancel(); c.resume(returning: fallback) } }
