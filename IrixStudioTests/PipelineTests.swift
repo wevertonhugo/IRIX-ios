@@ -841,7 +841,7 @@ final class PipelineTests: XCTestCase {
     func testMontage() async throws {
         var urls: [URL] = []
         for d in [4.0, 5.0, 6.0] { urls.append(try await makeVideo(duration: d)) }
-        let takes = await Montage.analyze(urls) { _, _ in }
+        let takes = await Montage.analyze(urls, listen: false) { _, _ in }
         XCTAssertEqual(takes.count, 3)
         XCTAssertTrue(takes.allSatisfy { !$0.samples.isEmpty })
         var o = Montage.Options(); o.target = 9; o.title = "A cirurgia"; o.subtitle = "Parte 2"; o.ending = "Continua na Parte 3: depois da cirurgia"

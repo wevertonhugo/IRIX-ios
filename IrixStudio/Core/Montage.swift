@@ -14,6 +14,18 @@ enum Montage {
         var target: Double = 75   // duração alvo em segundos
         var clock = true
         var chapters = true
+        var listen = true         // transcrever a fala de cada take
+    }
+
+    /// espera no máximo `seconds`; se travar, segue com `fallback` (não depende do trabalho aceitar cancelamento)
+    static func race<T: Sendable>(_ seconds: Double, fallback: T, _ op: @escaping @Sendable () async -> T) async -> T {
+        final class Once: @unchecked Sendable { var done = false; let lock = NSLock()
+            func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true } }
+        let once = Once()
+        return await withCheckedContinuation { (c: CheckedContinuation<T, Never>) in
+            let work = Task { let v = await op(); if once.claim() { c.resume(returning: v) } }
+            Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); if once.claim() { work.cancel(); c.resume(returning: fallback) } }
+        }
     }
 
     struct Sample { var t: Double; var sharp: Double; var luma: Double; var motion: Double; var thumb: [Float] }
@@ -34,7 +46,7 @@ enum Montage {
 
     // MARK: análise
 
-    static func analyze(_ urls: [URL], progress: @escaping (String, Double) -> Void) async -> [Take] {
+    static func analyze(_ urls: [URL], listen: Bool = true, progress: @escaping (String, Double) -> Void) async -> [Take] {
         var out: [Take] = []
         for (k, u) in urls.enumerated() {
             progress("Analisando o take \(k + 1) de \(urls.count)", Double(k) / Double(max(1, urls.count)))
@@ -43,8 +55,8 @@ enum Montage {
             guard dur > 0.8 else { continue }
             var take = Take(url: u, created: await creationDate(asset, u), duration: dur)
             take.samples = await sampleFrames(asset, duration: dur)
-            if let audio = try? await AudioAnalysis.load(from: u), audio.duration > 0.5 {
-                let words = (try? await Transcriber.transcribe(audio, progress: { _ in })) ?? []
+            if listen, let audio = try? await AudioAnalysis.load(from: u), audio.duration > 0.5 {
+                let words: [Word] = await race(max(20, audio.duration * 1.5), fallback: []) { (try? await Transcriber.transcribe(audio, progress: { _ in })) ?? [] }
                 // fala de verdade: pelo menos 2 palavras (evita ruído virando "palavra")
                 take.words = words.count >= 2 ? words : []
             }

@@ -177,7 +177,7 @@ final class Studio: ObservableObject {
         var urls: [URL] = []
         setProgress("Montagem do dia: abrindo \(items.count) vídeos", 0.01)
         for it in items { if let m = try? await it.loadTransferable(type: PickedMovie.self) { urls.append(m.url) } }
-        let takes = await Montage.analyze(urls) { msg, pr in Task { @MainActor in self.setProgress("Montagem do dia: \(msg)", 0.02 + 0.3 * pr) } }
+        let takes = await Montage.analyze(urls, listen: o.listen) { msg, pr in Task { @MainActor in self.setProgress("Montagem do dia: \(msg)", 0.02 + 0.3 * pr) } }
         guard takes.count >= 2 else {
             busy = false; loadingSource = false; UIApplication.shared.isIdleTimerDisabled = false; BackgroundWork.shared.end(success: false)
             errorMessage = "Montagem do dia: preciso de pelo menos 2 vídeos válidos."; return
