@@ -424,10 +424,17 @@ enum TimelineBuilder {
                 teaser = Clip(srcIn: (min(a, W[f].start) * 1000).rounded() / 1000, srcOut: (max(b, W[l].end) * 1000).rounded() / 1000, sentenceId: snt.id, label: "teaser")
             }
         }
-        clips = splitLongClips(tr, clips, maxStatic: st.maxStatic, removed: removed)
+        if params.cutMode == "tudo" {
+            // montagem do dia: o vídeo já vem montado; nada é cortado
+            clips = [Clip(srcIn: 0, srcOut: (tr.duration * 1000).rounded() / 1000, sentenceId: an.sentences.first?.id)]
+            teaser = nil
+        } else {
+            clips = splitLongClips(tr, clips, maxStatic: st.maxStatic, removed: removed)
+        }
         if let t = teaser { clips.insert(t, at: 0) }
         assignTransitions(tr, plan, &clips, st)
         assignVisuals(tr, an, plan, &clips, st)
+        if params.cutMode == "tudo" { for i in clips.indices { clips[i].zoomStart = 1; clips[i].zoomEnd = 1; clips[i].sfx = nil } }
 
         let (tw, th) = params.aspect.size
         var tl = Timeline(sourceWidth: an.visual.width, sourceHeight: an.visual.height, width: tw, height: th, fps: an.visual.fps,

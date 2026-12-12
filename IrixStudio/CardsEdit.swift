@@ -144,8 +144,11 @@ struct CardsEditSheet: View {
                 if PackFxRenderer.isPack(cards[k].kind) {
                     Text("Efeito especial: \(PackFxRenderer.name(cards[k].kind))").font(.subheadline)
                 } else if StyleFxRenderer.isStyle(cards[k].kind) {
-                    Text("Estilo: \(StyleFxRenderer.info(cards[k].kind)?.name ?? cards[k].kind)").font(.subheadline)
-                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel"].contains(cards[k].kind) {
+                    Text("Estilo: \(StyleFxRenderer.name(cards[k].kind))").font(.subheadline)
+                    if cards[k].kind == "st_capitulo" { TextField("Número", text: $cards[k].tag) }
+                    if cards[k].kind == "st_abertura" { TextField("Subtítulo", text: $cards[k].sub) }
+                    if cards[k].kind == "st_fim" { TextField("Palavras em destaque", text: $cards[k].highlight) }
+                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel", "st_look"].contains(cards[k].kind) {
                         TextField("Texto", text: $cards[k].title, axis: .vertical)
                     }
                     if cards[k].kind == "st_titulo" {

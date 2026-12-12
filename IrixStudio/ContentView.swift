@@ -69,6 +69,8 @@ struct ContentView: View {
     @State private var showScript = false
     @State private var prompter: PrompterText?
     @State private var multi: [PhotosPickerItem] = []
+    @State private var pendingMulti: [PhotosPickerItem] = []
+    @State private var showMontage = false
     @State private var update: UpdateInfo?
     @State private var queueItems: [PhotosPickerItem] = []
     @State private var shareURL: URL?
@@ -213,7 +215,7 @@ struct ContentView: View {
                 }
             }
             .photosPicker(isPresented: $pickGallery, selection: $pick, matching: .videos, photoLibrary: .shared())
-            .photosPicker(isPresented: $pickMany, selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared())
+            .photosPicker(isPresented: $pickMany, selection: $multi, maxSelectionCount: 40, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared())
             .sheet(isPresented: $showProfileFull) { ProfileView(studio: studio, openSettings: { showSettings = true }, openReport: { showReport = true }) }
             .sheet(isPresented: $showEditorMore) { editorMoreSheet }
             .confirmationDialog("Velocidade do vídeo", isPresented: $showSpeed, titleVisibility: .visible) {
@@ -243,7 +245,16 @@ struct ContentView: View {
         .tint(irixAccent)
         .onChange(of: pick) { _, item in Task { await studio.load(item) } }
         .onChange(of: queueItems) { _, items in guard !items.isEmpty else { return }; let its = items; queueItems = []; Task { await studio.processQueue(its) } }
-        .onChange(of: multi) { _, items in guard !items.isEmpty else { return }; let its = items; multi = []; Task { await studio.mergeAndLoad(its) } }
+        .onChange(of: multi) { _, items in
+            guard !items.isEmpty else { return }
+            let its = items; multi = []
+            if its.count >= 2 { pendingMulti = its; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showMontage = true } }
+            else { Task { await studio.mergeAndLoad(its) } }
+        }
+        .sheet(isPresented: $showMontage) {
+            MontageSheet(count: pendingMulti.count, onMontage: { o in let its = pendingMulti; pendingMulti = []; Task { await studio.montage(its, o) } },
+                         onJoin: { let its = pendingMulti; pendingMulti = []; Task { await studio.mergeAndLoad(its) } })
+        }
     }
 
     /// edição que parou no meio
@@ -361,7 +372,7 @@ struct ContentView: View {
             Button("Escolher vídeo da galeria") { pickGallery = true }
             Button("Roteiro com IA") { scriptTopic = ""; showScript = true }
             Button("Vídeo narrado (áudio + imagens)") { showNarration = true }
-            Button("Juntar vários vídeos") { pickMany = true }
+            Button("Vários vídeos (montagem do dia)") { pickMany = true }
         }
     }
 
@@ -422,7 +433,7 @@ struct ContentView: View {
             Text("Biblioteca").font(.title2.weight(.bold)).foregroundStyle(.white)
             Text("Seus projetos. Abra um vídeo para editar, montar o carrossel ou trocar o B-roll.").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 10) {
-                PhotosPicker(selection: $multi, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { IXChip(icon: "square.stack.3d.up", title: "Juntar vídeos") }
+                PhotosPicker(selection: $multi, maxSelectionCount: 40, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { IXChip(icon: "square.stack.3d.up", title: "Juntar vídeos") }
                 PhotosPicker(selection: $queueItems, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .videos, photoLibrary: .shared()) { IXChip(icon: "list.number", title: "Fila de vídeos") }
             }.buttonStyle(.plain)
             ProjectsList(studio: studio)

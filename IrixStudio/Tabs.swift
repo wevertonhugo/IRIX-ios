@@ -138,3 +138,43 @@ struct MoreTab: View {
         }.buttonStyle(.plain)
     }
 }
+
+/// ao escolher vários vídeos: montagem do dia (a IA escolhe os melhores takes) ou juntar inteiros
+struct MontageSheet: View {
+    let count: Int
+    var onMontage: (Montage.Options) -> Void
+    var onJoin: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var o = Montage.Options()
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Montagem do dia", systemImage: "film.stack").font(.headline)
+                        Text("A IA analisa os \(count) vídeos, escolhe o melhor trecho de cada um (nítido, bem iluminado, sem tremer), põe em ordem de horário, cria capítulos e junta com transições suaves, visual de documentário, relógio e trilha. Takes com fala ficam inteiros, com legenda.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Textos (opcional)") {
+                    TextField("Título de abertura (vazio = a IA sugere)", text: $o.title)
+                    TextField("Subtítulo, ex.: Parte 2", text: $o.subtitle)
+                    TextField("Texto final, ex.: Continua na Parte 3", text: $o.ending)
+                }
+                Section("Ajustes") {
+                    HStack { Text("Duração"); Slider(value: $o.target, in: 30...150, step: 5); Text("\(Int(o.target)) s").monospacedDigit().frame(width: 48) }
+                    Toggle("Capítulos (ex.: 01 A CHEGADA)", isOn: $o.chapters)
+                    Toggle("Horário de cada cena no canto", isOn: $o.clock)
+                }
+                Section {
+                    Button { dismiss(); onMontage(o) } label: { Label("Fazer a montagem do dia", systemImage: "sparkles").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).tint(IX.violet)
+                    Button { dismiss(); onJoin() } label: { Text("Só juntar os vídeos inteiros").frame(maxWidth: .infinity) }
+                }
+            }
+            .scrollContentBackground(.hidden).background(IX.bg)
+            .navigationTitle("\(count) vídeos").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+        }
+    }
+}

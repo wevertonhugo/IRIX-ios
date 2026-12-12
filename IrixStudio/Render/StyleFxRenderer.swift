@@ -27,6 +27,9 @@ final class StyleFxRenderer {
     ]
     static func isStyle(_ kind: String) -> Bool { kind.hasPrefix("st_") }
     static func info(_ kind: String) -> Info? { items.first { $0.id == kind } }
+    /// camadas da montagem do dia (não aparecem na galeria; entram sozinhas na montagem)
+    static let montageNames = ["st_look": "Visual documentário", "st_hora": "Relógio", "st_capitulo": "Capítulo", "st_abertura": "Título de abertura", "st_fim": "Texto final"]
+    static func name(_ kind: String) -> String { info(kind)?.name ?? montageNames[kind] ?? kind }
 
     struct Img { var img: CIImage; var size: CGSize }
     struct Built {
@@ -59,7 +62,7 @@ final class StyleFxRenderer {
     func active(_ t: Double) -> Bool { built.contains { t >= $0.card.start && t < $0.card.end } }
 
     static func color(_ c: MotionCard) -> UIColor {
-        CaptionRenderer.color(hex: c.color ?? info(c.kind)?.color ?? MotionCards.defaultColor) ?? .orange
+        CaptionRenderer.color(hex: c.color ?? info(c.kind)?.color ?? (montageNames[c.kind] != nil ? "#E8B931" : MotionCards.defaultColor)) ?? .orange
     }
 
     /// prévia de um estilo num quadro (galeria de efeitos)
@@ -305,6 +308,39 @@ final class StyleFxRenderer {
             if !c.title.isEmpty {
                 b.lines = [text(c.title, Self.font(["Noteworthy-Bold", "MarkerFelt-Wide", "ChalkboardSE-Bold"], W * 0.075), col, shadow: false)]
             }
+        case "st_hora":
+            b.lines = [text(c.title, Self.font(["Montserrat-Medium", "AvenirNext-Medium"], W * 0.03, weight: .medium), UIColor.white.withAlphaComponent(0.85), shadow: true)]
+        case "st_capitulo":
+            b.lines = [text(c.tag, Self.font(["Montserrat-SemiBold", "AvenirNext-DemiBold"], W * 0.034, weight: .semibold), col, shadow: true),
+                       text(c.title.uppercased(), Self.font(["Montserrat-Bold", "AvenirNext-Bold"], W * 0.058, weight: .bold), .white, kern: W * 0.002, shadow: true)]
+        case "st_abertura":
+            b.lines = [text(c.title, Self.font(["Montserrat-SemiBold", "AvenirNext-DemiBold"], W * 0.07, weight: .semibold), .white, shadow: true)]
+            if !c.sub.isEmpty { b.lines.append(text(c.sub, Self.font(["Montserrat-Medium", "AvenirNext-Medium"], W * 0.036, weight: .medium), col, shadow: true)) }
+        case "st_fim":
+            // texto em até 2 linhas; a palavra depois de "na" ou a última em destaque na cor
+            let f = Self.font(["Montserrat-SemiBold", "AvenirNext-DemiBold"], W * 0.058, weight: .semibold)
+            let words = c.title.split(separator: " ").map(String.init)
+            let hi = c.highlight.isEmpty ? Set<String>() : Set(c.highlight.lowercased().split(separator: " ").map(String.init))
+            var lines: [[String]] = [[]]
+            for w in words {
+                let cand = (lines[lines.count - 1] + [w]).joined(separator: " ")
+                if NSAttributedString(string: cand, attributes: [.font: f]).size().width > W * 0.82, !lines[lines.count - 1].isEmpty { lines.append([w]) } else { lines[lines.count - 1].append(w) }
+            }
+            b.lines = lines.map { ws in
+                let a = NSMutableAttributedString()
+                for (k, w) in ws.enumerated() {
+                    let on = hi.contains(w.lowercased().trimmingCharacters(in: .punctuationCharacters))
+                    a.append(NSAttributedString(string: (k > 0 ? " " : "") + w, attributes: [.font: f, .foregroundColor: on ? col : UIColor.white]))
+                }
+                let sz = a.size(), pad = f.pointSize * 0.3
+                let size = CGSize(width: ceil(sz.width + pad * 2), height: ceil(sz.height + pad * 2))
+                let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+                let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+                    ctx.cgContext.setShadow(offset: CGSize(width: 0, height: 2), blur: f.pointSize * 0.25, color: UIColor.black.withAlphaComponent(0.7).cgColor)
+                    a.draw(at: CGPoint(x: pad, y: pad))
+                }
+                return Img(img: CIImage(cgImage: ui.cgImage!), size: size)
+            }
         case "st_dedo":
             if c.title.isEmpty && (c.icon.isEmpty || c.icon == "robo") {
                 b.models = [Fx3D.frames("robo", color: col, size: W * 0.24).compactMap { ui in ui.cgImage.map { Img(img: CIImage(cgImage: $0), size: ui.size) } }]
@@ -404,8 +440,16 @@ final class StyleFxRenderer {
 
     // MARK: quadro
 
+    /// várias camadas podem estar ativas ao mesmo tempo (ex.: visual + relógio + capítulo); o visual vem primeiro
     func apply(_ img0: CIImage, t: Double) -> CIImage {
-        guard let b = built.first(where: { t >= $0.card.start && t < $0.card.end }) else { return img0 }
+        let act = built.filter { t >= $0.card.start && t < $0.card.end }
+            .sorted { ($0.card.kind == "st_look" ? 0 : 1) < ($1.card.kind == "st_look" ? 0 : 1) }
+        var o = img0
+        for b in act { o = applyOne(b, o, t: t) }
+        return o
+    }
+
+    private func applyOne(_ b: Built, _ img0: CIImage, t: Double) -> CIImage {
         let img = img0.cropped(to: frame)
         let c = b.card, col = b.color
         let u = t - c.start, left = c.end - t
@@ -813,6 +857,54 @@ final class StyleFxRenderer {
             if let person { o = person.composited(over: o) }
             o = front.composited(over: o)
             o = alpha(place(counter, center: CGPoint(x: W * 0.06 + counter.size.width / 2, y: H * 0.86)), e).composited(over: o)
+            return o.cropped(to: frame)
+
+        case "st_look":
+            // visual de documentário: menos saturado, levemente quente e com vinheta forte
+            let base = img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.7, kCIInputContrastKey: 1.06, kCIInputBrightnessKey: -0.02])
+                .applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: 6000, y: 0)])
+                .applyingFilter("CIVignetteEffect", parameters: [kCIInputCenterKey: CIVector(x: W / 2, y: H / 2), kCIInputRadiusKey: H * 0.62, kCIInputIntensityKey: 0.85, "inputFalloff": 0.55])
+                .cropped(to: frame)
+            return base
+
+        case "st_hora":
+            guard let l = b.lines.first else { return img }
+            let a = Self.ease(u / 0.4) * min(1, left / 0.2)
+            return alpha(place(l, center: CGPoint(x: W * 0.93 - l.size.width / 2, y: H * 0.915)), a).composited(over: img).cropped(to: frame)
+
+        case "st_capitulo":
+            guard b.lines.count == 2 else { return img }
+            let a = Self.ease(u / 0.45) * min(1, left / 0.4)
+            let x0 = W * 0.07
+            let num = b.lines[0], tit = b.lines[1]
+            var o = alpha(place(num, center: CGPoint(x: x0 + num.size.width / 2 + CGFloat(1 - a) * -20, y: H * 0.91)), a).composited(over: img)
+            o = alpha(place(tit, center: CGPoint(x: x0 + tit.size.width / 2 + CGFloat(1 - a) * -30, y: H * 0.91 - num.size.height * 0.85)), a).composited(over: o)
+            // linha embaixo crescendo
+            let lw = W * 0.1 * CGFloat(Self.ease((u - 0.2) / 0.5))
+            if lw > 1 {
+                let line = CIImage(color: CIColor(color: col)).cropped(to: CGRect(x: x0 + W * 0.012, y: H * 0.91 - num.size.height * 0.85 - tit.size.height * 0.48, width: lw, height: W * 0.005))
+                o = alpha(line, a).composited(over: o)
+            }
+            return o.cropped(to: frame)
+
+        case "st_abertura":
+            var o = img
+            for (k, l) in b.lines.enumerated() {
+                let a = Self.ease((u - Double(k) * 0.35) / 0.5) * min(1, left / 0.4)
+                guard a > 0 else { continue }
+                let y = H * 0.6 - CGFloat(k) * (b.lines[0].size.height * 0.75) - CGFloat(1 - a) * 14
+                o = alpha(place(l, center: CGPoint(x: W / 2, y: y)), a).composited(over: o)
+            }
+            return o.cropped(to: frame)
+
+        case "st_fim":
+            var o = img
+            let a = Self.ease(u / 0.6)
+            let lh = (b.lines.first?.size.height ?? 0) * 0.78
+            let top = H * 0.48 + CGFloat(b.lines.count - 1) * lh / 2
+            for (k, l) in b.lines.enumerated() {
+                o = alpha(place(l, center: CGPoint(x: W / 2, y: top - CGFloat(k) * lh - CGFloat(1 - a) * 12)), a).composited(over: o)
+            }
             return o.cropped(to: frame)
 
         case "st_painel":

@@ -273,7 +273,7 @@ enum QA {
     /// revisão do vídeo pronto: re-transcreve o vídeo final (mensagem, sincronia das legendas, frases preservadas) e mede o resto
     static func review(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan, _ tl: Timeline, videoURL: URL, vision: VisionData?, retranscribe: Bool = true, audioStats: AudioEngine.Stats? = nil) async -> [QACheck] {
         var checks = staticChecks(tr, an, plan, tl, samples: [], sr: 16000).checks
-        let lost = plan.params.cutMode == "inteiro" ? [] : lostSpeech(tr, an, plan)
+        let lost = plan.params.cutMode == "inteiro" || plan.params.cutMode == "tudo" ? [] : lostSpeech(tr, an, plan)
         checks.append(QACheck(name: "nada_sumiu", criterion: "Toda frase gravada aparece no vídeo; só sai repetição cuja fala existe em outra frase que ficou (ou o que você mandou tirar)",
                               measured: lost.isEmpty ? "nenhuma frase perdida" : lost.map { "\"\($0.text.prefix(50))\"" }.joined(separator: "; "), passed: lost.isEmpty))
         let st = plan.style

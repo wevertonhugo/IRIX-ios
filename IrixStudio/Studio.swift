@@ -167,6 +167,53 @@ final class Studio: ObservableObject {
         await prepare()
     }
 
+    /// montagem do dia: a IA escolhe os melhores takes, ordena pelo horário, cria capítulos e monta com dissolves
+    var montageSilent = false
+    func montage(_ items: [PhotosPickerItem], _ o: Montage.Options) async {
+        guard items.count >= 2 else { await mergeAndLoad(items); return }
+        loadingSource = true; errorMessage = nil; busy = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        BackgroundWork.shared.begin("Montagem do dia")
+        var urls: [URL] = []
+        setProgress("Montagem do dia: abrindo \(items.count) vídeos", 0.01)
+        for it in items { if let m = try? await it.loadTransferable(type: PickedMovie.self) { urls.append(m.url) } }
+        let takes = await Montage.analyze(urls) { msg, pr in Task { @MainActor in self.setProgress("Montagem do dia: \(msg)", 0.02 + 0.3 * pr) } }
+        guard takes.count >= 2 else {
+            busy = false; loadingSource = false; UIApplication.shared.isIdleTimerDisabled = false; BackgroundWork.shared.end(success: false)
+            errorMessage = "Montagem do dia: preciso de pelo menos 2 vídeos válidos."; return
+        }
+        setProgress("Montagem do dia: escolhendo os melhores trechos", 0.33)
+        let (chosen, notes) = await Montage.choose(takes, o)
+        setProgress("Montagem do dia: a IA está organizando os capítulos", 0.36)
+        let plan = await Montage.organize(chosen, o, llm: settings.llm, notes: notes)
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("montagem_\(UUID().uuidString.prefix(6)).mov")
+        let cards: [MotionCard]
+        do {
+            cards = try await Montage.render(plan, o, to: out) { pr in Task { @MainActor in self.setProgress("Montagem do dia: juntando os takes com transições", 0.38 + 0.3 * pr) } }
+        } catch {
+            busy = false; loadingSource = false; UIApplication.shared.isIdleTimerDisabled = false; BackgroundWork.shared.end(success: false)
+            errorMessage = "Montagem do dia: \(error.localizedDescription)"; return
+        }
+        for u in urls { try? FileManager.default.removeItem(at: u) }
+        IrixLog.add("montagem do dia: \(takes.count) takes analisados, \(plan.takes.count) usados, \(plan.chapters.count) capítulos")
+        busy = false; loadingSource = false; UIApplication.shared.isIdleTimerDisabled = false; BackgroundWork.shared.end(success: true)
+        let hasSpeech = plan.takes.contains { $0.speech }
+        montageSilent = true
+        await loadFile(out)
+        montageSilent = false
+        guard prepared else { return }
+        var p = params
+        p.cutMode = "tudo"; p.hookMode = "off"; p.coldOpen = "off"; p.hookTitle = false; p.hookCaptionTop = false
+        p.broll = "off"; p.extraMedia = []; p.cards = true; p.cardsManual = cards; p.fx = false; p.styles = false; p.stickers = false
+        p.faceTracking = false; p.sfx = "off"; p.transitions = "off"; p.endCard = ""; p.progressBar = false; p.bgMode = ""
+        p.music = true; p.musicLevelDb = hasSpeech ? -18 : -15
+        p.captions = hasSpeech; p.captionStyle = "minima"; p.captionKeywords = true; p.captionKeyColor = "#E8B931"
+        p.grade = "neutral"; p.removeFillers = false; p.targetDuration = nil; p.speed = 1
+        await createVersion(label: "Montagem do dia", with: p)
+        let caps = plan.chapters.map { "\($0.title)" }.joined(separator: " · ")
+        chat.append(ChatMessage(fromUser: false, text: "Montagem do dia: usei \(plan.takes.count) de \(takes.count) takes, em ordem de horário" + (caps.isEmpty ? "" : ", com os capítulos \(caps)") + ". " + plan.notes.joined(separator: " ") + " Para mudar título, capítulos, horário ou o texto final, toque em Figurinha."))
+    }
+
     /// junta vários vídeos (na ordem escolhida) e abre como um só
     func mergeAndLoad(_ items: [PhotosPickerItem]) async {
         guard !items.isEmpty else { return }
@@ -307,7 +354,9 @@ final class Studio: ObservableObject {
             let audio = try await AudioAnalysis.load(from: src)
             samples16k = audio.samples
             setProgress("Transcrevendo a fala", 0.05)
-            let heard = try await Transcriber.transcribe(audio) { p in Task { @MainActor in self.setProgress("Transcrevendo a fala", 0.05 + 0.55 * p) } }
+            var heard = try await Transcriber.transcribe(audio) { p in Task { @MainActor in self.setProgress("Transcrevendo a fala", 0.05 + 0.55 * p) } }
+            // montagem do dia sem nenhuma fala: segue com uma marca vazia (nada é cortado e não há legenda)
+            if heard.isEmpty && montageSilent { heard = [Word(text: "…", start: 0.1, end: 0.35)] }
             guard !heard.isEmpty else { throw IrixError.noSpeech }
             // o que você já corrigiu antes sai certo sozinho
             let (words, vocabFixes) = Vocabulary.apply(heard)

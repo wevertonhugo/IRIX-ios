@@ -836,4 +836,43 @@ final class PipelineTests: XCTestCase {
         }
         print("FRAME_modelos_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
     }
+
+    /// montagem do dia: 3 takes viram 1 vídeo com dissolve e as camadas de documentário
+    func testMontage() async throws {
+        var urls: [URL] = []
+        for d in [4.0, 5.0, 6.0] { urls.append(try await makeVideo(duration: d)) }
+        let takes = await Montage.analyze(urls) { _, _ in }
+        XCTAssertEqual(takes.count, 3)
+        XCTAssertTrue(takes.allSatisfy { !$0.samples.isEmpty })
+        var o = Montage.Options(); o.target = 9; o.title = "A cirurgia"; o.subtitle = "Parte 2"; o.ending = "Continua na Parte 3: depois da cirurgia"
+        let (chosen, notes) = await Montage.choose(takes, o)
+        print("MONTAGEM notas:", notes, chosen.map { String(format: "%.1f-%.1f", $0.a, $0.b) })
+        XCTAssertGreaterThanOrEqual(chosen.count, 2)
+        var plan = await Montage.organize(chosen, o, llm: nil, notes: notes)
+        plan.chapters = [Montage.Chapter(index: 0, title: "A CHEGADA"), Montage.Chapter(index: 1, title: "A SALA")]
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("montagem_teste.mov")
+        let cards = try await Montage.render(plan, o, to: out) { _ in }
+        let dur = try await AVURLAsset(url: out).load(.duration).seconds
+        let expected = chosen.reduce(0) { $0 + $1.b - $1.a } - 0.45 * Double(chosen.count - 1)
+        print("MONTAGEM duração:", dur, "esperado ~", expected, "camadas:", cards.map(\.kind))
+        XCTAssertEqual(dur, expected, accuracy: 0.6)
+        XCTAssertTrue(cards.contains { $0.kind == "st_look" })
+        XCTAssertTrue(cards.contains { $0.kind == "st_capitulo" && $0.title == "A SALA" })
+        XCTAssertTrue(cards.contains { $0.kind == "st_fim" && $0.highlight == "Parte 3" })
+        // quadro com as camadas (relógio, capítulo, abertura e fim) sobre o vídeo montado
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: out)); gen.appliesPreferredTrackTransform = true
+        let cg = try await gen.image(at: CMTime(seconds: 1.5, preferredTimescale: 600)).image
+        var tl = Timeline(sourceWidth: 1080, sourceHeight: 1920, width: 1080, height: 1920, fps: 30, clips: [])
+        var hora = MotionCard(kind: "st_hora", start: 0, end: 10, push: 0); hora.title = "08:00"
+        var cap = MotionCard(kind: "st_capitulo", start: 0, end: 10, push: 0); cap.title = "A SALA"; cap.tag = "04"
+        var fim = MotionCard(kind: "st_fim", start: 0, end: 10, push: 0); fim.title = "Continua na Parte 3: depois da cirurgia"; fim.highlight = "Parte 3"
+        tl.cards = [MotionCard(kind: "st_look", start: 0, end: 10, push: 0), hora, cap, fim]
+        let r = StyleFxRenderer(tl)
+        let base = CIImage(cgImage: cg)
+        let img = r.apply(base.transformed(by: CGAffineTransform(scaleX: 1080 / base.extent.width, y: 1920 / base.extent.height)), t: 2)
+        let ctx = CIContext()
+        let shot = ctx.createCGImage(img, from: CGRect(x: 0, y: 0, width: 1080, height: 1920))!
+        let ui = UIGraphicsImageRenderer(size: CGSize(width: 405, height: 720)).image { _ in UIImage(cgImage: shot).draw(in: CGRect(x: 0, y: 0, width: 405, height: 720)) }
+        print("FRAME_montagem_BEGIN" + ui.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
+    }
 }
