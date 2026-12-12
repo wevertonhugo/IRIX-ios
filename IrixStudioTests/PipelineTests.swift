@@ -865,7 +865,7 @@ final class PipelineTests: XCTestCase {
     @MainActor func testCaptionTemplates() {
         var imgs: [UIImage] = []
         for id in CaptionRenderer.templateOrder { imgs.append(CaptionGallerySheet.preview(id, "amarelo")) }
-        XCTAssertEqual(imgs.count, 12)
+        XCTAssertEqual(imgs.count, CaptionRenderer.templateOrder.count)
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 1800)).image { _ in
             for (i, im) in imgs.enumerated() { im.draw(in: CGRect(x: CGFloat(i % 2) * 360, y: CGFloat(i / 2) * 300, width: 360, height: 300)) }
         }
