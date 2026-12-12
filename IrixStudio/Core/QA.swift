@@ -135,7 +135,8 @@ enum QA {
             if !contNext {
                 let next: Word? = l + 1 < W.count ? W[l + 1] : nil
                 let lo = max(W[l].start + 0.1, W[l].end - 0.1)
-                let hi = next.map { min($0.end - 0.06, W[l].end + 0.6) } ?? min(dur, W[l].end + 0.8)
+                // a palavra seguinte foi tirada (por você ou como repetição): o corte não pode entrar nela
+                let hi = next.map { removed.contains(l + 1) ? min($0.start - 0.02, W[l].end + 0.6) : min($0.end - 0.06, W[l].end + 0.6) } ?? min(dur, W[l].end + 0.8)
                 if hi > lo {
                     var cut: Double
                     if let p = pauses(lo, hi).first {
@@ -151,7 +152,7 @@ enum QA {
             let contPrev = i > 0 && abs(tl.clips[i - 1].srcOut - c.srcIn) < 0.03
             if !contPrev {
                 let prev: Word? = f > 0 ? W[f - 1] : nil
-                let lo = prev.map { max($0.start + 0.06, W[f].start - 0.6) } ?? max(0, W[f].start - 0.8)
+                let lo = prev.map { removed.contains(f - 1) ? max($0.end + 0.02, W[f].start - 0.6) : max($0.start + 0.06, W[f].start - 0.6) } ?? max(0, W[f].start - 0.8)
                 let hi = min(W[f].end - 0.08, W[f].start + 0.1)
                 if hi > lo {
                     var cut: Double

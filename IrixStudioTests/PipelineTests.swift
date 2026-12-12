@@ -902,4 +902,40 @@ final class PipelineTests: XCTestCase {
         let ui = UIGraphicsImageRenderer(size: CGSize(width: 405, height: 720)).image { _ in UIImage(cgImage: shot).draw(in: CGRect(x: 0, y: 0, width: 405, height: 720)) }
         print("FRAME_montagem_BEGIN" + ui.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
     }
+
+    /// excluir um trecho na timeline e salvar: o trecho não pode voltar no vídeo novo
+    func testTimelineDeleteSticks() {
+        let tr = transcript()
+        let an = analysis(tr)
+        let sr = 16000.0
+        var samples = [Float](repeating: 0.0005, count: Int((tr.duration + 1) * sr))
+        for w in tr.words { for k in Int(w.start * sr)..<min(samples.count, Int(w.end * sr)) { samples[k] = Float(0.3 * sin(Double(k) * 0.09)) } }
+        for (label, cfg) in [("padrao", { (p: inout EditParams) in }), ("melhor_parte", { (p: inout EditParams) in p.retakesStrict = true }),
+                             ("sem_gancho", { (p: inout EditParams) in p.hookMode = "off" }), ("inteiro", { (p: inout EditParams) in p.cutMode = "inteiro" })] as [(String, (inout EditParams) -> Void)] {
+            var p = EditParams(); cfg(&p)
+            func make(_ p: EditParams) -> Timeline {
+                let plan = Director.buildPlan(tr, an, p, vision: nil)
+                var t = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+                _ = QA.prefix(tr, an, plan, &t, samples: samples, sr: sr, vision: nil)
+                return t
+            }
+            let tl1 = make(p)
+            let starts = tl1.clipOutStarts()
+            // apaga o trecho do meio (como a timeline: entre dois cortes) e depois um pedaço de dentro de outro trecho
+            let k = min(tl1.clips.count - 1, max(tl1.clips.firstIndex { $0.label != "teaser" } ?? 0, tl1.clips.count / 2))
+            var a = starts[k], b = starts[k] + tl1.clips[k].duration
+            if tl1.clips.count == 1 { a = tl1.duration * 0.4; b = tl1.duration * 0.6 }
+            let gone = tr.words.indices.filter { i in
+                let mid = (tr.words[i].start + tr.words[i].end) / 2
+                return zip(tl1.clips, starts).contains { c, o in c.srcIn <= mid && mid <= c.srcOut && o + (mid - c.srcIn) > a + 0.02 && o + (mid - c.srcIn) < b - 0.02 }
+            }
+            let (drops, gaps) = Studio.manualCut(tl1, tr.words, a, b)
+            var p2 = p; p2.dropRanges += drops; p2.cutGaps += gaps
+            let tl2 = make(p2)
+            let back = gone.filter { i in let mid = (tr.words[i].start + tr.words[i].end) / 2; return tl2.clips.contains { $0.label != "teaser" && $0.srcIn <= mid && mid <= $0.srcOut } }
+            print("TIMELINE_DEL", label, String(format: "%.2f→%.2f apagado %.2f-%.2f", tl1.duration, tl2.duration, a, b), "palavras:", gone.map { tr.words[$0].text }, "voltaram:", back.map { tr.words[$0].text }, "drops", drops, "gaps", gaps)
+            XCTAssertTrue(back.isEmpty, "\(label): palavras apagadas voltaram: \(back.map { tr.words[$0].text })")
+            XCTAssertLessThan(tl2.duration, tl1.duration - 0.6 * (b - a), "\(label): o vídeo não encurtou")
+        }
+    }
 }

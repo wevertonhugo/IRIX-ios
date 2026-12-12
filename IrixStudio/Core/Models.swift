@@ -105,6 +105,7 @@ struct EditParams: Codable {
     var highlightFinal = false
     var preservePhrases: [String] = []
     var forceKeep: [Int] = []
+    var keepMarksV2: Bool? = nil            // forceKeep só tem o que você mandou manter (sem as marcas automáticas antigas)
     var forceDrop: [Int] = []
     var textFixes: [String: String] = [:]
     var sfx = "auto"                        // auto | off | on

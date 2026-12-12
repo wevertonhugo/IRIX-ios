@@ -421,17 +421,23 @@ final class Studio: ObservableObject {
             setProgress("\(vid): Diretor criativo planejando a edição", 0.02)
             if samples16k.isEmpty, let src = sourceURL, let audio = try? await AudioAnalysis.load(from: src) { samples16k = audio.samples }
             let samples = samples16k
+            // versões antigas guardavam em "manter" as frases que o revisor trazia de volta (inclusive tentativas erradas):
+            // com "escolher a melhor parte", essas marcas antigas são descartadas uma vez
+            if p.retakesStrict && p.keepMarksV2 != true { p.forceKeep = [] }
+            p.keepMarksV2 = true
             // nada do que você gravou pode sumir: frase tirada como repetição sem ter outra versão volta para o vídeo
+            // (só nesta edição; não fica gravado como "manter", para não prender uma tentativa errada nas próximas)
+            var autoKeep: [Int] = []
             if p.cutMode != "inteiro" {
                 let lost = QA.lostSpeech(tr, an, Director.buildPlan(tr, an, p, vision: vision))
                 if !lost.isEmpty {
-                    p.forceKeep.append(contentsOf: lost.map(\.sid).filter { !p.forceKeep.contains($0) })
+                    autoKeep = lost.map(\.sid).filter { !p.forceKeep.contains($0) }
                     let names = lost.map { "\"" + String($0.text.prefix(60)) + "\"" }.joined(separator: ", ")
                     notes.append("Revisor: \(lost.count == 1 ? "a frase" : "as frases") \(names) ia sumir (tratada como repetição, mas não aparece em outro ponto). Mantida no vídeo.")
                     chat.append(ChatMessage(fromUser: false, text: notes.last!))
                 }
             }
-            let pKept = p
+            let pKept: EditParams = { var q = p; q.forceKeep += autoKeep; return q }()
             let built = await Task.detached { () -> (EditPlan, Timeline, [String]) in
                 let p = pKept
                 let plan = Director.buildPlan(tr, an, p, vision: vision)
@@ -1085,11 +1091,8 @@ final class Studio: ObservableObject {
         if let id = currentId { select(id) }
     }
 
-    // MARK: edições na tela (porte de main_window: drop_out_range, move_broll_item, delete_caption, remove_sfx)
-    func dropOutRange(_ a: Double, _ b: Double, _ desc: String) {
-        guard let tl = editTl, let words = tr?.words else { return }
-        let teaser = zip(tl.clips, tl.clipOutStarts()).contains { $0.0.label == "teaser" && $0.1 < b - 0.05 && a < $0.1 + $0.0.duration - 0.05 }
-        if teaser { screenEdit("remover o gancho de abertura") { $0.hookMode = "off" }; return }
+    /// trecho [a, b] do vídeo editado → faixas do vídeo original a tirar (palavras inteiras) e vãos sem fala a cortar
+    nonisolated static func manualCut(_ tl: Timeline, _ words: [Word], _ a: Double, _ b: Double) -> (drops: [[Double]], gaps: [[Double]]) {
         var rngs: [[Double]] = []
         for (c, o) in zip(tl.clips, tl.clipOutStarts()) {
             let oa = max(a, o), ob = min(b, o + c.duration)
@@ -1106,6 +1109,15 @@ final class Studio: ObservableObject {
             guard let f = inside.first, let l = inside.last else { return nil }
             return [f.start - 0.01, l.end + 0.01]
         }
+        return (snapped, gaps)
+    }
+
+    // MARK: edições na tela (porte de main_window: drop_out_range, move_broll_item, delete_caption, remove_sfx)
+    func dropOutRange(_ a: Double, _ b: Double, _ desc: String) {
+        guard let tl = editTl, let words = tr?.words else { return }
+        let teaser = zip(tl.clips, tl.clipOutStarts()).contains { $0.0.label == "teaser" && $0.1 < b - 0.05 && a < $0.1 + $0.0.duration - 0.05 }
+        if teaser { screenEdit("remover o gancho de abertura") { $0.hookMode = "off" }; return }
+        let (snapped, gaps) = Studio.manualCut(tl, words, a, b)
         guard !snapped.isEmpty || !gaps.isEmpty else { return }
         screenEdit(desc) { p in
             for x in snapped where !p.dropRanges.contains(x) { p.dropRanges.append(x) }
