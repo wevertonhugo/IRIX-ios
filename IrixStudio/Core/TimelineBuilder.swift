@@ -426,7 +426,15 @@ enum TimelineBuilder {
         }
         if params.cutMode == "tudo" {
             // montagem do dia: o vídeo já vem montado; nada é cortado
-            clips = [Clip(srcIn: 0, srcOut: (tr.duration * 1000).rounded() / 1000, sentenceId: an.sentences.first?.id)]
+            // só sai o que você excluiu na timeline
+            var keep: [(Double, Double)] = [(0, tr.duration)]
+            for r in (params.dropRanges + params.cutGaps).filter({ $0.count == 2 && $0[1] > $0[0] }) {
+                keep = keep.flatMap { k -> [(Double, Double)] in
+                    if r[1] <= k.0 || r[0] >= k.1 { return [k] }
+                    return [(k.0, r[0]), (r[1], k.1)].filter { $0.1 - $0.0 > 0.1 }
+                }
+            }
+            clips = keep.map { Clip(srcIn: ($0.0 * 1000).rounded() / 1000, srcOut: ($0.1 * 1000).rounded() / 1000, sentenceId: an.sentences.first?.id) }
             teaser = nil
         } else {
             clips = splitLongClips(tr, clips, maxStatic: st.maxStatic, removed: removed)

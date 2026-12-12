@@ -783,7 +783,8 @@ struct EditorOptions: View {
             group("Cortes") {
                 Picker("O que cortar", selection: p.cutMode) { Text("Edição completa").tag("auto"); Text("Vídeo inteiro (só silêncios)").tag("inteiro") }.pickerStyle(.segmented)
                 if studio.params.cutMode == "inteiro" {
-                    Text("Toda a fala fica, na ordem em que você gravou. Saem só os silêncios.").font(.caption2).foregroundStyle(.secondary)
+                    Text("Toda a fala fica, na ordem em que você gravou. Saem só os silêncios (e as tentativas erradas, se marcar abaixo).").font(.caption2).foregroundStyle(.secondary)
+                    Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: Binding(get: { studio.params.retakesStrict }, set: { studio.params.retakesStrict = $0; if $0 { studio.params.forceKeep = [] } }))
                     Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 } else {
                 Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: Binding(get: { studio.params.retakesStrict }, set: { studio.params.retakesStrict = $0; if $0 { studio.params.forceKeep = [] } }))

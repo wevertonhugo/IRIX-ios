@@ -118,6 +118,14 @@ final class PipelineTests: XCTestCase {
         XCTAssertFalse(keptE.contains { $0.contains("caminhada") })
         XCTAssertTrue(keptE.contains { $0.contains("corrida") })
         XCTAssertTrue(QA.lostSpeech(trE, anE, planE).isEmpty, "a tentativa errada não pode voltar pelo revisor")
+        // também no modo "toda a fala fica"
+        var pw2 = pe; pw2.cutMode = "inteiro"
+        let keptW = Director.buildPlan(trE, anE, pw2, vision: nil).order.map { sid in anE.sentences.first { $0.id == sid }!.text }
+        print("TAKES_INTEIRO", keptW)
+        XCTAssertFalse(keptW.contains { $0.contains("caminhada") })
+        // marcas antigas de "manter" não seguram a tentativa errada
+        var po = pe; po.forceKeep = [anE.sentences.first { $0.text.contains("caminhada") }!.id]
+        print("TAKES_MARCA_ANTIGA (só some depois da migração no Studio)", Director.buildPlan(trE, anE, po, vision: nil).order)
         // gancho digitado: só o trecho abre o vídeo
         let sid = an.sentences.first { $0.text.contains("sabia") }!.id
         let wi = tr.words.firstIndex { $0.text == "três" }!

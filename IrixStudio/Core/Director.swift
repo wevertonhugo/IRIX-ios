@@ -194,17 +194,19 @@ enum Director {
         let whole = params.cutMode == "inteiro"
         // palavras e frases só saem se você marcar "remover vícios de linguagem"; sem isso, só as pausas são cortadas
         let clean = params.removeFillers == true || params.retakesStrict     // "escolher a melhor parte" também libera tirar as regravações
-        let (strict, bestTakes) = params.retakesStrict && !whole ? strictRetakes(tr, an, vision: vision) : ([:], Set<Int>())
+        // "escolher a melhor parte" vale também no modo "toda a fala fica" (só saem as tentativas repetidas/erradas)
+        let retakesOn = params.retakesStrict && params.cutMode != "tudo"
+        let (strict, bestTakes) = retakesOn ? strictRetakes(tr, an, vision: vision) : ([:], Set<Int>())
 
         for s in an.sentences {
             let pres = params.preservePhrases.contains { containsPhrase(s.text, $0) } || params.forceKeep.contains(s.id)
             if pres { preserved.insert(s.id) }
             if params.forceDrop.contains(s.id) {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Removida manualmente na timeline", ref: s.id))
-            } else if whole || !clean {
-                kept.append(s.id)
             } else if !pres, let why = strict[s.id] {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: why, ref: s.id))
+            } else if whole || !clean {
+                kept.append(s.id)
             } else if !pres && s.has("false_start") {
                 dec.append(Decision(action: "drop", start: s.start, end: s.end, reason: "Falso começo / comentário de gravação: \"\(s.text)\"", ref: s.id))
             } else if bestTakes.contains(s.id) {
@@ -275,7 +277,7 @@ enum Director {
         }
 
         // recomeços no meio da frase
-        if params.retakesStrict && !whole {
+        if retakesOn {
             let prot = Set(an.sentences.filter { preserved.contains($0.id) }.flatMap(\.wordIdx))
             let keptSet = Set(order)
             let sidOfW = TimelineBuilder.wordSentenceMap(an)

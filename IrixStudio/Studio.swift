@@ -1532,6 +1532,13 @@ final class Studio: ObservableObject {
     }
 
     func saveToPhotos() async -> String? {
+        // mexidas na timeline que ainda não viraram vídeo (trecho excluído, aparado…): grava o vídeo novo antes de exportar
+        while busy { try? await Task.sleep(nanoseconds: 300_000_000) }
+        if changes.contains(where: { $0.screen }) {
+            autoTask?.cancel(); liveTask?.cancel()
+            await applyScreenEdits()
+            while busy { try? await Task.sleep(nanoseconds: 300_000_000) }
+        }
         guard current != nil, let url = await deliverableURL() else { errorMessage = "Não achei o vídeo pronto para salvar."; return nil }
         if savedToPhotos, let s = savedAsset, s.url == url { return s.id }
         // copia para um nome fixo (o arquivo de trabalho pode ser trocado durante a gravação nas Fotos)
