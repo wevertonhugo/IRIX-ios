@@ -85,6 +85,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     }
 
     private func configure() {
+        session.automaticallyConfiguresApplicationAudioSession = false
+        AudioRoute.record()
         session.beginConfiguration()
         session.sessionPreset = .hd1920x1080
         session.inputs.forEach { session.removeInput($0) }
@@ -160,6 +162,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         if singleSession == nil { singleSession = session }
         if session.isRunning { session.stopRunning() }
         let ms = AVCaptureMultiCamSession()
+        ms.automaticallyConfiguresApplicationAudioSession = false
+        AudioRoute.record()
         ms.beginConfiguration()
         for (dev, inp, out) in [(back, bIn, dualBackOut), (frontDev, fIn, dualFrontOut)] {
             if let f = bestMultiCamFormat(dev) { try? dev.lockForConfiguration(); dev.activeFormat = f; dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30); dev.unlockForConfiguration() }
@@ -194,7 +198,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         ms.startRunning()
         return ms.isRunning
     }
-    func shutdown() { stopVoice(); queue.async { if self.session.isRunning { self.session.stopRunning() } } }
+    func shutdown() { stopVoice(); queue.async { if self.session.isRunning { self.session.stopRunning() }; DispatchQueue.main.async { AudioRoute.playback() } } }
 
     // MARK: gravação
     func start() {

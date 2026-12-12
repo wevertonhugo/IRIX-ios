@@ -705,7 +705,7 @@ struct FreeMusicSheet: View {
     private func toggle(_ t: FreeTrack) {
         if playing == t.id { player?.pause(); playing = nil; return }
         guard let u = URL(string: t.url) else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        AudioRoute.playback()
         player = AVPlayer(url: u); player?.play(); playing = t.id
     }
 

@@ -25,6 +25,13 @@ enum Director {
         return deps
     }
 
+    /// "errei", "desculpa", "peraí", "de novo"… em qualquer ponto da fala: sinal de que a tentativa deu errado
+    static let errRegex = try! NSRegularExpression(pattern: #"\b(errei|errou|erro meu|desculpa|desculpe|perdao|perdão|pera[ií]?|espera a[ií]|calma a[ií]|opa|ops|de novo|denovo|recome[cç]ar|recome[cç]ando|n[aã]o,? n[aã]o)\b"#, options: [.caseInsensitive])
+    static func hasErrMarker(_ text: String) -> Bool {
+        let t = TextUtil.norm(text)
+        return errRegex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+
     /// nota de uma tentativa: completa, fluida (sem "ãh", sem travadas) e com boa imagem; a mais recente ganha no empate
     static func takeScore(_ tr: Transcript, _ s: Sentence, maxWords: Int, order: Int, vision: VisionData?) -> Double {
         let idx = s.wordIdx
@@ -33,8 +40,10 @@ enum Director {
         var sc = 0.6 * min(1, Double(idx.count) / Double(max(1, maxWords)))
         sc -= 0.07 * Double(s.fillerWordIdx.count) + 0.08 * Double(gaps)
         if s.has("false_start") { sc -= 0.3 }
+        if hasErrMarker(s.text) { sc -= 0.4 }                 // tentativa em que você disse "errei", "de novo"…
         if let vision { sc += 0.25 * vision.takeQuality(s.start, s.end).score }
-        return sc + 0.04 * Double(order)
+        // quem erra repete até acertar: a tentativa mais recente ganha mais peso
+        return sc + 0.1 * Double(order)
     }
 
     /// "escolha a melhor parte quando eu errar": junta todas as tentativas da mesma fala (parecidas, não só idênticas,
@@ -45,7 +54,13 @@ enum Director {
         let S = an.sentences
         func words(_ t: String) -> [String] { TextUtil.norm(t).split(separator: " ").map(String.init) }
         func content(_ t: String) -> Set<String> { Set(words(t).filter { !TextUtil.stopwords.contains($0) && $0.count > 2 }) }
-        func similar(_ a: Sentence, _ b: Sentence) -> (Bool, Double) {
+        /// palavras de conteúdo de x que aparecem em y, aceitando parecidas ("supermercado" x "mercado", "fiz" x "fizemos")
+        func fuzzyCover(_ x: Set<String>, _ y: Set<String>) -> Double {
+            guard !x.isEmpty else { return 0 }
+            let hit = x.filter { w in y.contains(w) || y.contains { v in fuzzyWord(w, v) } }
+            return Double(hit.count) / Double(x.count)
+        }
+        func similar(_ a: Sentence, _ b: Sentence, errBetween: Bool = false) -> (Bool, Double) {
             let wa = words(a.text), wb = words(b.text)
             guard wa.count >= 2, wb.count >= 2 else { return (false, 0) }
             let ratio = SeqMatch.ratio(wa.joined(separator: " "), wb.joined(separator: " "))
@@ -58,18 +73,28 @@ enum Director {
             let (sh, lg) = wa.count <= wb.count ? (wa, wb) : (wb, wa)
             let contained = Double(SeqTokens.blocks(sh, lg).reduce(0) { $0 + $1.size }) / Double(sh.count)
             var ok = ratio >= 0.7 || (sameOpen && (ratio >= 0.45 || contained >= 0.7)) || (cover >= 0.8 && small >= 2 && ratio >= 0.5) || (contained >= 0.85 && sh.count >= 3)
-            // frases parecidas mas com assunto diferente ("não é sobre dinheiro" / "não é sobre fama") não são regravação
-            if small > 0 && cover < 0.6 { ok = false }
+            // frases parecidas mas com assunto diferente ("não é sobre dinheiro" / "não é sobre fama") não são regravação;
+            // mas errar uma palavra ("supermercado" → "mercado") ou parar no meio continua sendo a mesma fala
+            let (cs, cl) = ca.count <= cb.count ? (ca, cb) : (cb, ca)
+            let fcover = fuzzyCover(cs, cl)
+            if small > 0 && cover < 0.6 && fcover < 0.6 && !(errBetween && (sameOpen || ratio >= 0.45)) { ok = false }
+            if small > 0 && fcover >= 0.6 && (sameOpen || ratio >= 0.55) { ok = true }
+            // você avisou que errou ("errei", "de novo") e recomeçou parecido
+            if errBetween && (sameOpen || ratio >= 0.45 || fcover >= 0.5 || contained >= 0.6) { ok = true }
             return (ok, ratio)
         }
         var used = Set<Int>()
         for (i, a) in S.enumerated() where !used.contains(a.id) {
             var group = [a]
             var simMax = 0.0
-            for b in S.dropFirst(i + 1).prefix(6) where !used.contains(b.id) {
-                if b.start - a.end > 45 { break }
-                let (ok, r) = similar(group.last!, b)
-                let (ok2, r2) = similar(a, b)
+            var errSeen = hasErrMarker(a.text) || a.has("false_start")
+            for b in S.dropFirst(i + 1).prefix(8) where !used.contains(b.id) {
+                if b.start - a.end > 60 { break }
+                // um "errei"/"de novo" sozinho entre as tentativas não é tentativa, mas avisa que a próxima é regravação
+                if b.has("false_start") && TextUtil.norm(b.text).split(separator: " ").count <= 4 { errSeen = true; continue }
+                let (ok, r) = similar(group.last!, b, errBetween: errSeen)
+                let (ok2, r2) = similar(a, b, errBetween: errSeen)
+                if hasErrMarker(b.text) { errSeen = true }
                 if ok || ok2 { group.append(b); simMax = max(simMax, r, r2) }
             }
             guard group.count > 1 else { continue }
@@ -88,6 +113,18 @@ enum Director {
     }
 
     /// recomeços dentro da mesma frase ("eu fui no... eu fui no mercado"): sai a tentativa interrompida
+    /// palavras parecidas: erro de uma palavra por outra próxima ("supermercado"/"mercado", "fiz"/"fizemos")
+    static func fuzzyWord(_ w: String, _ v: String) -> Bool {
+        w == v || SeqMatch.ratio(w, v) >= 0.7 || (min(w.count, v.count) >= 4 && (w.hasPrefix(v) || v.hasPrefix(w) || w.hasSuffix(v) || v.hasSuffix(w)))
+    }
+    static func fuzzyFrac(_ xs: [String], _ ys: [String]) -> Double {
+        xs.isEmpty ? 0 : Double(xs.filter { w in ys.contains { fuzzyWord(w, $0) } }.count) / Double(xs.count)
+    }
+
+    static func repeatedFrac(_ xs: [String], _ later: Set<String>) -> Double {
+        xs.isEmpty ? 0 : Double(xs.filter { later.contains($0) }.count) / Double(xs.count)
+    }
+
     static func restarts(_ tr: Transcript, protected: Set<Int>) -> [(Int, Int)] {
         let W = tr.words.map { TextUtil.stripAccents(TextUtil.norm($0.text)) }
         var out: [(Int, Int)] = []
@@ -95,7 +132,7 @@ enum Director {
         while i < W.count - 2 {
             var hit: (Int, Int)? = nil
             var j = i + 1
-            while j < W.count && tr.words[j].start - tr.words[i].start <= 10 && j - i <= 25 {
+            while j < W.count && tr.words[j].start - tr.words[i].start <= 18 && j - i <= 45 {
                 var k = 0
                 while j + k < W.count && i + k < j && W[i + k] == W[j + k] { k += 1 }
                 let contentHits = (0..<k).filter { !TextUtil.stopwords.contains(W[i + $0]) && W[i + $0].count > 2 }.count
@@ -108,7 +145,14 @@ enum Director {
                     let tailContent = tail.filter { !TextUtil.stopwords.contains($0) && !TextUtil.fillersAlways.contains($0) && $0.count > 2 }
                     let repeated = !tailContent.isEmpty && Double(tailContent.filter { later.contains($0) }.count) / Double(tailContent.count) >= 0.7
                     let nextWord = j + k < W.count ? W[j + k] : ""
-                    let aborted = tail.isEmpty || tail.allSatisfy { TextUtil.fillersAlways.contains($0) }
+                    // a 1ª tentativa trocou uma palavra ("fui no supermercado… fui no mercado comprar") e a 2ª segue parecida
+                    let tailStr = tail.joined(separator: " ")
+                    let laterWords = Array(W[min(W.count, j + k)..<min(W.count, j + k + tail.count + 3)])
+                    let laterStr = laterWords.joined(separator: " ")
+                    let pause = tr.words[j].start - tr.words[j - 1].end
+                    let fuzzyRedo = !tail.isEmpty && tail.count <= 10 && (SeqMatch.ratio(tailStr, laterStr) >= 0.6 || fuzzyFrac(tailContent, laterWords) >= 0.5 || (repeatedFrac(tailContent, later) >= 0.4 && pause >= 0.25))
+                    let marker = hasErrMarker(tailStr) || hasErrMarker(W[max(i, j - 3)..<j].joined(separator: " "))
+                    let aborted = tail.isEmpty || tail.allSatisfy { TextUtil.fillersAlways.contains($0) } || marker || fuzzyRedo
                         || (tail.count == 1 && tail[0].count >= 2 && nextWord.hasPrefix(tail[0]) && nextWord != tail[0])   // palavra cortada no meio
                     if aborted || repeated { hit = (i, j - 1) }
                     break

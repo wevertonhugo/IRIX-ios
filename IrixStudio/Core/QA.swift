@@ -171,7 +171,9 @@ enum QA {
     /// sua regra: tudo o que você gravou aparece no vídeo. Uma frase tirada como "repetição" ou "melhor take" só pode sair
     /// se o conteúdo dela estiver mesmo em outra frase que ficou. Devolve as frases que sumiriam sem ter outra versão.
     static func lostSpeech(_ tr: Transcript, _ an: Analysis, _ plan: EditPlan) -> [(sid: Int, text: String)] {
-        let deliberate = ["Removida manualmente", "Falso começo", "Fora do assunto", "Duração alvo"]
+        var deliberate = ["Removida manualmente", "Falso começo", "Fora do assunto", "Duração alvo"]
+        // "escolher a melhor parte": a tentativa errada sai mesmo tendo palavras que a certa não tem (era justamente o erro)
+        if plan.params.retakesStrict { deliberate += ["Gravação repetida", "Repetição", "Melhor take"] }
         let dropped = plan.decisions.filter { d in d.action == "drop" && d.ref != nil && !deliberate.contains { d.reason.hasPrefix($0) } }.compactMap(\.ref)
         guard !dropped.isEmpty else { return [] }
         let removed = TimelineBuilder.removedWordSet(plan)

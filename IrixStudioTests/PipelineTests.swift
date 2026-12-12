@@ -91,6 +91,33 @@ final class PipelineTests: XCTestCase {
         let rs = Director.restarts(Transcript(words: ws, duration: t + 0.5), protected: [])
         print("RECOMECOS", rs)
         XCTAssertEqual(rs.count, 1); XCTAssertEqual(rs.first?.0, 0); XCTAssertEqual(rs.first?.1, 2)
+        // errou uma palavra no meio e refez sem pausa de frase
+        func words(_ list: [String], pauseAt: Int = -1) -> Transcript {
+            var ws: [Word] = []; var t = 0.2
+            for (k, w) in list.enumerated() { if k == pauseAt { t += 0.6 }; ws.append(Word(text: w, start: t, end: t + 0.25)); t += 0.32 }
+            return Transcript(words: ws, duration: t + 0.5)
+        }
+        let r2 = Director.restarts(words(["eu", "fui", "no", "supermercado", "eu", "fui", "no", "mercado", "comprar", "pão."], pauseAt: 4), protected: [])
+        print("RECOMECO_TROCA", r2); XCTAssertEqual(r2.first?.0, 0); XCTAssertEqual(r2.first?.1, 3)
+        let r3 = Director.restarts(words(["hoje", "eu", "vou", "mostrar", "errei", "hoje", "eu", "vou", "te", "mostrar", "três", "dicas."]), protected: [])
+        print("RECOMECO_ERREI", r3); XCTAssertEqual(r3.first?.0, 0); XCTAssertEqual(r3.first?.1, 4)
+        // frases separadas: a errada, "errei", e a certa (com palavra trocada)
+        var wsE: [Word] = []; var tE = 0.2
+        for (w, d) in [("Hoje", 0.3), ("eu", 0.2), ("vou", 0.2), ("falar", 0.3), ("dos", 0.2), ("benefícios", 0.4), ("da", 0.2), ("caminhada.", 0.9),
+                       ("Errei.", 0.9),
+                       ("Hoje", 0.3), ("eu", 0.2), ("vou", 0.2), ("falar", 0.3), ("dos", 0.2), ("benefícios", 0.4), ("da", 0.2), ("corrida", 0.3), ("pela", 0.2), ("manhã.", 0.9),
+                       ("Corra", 0.3), ("devagar.", 0.9)] as [(String, Double)] {
+            wsE.append(Word(text: w, start: tE, end: tE + d * 0.8)); tE += d
+        }
+        let trE = Transcript(words: wsE, duration: tE + 0.5)
+        let anE = analysis(trE)
+        var pe = EditParams(); pe.retakesStrict = true; pe.hookMode = "off"
+        let planE = Director.buildPlan(trE, anE, pe, vision: nil)
+        let keptE = planE.order.map { sid in anE.sentences.first { $0.id == sid }!.text }
+        print("TAKES_ERRO", keptE, QA.lostSpeech(trE, anE, planE))
+        XCTAssertFalse(keptE.contains { $0.contains("caminhada") })
+        XCTAssertTrue(keptE.contains { $0.contains("corrida") })
+        XCTAssertTrue(QA.lostSpeech(trE, anE, planE).isEmpty, "a tentativa errada não pode voltar pelo revisor")
         // gancho digitado: só o trecho abre o vídeo
         let sid = an.sentences.first { $0.text.contains("sabia") }!.id
         let wi = tr.words.firstIndex { $0.text == "três" }!

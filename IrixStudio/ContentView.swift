@@ -9,6 +9,7 @@ struct IrixApp: App {
     init() {
         IrixLog.installCrashNote()
         VoiceKeys.shared.install()
+        AudioRoute.playback(); AudioRoute.watch()
         let b = Bundle.main
         IrixLog.add("app aberto · v\(b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Updates.currentRun)) · \(IrixLog.deviceModel) · iOS \(UIDevice.current.systemVersion)")
     }
@@ -785,7 +786,7 @@ struct EditorOptions: View {
                     Text("Toda a fala fica, na ordem em que você gravou. Saem só os silêncios.").font(.caption2).foregroundStyle(.secondary)
                     Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 } else {
-                Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: p.retakesStrict)
+                Toggle("Escolher a melhor parte quando eu errar a gravação", isOn: Binding(get: { studio.params.retakesStrict }, set: { studio.params.retakesStrict = $0; if $0 { studio.params.forceKeep = [] } }))
                 Toggle("Remover vícios de linguagem e repetições (ãh, tipo, né, frases refeitas)", isOn: Binding(get: { studio.params.removeFillers == true }, set: { studio.params.removeFillers = $0 ? true : nil }))
                 Toggle("Pausas bem curtas", isOn: Binding(get: { studio.params.silenceMode == "curto" }, set: { studio.params.silenceMode = $0 ? "curto" : "auto" }))
                 Toggle("Preservar a pausa antes da frase final", isOn: p.keepPauseBeforeFinal)

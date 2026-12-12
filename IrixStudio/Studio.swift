@@ -813,6 +813,7 @@ final class Studio: ObservableObject {
         savedToPhotos = false
         let item = AVPlayerItem(url: v.url)
         item.audioTimePitchAlgorithm = .spectral
+        AudioRoute.playback()
         player = AVPlayer(playerItem: item)
         // vídeo acelerado: o arquivo de trabalho fica em 1× (para editar no tempo certo) e toca na velocidade escolhida
         player?.defaultRate = Float(max(1, v.params.speed))
@@ -905,7 +906,7 @@ final class Studio: ObservableObject {
             if p.wind == "auto" && windDetected == nil { windDetected = await Task.detached { AudioEngine.detectWind(s) }.value }
             let w = p.wind == "on" || (p.wind == "auto" && windDetected == true)
             try await Task.detached { try AudioEngine.preview(s, from: t0, eq: p.eqBands, denoise: p.denoise, gain: p.voiceGainDb, wind: w, to: url) }.value
-            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            AudioRoute.playback()
             previewPlayer = try AVAudioPlayer(contentsOf: url)
             previewPlayer?.play()
         } catch { errorMessage = "Não consegui tocar a prévia: \(error.localizedDescription)" }
@@ -1034,6 +1035,7 @@ final class Studio: ObservableObject {
                 let item = try await VideoRenderer.previewItem(t, source: src, audio: audioURL)
                 item.audioTimePitchAlgorithm = .spectral
                 guard !Task.isCancelled else { return }
+                AudioRoute.playback()
                 if let p = self.player { p.replaceCurrentItem(with: item) } else { self.player = AVPlayer(playerItem: item) }
                 await self.player?.seek(to: CMTimeMinimum(at, CMTime(seconds: max(0, t.duration - 0.1), preferredTimescale: 600)), toleranceBefore: .zero, toleranceAfter: .zero)
             } catch {
@@ -1201,7 +1203,7 @@ final class Studio: ObservableObject {
         for c in 0..<2 { snd[c].withUnsafeBufferPointer { buf.floatChannelData![c].update(from: $0.baseAddress!, count: snd[c].count) } }
         try? FileManager.default.removeItem(at: url)
         guard let f = try? AVAudioFile(forWriting: url, settings: fmt.settings, commonFormat: .pcmFormatFloat32, interleaved: false), (try? f.write(from: buf)) != nil else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        AudioRoute.playback()
         sfxPlayer = try? AVAudioPlayer(contentsOf: url)
         sfxPlayer?.play()
     }

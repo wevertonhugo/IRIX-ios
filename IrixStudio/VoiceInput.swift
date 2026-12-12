@@ -82,8 +82,8 @@ final class VoiceKeys: NSObject {
         }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            _ = session
+            try AudioRoute.dictation()
         } catch { bar.set(listening: false, text: "Não consegui abrir o microfone"); return }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
@@ -134,8 +134,7 @@ final class VoiceKeys: NSObject {
         request?.endAudio()
         task?.cancel()
         task = nil; request = nil
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioRoute.playback()
         let text = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         partial = ""
         if insert, !text.isEmpty, let f = field as? (UIResponder & UITextInput) {
