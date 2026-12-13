@@ -28,7 +28,8 @@ final class StyleFxRenderer {
     static func isStyle(_ kind: String) -> Bool { kind.hasPrefix("st_") }
     static func info(_ kind: String) -> Info? { items.first { $0.id == kind } }
     /// camadas da montagem do dia (não aparecem na galeria; entram sozinhas na montagem)
-    static let montageNames = ["st_look": "Visual documentário", "st_hora": "Relógio", "st_capitulo": "Capítulo", "st_abertura": "Título de abertura", "st_fim": "Texto final"]
+    static let montageNames = ["st_look": "Visual documentário", "st_hora": "Relógio", "st_capitulo": "Capítulo", "st_abertura": "Título de abertura", "st_fim": "Texto final",
+                               "st_serie": "Selo da série", "st_il": "Ilustração animada", "st_borrado": "Desfoque (visão borrada)", "st_cta": "Chamada em pílula"]
     static func name(_ kind: String) -> String { info(kind)?.name ?? montageNames[kind] ?? kind }
 
     struct Img { var img: CIImage; var size: CGSize }
@@ -308,6 +309,18 @@ final class StyleFxRenderer {
             if !c.title.isEmpty {
                 b.lines = [text(c.title, Self.font(["Noteworthy-Bold", "MarkerFelt-Wide", "ChalkboardSE-Bold"], W * 0.075), col, shadow: false)]
             }
+        case "st_serie":
+            let f = Self.font(["AvenirNext-Bold", "Montserrat-Bold"], W * 0.042, weight: .bold)
+            var parts: [(String, UIColor)] = []
+            if !c.highlight.isEmpty { parts.append((c.highlight + " ", col)) }
+            parts.append((c.title, .white))
+            if !c.icon.isEmpty { parts.append(("  " + c.icon, .white)) }
+            b.lines = [pill(parts, f, bg: UIColor.black.withAlphaComponent(0.28), padX: W * 0.025, padY: W * 0.012)]
+        case "st_cta":
+            let f = Self.font(["AvenirNext-DemiBold", "Montserrat-SemiBold"], W * 0.036, weight: .semibold)
+            var parts: [(String, UIColor)] = [("💬 " + (c.title.isEmpty ? "Comenta sua dúvida" : c.title), .white)]
+            if !c.sub.isEmpty { parts.append(("   |   ", UIColor.white.withAlphaComponent(0.45))); parts.append(("🔖 " + c.sub, col)) }
+            b.lines = [pill(parts, f, bg: UIColor(white: 0.08, alpha: 0.62), padX: W * 0.035, padY: W * 0.016)]
         case "st_hora":
             b.lines = [text(c.title, Self.font(["Montserrat-Medium", "AvenirNext-Medium"], W * 0.03, weight: .medium), UIColor.white.withAlphaComponent(0.85), shadow: true)]
         case "st_capitulo":
@@ -441,9 +454,26 @@ final class StyleFxRenderer {
     // MARK: quadro
 
     /// várias camadas podem estar ativas ao mesmo tempo (ex.: visual + relógio + capítulo); o visual vem primeiro
+    static func layerOrder(_ k: String) -> Int { ["st_look": 0, "st_borrado": 1, "st_il": 2][k] ?? 3 }
+
+    /// pílula com texto em duas cores (selo da série, chamada final)
+    private func pill(_ parts: [(String, UIColor)], _ f: UIFont, bg: UIColor, padX: CGFloat, padY: CGFloat) -> Img {
+        let a = NSMutableAttributedString()
+        for (s, c) in parts { a.append(NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: c, .kern: f.pointSize * 0.02])) }
+        let sz = a.size()
+        let size = CGSize(width: ceil(sz.width + padX * 2), height: ceil(sz.height + padY * 2))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+        let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            bg.setFill(); UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.3).fill()
+            ctx.cgContext.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+            a.draw(at: CGPoint(x: padX, y: padY))
+        }
+        return Img(img: CIImage(cgImage: ui.cgImage!), size: size)
+    }
+
     func apply(_ img0: CIImage, t: Double) -> CIImage {
         let act = built.filter { t >= $0.card.start && t < $0.card.end }
-            .sorted { ($0.card.kind == "st_look" ? 0 : 1) < ($1.card.kind == "st_look" ? 0 : 1) }
+            .sorted { Self.layerOrder($0.card.kind) < Self.layerOrder($1.card.kind) }
         var o = img0
         for b in act { o = applyOne(b, o, t: t) }
         return o
@@ -866,6 +896,29 @@ final class StyleFxRenderer {
                 .applyingFilter("CIVignetteEffect", parameters: [kCIInputCenterKey: CIVector(x: W / 2, y: H / 2), kCIInputRadiusKey: H * 0.62, kCIInputIntensityKey: 0.85, "inputFalloff": 0.55])
                 .cropped(to: frame)
             return base
+
+        case "st_serie":
+            guard let l = b.lines.first else { return img }
+            let a = Self.ease(u / 0.45) * min(1, left / 0.45)
+            return alpha(place(l, center: CGPoint(x: W * 0.045 + l.size.width / 2 - CGFloat(1 - a) * 30, y: H * 0.912)), a).composited(over: img).cropped(to: frame)
+
+        case "st_cta":
+            guard let l = b.lines.first else { return img }
+            let a = Self.ease(u / 0.5) * min(1, left / 0.3)
+            let s = 0.9 + 0.1 * CGFloat(Self.spring(u / 0.6))
+            return alpha(place(l, center: CGPoint(x: W / 2, y: H * 0.29 - CGFloat(1 - a) * 20), scale: s), a).composited(over: img).cropped(to: frame)
+
+        case "st_borrado":
+            // a visão embaça: desfoque entra rápido, segura e sai
+            let k = Self.ease(u / 0.3) * min(1, left / 0.35)
+            let blur = img.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: W * 0.022 * CGFloat(k)]).cropped(to: frame)
+            return blur
+
+        case "st_il":
+            let a = Self.ease(u / 0.25) * min(1, left / 0.25)
+            let dur = c.end - c.start
+            let lay = canvas { g in Illustration.draw(c.icon, g, W: W, H: H, u: u, dur: dur, col: col) }
+            return alpha(lay, a).composited(over: img).cropped(to: frame)
 
         case "st_hora":
             guard let l = b.lines.first else { return img }

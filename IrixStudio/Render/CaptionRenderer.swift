@@ -16,6 +16,7 @@ final class CaptionRenderer {
     static let baseDefs: [String: StyleDef] = [
         "moderna": StyleDef(font: "Anton", rel: 0.074, prim: .white, outline: .black, shadow: 1.5, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
         "karaoke": StyleDef(font: "Inter Black", rel: 0.062, prim: .white, outline: .black, shadow: 1.2, border: 7, box: false, accent: highlights["amarelo"]!, vpos: 0.30),
+        "diario": StyleDef(font: "Inter SemiBold", rel: 0.029, prim: .white, outline: UIColor.black.withAlphaComponent(0.35), shadow: 2.6, border: 2, box: false, accent: .white, vpos: 0.22),
         "minima": StyleDef(font: "Inter SemiBold", rel: 0.034, prim: .white, outline: UIColor.black.withAlphaComponent(0.55), shadow: 2.2, border: 3, box: false, accent: .white, vpos: 0.30),
         "classica": StyleDef(font: "Inter SemiBold", rel: 0.036, prim: .white, outline: UIColor.black.withAlphaComponent(0.5), shadow: 0, border: 10, box: true, accent: highlights["amarelo"]!, vpos: 0.12),
         "impacto": StyleDef(font: "Anton", rel: 0.092, prim: .white, outline: .black, shadow: 2.0, border: 9, box: false, accent: highlights["amarelo"]!, vpos: 0.32),
@@ -87,7 +88,7 @@ final class CaptionRenderer {
         if let h = Self.highlights[cp.highlight], ["moderna", "impacto", "karaoke", "classica", "caixa"].contains(style) { acc = h } else if let h = Self.color(hex: cp.highlight) { acc = h }
         accent = acc
         boxColor = Self.color(hex: cp.boxColor)
-        keyCol = Self.color(hex: cp.keyColor) ?? Self.templates[style]?.key ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
+        keyCol = Self.color(hex: cp.keyColor) ?? Self.templates[style]?.key ?? (style == "karaoke" ? Self.highlights["verde"]! : style == "minima" || style == "diario" ? Self.highlights["amarelo"]! : (style == "moderna" ? Self.highlights["ciano"]! : acc))
         prim = Self.color(hex: cp.color) ?? def.prim
         fontName = cp.font.isEmpty ? def.font : cp.font
         caseMode = cp.textCase

@@ -746,7 +746,7 @@ struct EditorOptions: View {
                 Toggle("Legendas", isOn: p.captions)
                 if studio.params.captions {
                     Picker("Estilo", selection: p.captionStyle) {
-                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima (minúsculas)").tag("minima"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante"); Text("Impacto").tag("impacto"); Text("Caixa").tag("caixa")
+                        Text("Karaokê (padrão)").tag("auto"); Text("Karaokê").tag("karaoke"); Text("Moderna").tag("moderna"); Text("Mínima (minúsculas)").tag("minima"); Text("Diário (pequena)").tag("diario"); Text("Clássica").tag("classica"); Text("Elegante").tag("elegante"); Text("Impacto").tag("impacto"); Text("Caixa").tag("caixa")
                         ForEach(CaptionRenderer.templateOrder, id: \.self) { id in Text(CaptionRenderer.templates[id]?.name ?? id).tag(id) }
                     }
                     Button { showCaptionGallery = true } label: { Label("Ver os estilos de legenda", systemImage: "square.grid.2x2") }

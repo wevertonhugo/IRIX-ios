@@ -148,7 +148,12 @@ struct CardsEditSheet: View {
                     if cards[k].kind == "st_capitulo" { TextField("Número", text: $cards[k].tag) }
                     if cards[k].kind == "st_abertura" { TextField("Subtítulo", text: $cards[k].sub) }
                     if cards[k].kind == "st_fim" { TextField("Palavras em destaque", text: $cards[k].highlight) }
-                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel", "st_look"].contains(cards[k].kind) {
+                    if cards[k].kind == "st_serie" { TextField("Parte em destaque (ex.: 3º DIA)", text: $cards[k].highlight); TextField("Ícone (emoji, opcional)", text: $cards[k].icon) }
+                    if cards[k].kind == "st_cta" { TextField("Segunda parte (ex.: Salva)", text: $cards[k].sub) }
+                    if cards[k].kind == "st_il" {
+                        Picker("Ilustração", selection: $cards[k].icon) { ForEach(DiaryPlanner.scenes, id: \.id) { Text($0.name).tag($0.id) } }
+                    }
+                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel", "st_look", "st_il", "st_borrado"].contains(cards[k].kind) {
                         TextField("Texto", text: $cards[k].title, axis: .vertical)
                     }
                     if cards[k].kind == "st_titulo" {
@@ -263,7 +268,7 @@ struct CaptionGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var color = "amarelo"
     static let styles: [(String, String)] = [("karaoke", "Karaokê"), ("moderna", "Moderna"), ("impacto", "Impacto"), ("caixa", "Caixa"),
-                                             ("classica", "Clássica"), ("minima", "Mínima"), ("elegante", "Elegante")]
+                                             ("classica", "Clássica"), ("minima", "Mínima"), ("diario", "Diário"), ("elegante", "Elegante")]
         + CaptionRenderer.templateOrder.map { ($0, CaptionRenderer.templates[$0]?.name ?? $0) }
     static let colors = ["amarelo", "verde", "rosa", "roxo", "ciano", "laranja", "branco"]
 

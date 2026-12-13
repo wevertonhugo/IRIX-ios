@@ -7,6 +7,7 @@ struct TemplatesTab: View {
     var onTool: (String) -> Void
     @State private var chosen = (Presets.startParams() ?? EditParams()).captionStyle
     @State private var previews: [String: UIImage] = [:]
+    @State private var diaryOn = (Presets.startParams() ?? EditParams()).illustrations
     static let tools: [(String, String, String, Color)] = [
         ("teleprompter", "text.viewfinder", "Teleprompter", IX.violet), ("roteiro", "sparkles", "Roteiro com IA", IX.violet),
         ("stories", "bolt.fill", "Stories do Momento", IX.gold), ("galeria", "wand.and.stars", "Editar vídeo", IX.pink),
@@ -32,6 +33,24 @@ struct TemplatesTab: View {
                     }.buttonStyle(.plain)
                 }
             }
+            Button {
+                var p = Presets.last() ?? EditParams()
+                DiaryPlanner.applyPreset(&p)
+                Presets.remember(p); chosen = "diario"
+                if studio.sourceURL == nil { DiaryPlanner.applyPreset(&studio.params) }
+                diaryOn = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "book.closed.fill").font(.title2).foregroundStyle(IX.gold)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Estilo Diário").font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                        Text(diaryOn ? "Ativado para os próximos vídeos" : "Selo da série, legenda pequena, ilustrações animadas e chamada final, como o seu Reels do 3º dia").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    }
+                    Spacer()
+                    Image(systemName: diaryOn ? "checkmark.circle.fill" : "chevron.right").foregroundStyle(diaryOn ? IX.gold : .secondary)
+                }
+                .padding(14).background(IX.card, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(diaryOn ? IX.gold : IX.stroke))
+            }.buttonStyle(.plain).padding(.top, 6)
             Text("Modelos de legenda").font(.headline).foregroundStyle(.white).padding(.top, 8)
             Text("Toque num modelo para usar nos próximos vídeos. No editor dá para trocar a qualquer hora.").font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {

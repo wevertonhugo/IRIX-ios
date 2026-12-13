@@ -548,10 +548,12 @@ final class Studio: ObservableObject {
                 tl.hookTopUntil = ((tl.title?.end ?? min(4.5, firstEnd + 0.1)) * 1000).rounded() / 1000
                 tl.title = nil
             }
-            if p.cards || p.fx {
+            let diary = p.illustrations || !p.seriesTag.trimmingCharacters(in: .whitespaces).isEmpty || p.ctaPill
+            if p.cards || p.fx || (diary && p.cardsManual != nil) {
                 setProgress("\(vid): Criando os cartões animados", 0.07)
                 var cards: [MotionCard]
                 if let m = p.cardsManual { cards = m.filter { $0.start < tl.duration - 0.5 }.map { var c = $0; c.end = min(c.end, tl.duration); return c } }
+                else if !p.cards && !p.fx { cards = [] }
                 else { cards = await MotionCards.plan(tr, an, tl, llm: settings.llm, fx: p.fx, onlyFx: !p.cards, live: false, log: &notes) }
                 // números reais da edição para o painel de análise
                 let errs = plan.decisions.filter { $0.action == "drop" || $0.action == "remove_range" || $0.action == "remove_filler" }.count
@@ -577,6 +579,16 @@ final class Studio: ObservableObject {
                 setProgress("\(vid): Escolhendo os estilos de cada momento", 0.078)
                 let st = await StylePlanner.plan(an, tl, llm: settings.llm, log: &notes)
                 if !st.isEmpty { tl.cards = ((tl.cards ?? []) + st).sorted { $0.start < $1.start } }
+            }
+            if diary && p.cardsManual == nil {
+                setProgress("\(vid): Criando selo, ilustrações e chamada final", 0.079)
+                let dc = await DiaryPlanner.plan(tr, an, tl, p, llm: settings.llm, log: &notes)
+                if !dc.isEmpty {
+                    if p.ctaPill { tl.cta = nil }
+                    tl.cards = ((tl.cards ?? []) + dc).sorted { $0.start < $1.start }
+                    // a ilustração ocupa a tela toda: imagens automáticas que cruzam com ela saem
+                    tl.broll.removeAll { b in !b.manual && b.react == nil && dc.contains { $0.kind == "st_il" && b.outStart < $0.end && $0.start < b.outEnd } }
+                }
             }
             if false {
                 tl.liveHud = true

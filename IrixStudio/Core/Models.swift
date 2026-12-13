@@ -181,6 +181,9 @@ struct EditParams: Codable {
     var hookCaptionTop = false              // legenda no topo só durante o gancho
     var liveUI = false                      // estilo editor ao vivo: janela, painéis e barra no topo
     var cardsManual: [MotionCard]? = nil    // cartões que você editou (substituem os da IA)
+    var illustrations = false               // ilustrações animadas em tela cheia nas palavras certas (luz, sol, horário, treino…) e desfoque em "visão borrada"
+    var seriesTag = ""                      // selo no canto: "" sem | "auto" tirado da fala | "3º DIA|PÓS-CIRURGIA"
+    var ctaPill = false                     // chamada final em pílula: 💬 Comenta sua dúvida | 🔖 Salva
     var stickers = false                    // figurinhas animadas (✅ ❌ 📌 💡 ⚠️) no momento da fala
     var transitions = "off"                 // off | auto | flash | zoom | glitch | zoomblur | anel | pb
     var transitionColor: String? = nil

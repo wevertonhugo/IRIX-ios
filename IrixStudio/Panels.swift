@@ -309,6 +309,14 @@ struct ExtrasOptions: View {
                 Text("A IA escolhe os melhores momentos da fala e cria cartões de título, número, lista, comando digitado e ícone, com efeito sonoro na entrada. O vídeo desce enquanto o cartão aparece, para não cobrir o rosto.").font(.caption2).foregroundStyle(.secondary)
             }
             Toggle("Estilos automáticos (a IA escolhe 2 a 4: texto atrás, título misto, sol, faixa…)", isOn: $studio.params.styles)
+            Toggle("Ilustrações animadas (luz, sol, horário, treino…) e desfoque quando falar de visão borrada", isOn: $studio.params.illustrations)
+            HStack {
+                Text("Selo no canto")
+                TextField("vazio = sem · auto = da fala · 3º DIA|PÓS-CIRURGIA", text: $studio.params.seriesTag).textInputAutocapitalization(.characters).multilineTextAlignment(.trailing).font(.caption)
+            }
+            Toggle("Chamada final em pílula (💬 Comenta sua dúvida | 🔖 Salva)", isOn: $studio.params.ctaPill)
+            Button { DiaryPlanner.applyPreset(&studio.params) } label: { Label("Usar o estilo Diário (como o seu Reels do 3º dia)", systemImage: "book.closed") }
+            Text("Diário: tira as tentativas erradas, legenda pequena com palavra amarela, selo da série no canto, ilustrações animadas nas palavras certas e chamada no fim. Para as suas fotos e vídeos (academia, almoço, clínica…) entrarem nos momentos certos, adicione em Mídias.").font(.caption2).foregroundStyle(.secondary)
             Toggle("Efeitos especiais (holofote, documentário, vidro, órbita)", isOn: $studio.params.fx)
             if studio.params.fx {
                 Text("A IA escolhe até 2 momentos fortes: texto neon atrás da sua cabeça, você em preto e branco com frases atrás, widgets de vidro em volta ou telas girando ao seu redor. Usam o recorte da pessoa, então a edição fica um pouco mais lenta.").font(.caption2).foregroundStyle(.secondary)

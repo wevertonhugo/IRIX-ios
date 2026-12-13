@@ -255,7 +255,7 @@ enum TimelineBuilder {
                                 outEnd: ((o + w.end - c.srcIn) * 1000).rounded() / 1000, sid: sidOf[i] ?? c.sentenceId, teaser: c.label == "teaser"))
             }
         }
-        let limits: [String: (Int, Int)] = ["moderna": (3, 16), "karaoke": (3, 18), "classica": (9, 40), "elegante": (6, 30), "minima": (2, 14)]
+        let limits: [String: (Int, Int)] = ["moderna": (3, 16), "karaoke": (3, 18), "classica": (9, 40), "elegante": (6, 30), "minima": (2, 14), "diario": (2, 18)]
         let (maxW, maxC) = limits[style] ?? CaptionRenderer.templates[style]?.limits ?? (6, 30)
         var events: [[SeqW]] = []
         var cur: [SeqW] = []
@@ -266,7 +266,7 @@ enum TimelineBuilder {
                 if cur.count >= maxW || chars > maxC || gap > 0.35 || w.sid != last.sid || w.teaser != last.teaser { events.append(cur); cur = [] }
             }
             cur.append(w)
-            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || ((["moderna", "karaoke", "elegante", "minima"].contains(style) || (CaptionRenderer.templates[style]?.limits.0 ?? 9) <= 5) && w.text.hasSuffix(",")) {
+            if TextUtil.endsWithAny(w.text, [".", "?", "!", "…"]) || ((["moderna", "karaoke", "elegante", "minima", "diario"].contains(style) || (CaptionRenderer.templates[style]?.limits.0 ?? 9) <= 5) && w.text.hasSuffix(",")) {
                 events.append(cur); cur = []
             }
         }
@@ -478,7 +478,8 @@ enum TimelineBuilder {
             }
             var pos = CaptionPos()
             if let vision, params.faceTracking, let p = captionPosition(tl, vision) { pos = p }
-            if params.brollLayout == "topo" && pos.align == "top" { pos.y = 0.80; pos.align = "bottom" }   // em cima fica a faixa de imagens
+            if params.brollLayout == "topo" && pos.align == "top" { pos.y = 0.80; pos.align = "bottom" }
+            if st.captions == "diario" { pos.y = 0.78; pos.align = "bottom" }      // pequena, na altura das mãos   // em cima fica a faixa de imagens
             pos.offset = params.captionOffset; pos.scale = params.captionScale; pos.highlight = params.captionHighlight
             pos.font = params.captionFont; pos.color = params.captionColor; pos.textCase = params.captionCase
             pos.keyColor = params.captionKeyColor
