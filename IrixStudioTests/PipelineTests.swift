@@ -946,4 +946,51 @@ final class PipelineTests: XCTestCase {
             XCTAssertLessThan(tl2.duration, tl1.duration - 0.6 * (b - a), "\(label): o vídeo não encurtou")
         }
     }
+
+    /// estilo Diário: selo tirado da fala, ilustrações nas palavras certas e os quadros de cada cena
+    func testDiary() async {
+        let lbl = DiaryPlanner.seriesFromSpeech("Hoje é o terceiro dia depois da minha cirurgia e eu preciso te contar")
+        print("DIARIO selo", lbl as Any)
+        XCTAssertEqual(lbl?.0, "3º DIA"); XCTAssertEqual(lbl?.1, "PÓS-CIRURGIA")
+        let text = "Hoje é o terceiro dia depois da minha cirurgia. Ontem foi uma montanha russa, de manhã eu consegui treinar tranquilo. Mas a tarde a luz ficou super sensível e eu precisei me esconder no quarto trancado. Fiquei dormindo. Hoje a queimação passou de vez, a visão está meio borrada, mas a luz não incomoda mais. Então eu estou procurando bastante sombra. Na hora do almoço estou numa confraternização. A recuperação não segue uma linha reta, tem dias bons e dias difíceis. Colírio no horário, nada de esforço e cuidado com o sol. Salva esse vídeo e me segue."
+        var ws: [Word] = []; var t = 0.3
+        for w in text.split(separator: " ") { let d = 0.18 + 0.03 * Double(w.count); ws.append(Word(text: String(w), start: t, end: t + d)); t += d + (w.hasSuffix(".") ? 0.5 : 0.06) }
+        let tr = Transcript(words: ws, duration: t + 0.5)
+        let an = analysis(tr)
+        var p = EditParams(); DiaryPlanner.applyPreset(&p)
+        let plan = Director.buildPlan(tr, an, p, vision: nil)
+        let tl = TimelineBuilder.build(tr, an, plan, vision: nil, version: "v1")
+        var log: [String] = []
+        let cards = await DiaryPlanner.plan(tr, an, tl, p, llm: nil, log: &log)
+        print("DIARIO cartões", cards.map { "\($0.kind):\($0.icon) \(String(format: "%.1f-%.1f", $0.start, $0.end))" }, log)
+        XCTAssertTrue(cards.contains { $0.kind == "st_serie" })
+        XCTAssertTrue(cards.contains { $0.kind == "st_il" })
+        XCTAssertTrue(cards.contains { $0.kind == "st_borrado" })
+        XCTAssertTrue(cards.contains { $0.kind == "st_cta" })
+        // quadros: cada ilustração + selo, legenda e pílula sobre uma "pessoa"
+        let W = 540, H = 960
+        let base = CIImage(color: CIColor(red: 0.45, green: 0.5, blue: 0.4)).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+            .applyingFilter("CIVignetteEffect", parameters: [kCIInputCenterKey: CIVector(x: 270, y: 600), kCIInputRadiusKey: 400, kCIInputIntensityKey: 1])
+        var shots: [UIImage] = []
+        let ctx = CIContext()
+        for sc in DiaryPlanner.scenes.map(\.id) + ["_serie", "_borrado"] {
+            var tl2 = Timeline(sourceWidth: W, sourceHeight: H, width: W, height: H, fps: 30, clips: [])
+            var c = MotionCard(kind: "st_il", start: 0, end: 3, push: 0); c.icon = sc
+            if sc == "_serie" {
+                c = MotionCard(kind: "st_serie", start: 0, end: 4, push: 0); c.highlight = "3º DIA"; c.title = "PÓS-CIRURGIA"; c.icon = "👁"
+                var cta = MotionCard(kind: "st_cta", start: 0, end: 4, push: 0); cta.title = "Comenta sua dúvida"; cta.sub = "Salva"
+                tl2.cards = [c, cta]
+            } else if sc == "_borrado" { tl2.cards = [MotionCard(kind: "st_borrado", start: 0, end: 3, push: 0)] }
+            else { tl2.cards = [c] }
+            let img = StyleFxRenderer(tl2).apply(base, t: 1.6)
+            let cg = ctx.createCGImage(img, from: CGRect(x: 0, y: 0, width: W, height: H))!
+            shots.append(UIImage(cgImage: cg))
+        }
+        let cols = 6, tw: CGFloat = 180, th: CGFloat = 320
+        let rows = (shots.count + cols - 1) / cols
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: tw * CGFloat(cols), height: th * CGFloat(rows))).image { _ in
+            for (i, s) in shots.enumerated() { s.draw(in: CGRect(x: CGFloat(i % cols) * tw, y: CGFloat(i / cols) * th, width: tw, height: th)) }
+        }
+        print("FRAME_diario_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
+    }
 }
