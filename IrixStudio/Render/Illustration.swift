@@ -161,8 +161,12 @@ enum Illustration {
             for i in 0..<18 { let x = W * CGFloat((i * 37) % 100) / 100, y = H * CGFloat((i * 53) % 60) / 100; white.withAlphaComponent(0.2 + 0.3 * CGFloat(abs(sin(u * 2 + Double(i))))).setFill(); UIBezierPath(ovalIn: CGRect(x: x, y: y, width: 5, height: 5)).fill() }
             let mc = CGPoint(x: cx - W * 0.05, y: cy)
             glow(mc, W * 0.35, col, 0.25)
+            // lua crescente: o círculo menos um círculo deslocado (sem tampar o brilho)
+            g.saveGState()
+            let cut = UIBezierPath(rect: CGRect(x: 0, y: 0, width: W, height: H)); cut.append(UIBezierPath(ovalIn: CGRect(x: mc.x - W * 0.07, y: mc.y - W * 0.19, width: W * 0.28, height: W * 0.28)))
+            cut.usesEvenOddFillRule = true; cut.addClip()
             col.setFill(); UIBezierPath(ovalIn: CGRect(x: mc.x - W * 0.14, y: mc.y - W * 0.14, width: W * 0.28, height: W * 0.28)).fill()
-            UIColor(red: 0.03, green: 0.04, blue: 0.09, alpha: 1).setFill(); UIBezierPath(ovalIn: CGRect(x: mc.x - W * 0.07, y: mc.y - W * 0.19, width: W * 0.28, height: W * 0.28)).fill()
+            g.restoreGState()
             for k in 0..<3 {
                 let t = (u - Double(k) * 0.45).truncatingRemainder(dividingBy: 1.5)
                 guard u - Double(k) * 0.45 > 0 else { continue }
