@@ -2,7 +2,7 @@ import CoreImage
 import Vision
 import UIKit
 
-/// "Câmera nas mãos 180°": o quadro gira em 3D seguindo as suas mãos, em meia volta (até quase 90° para cada lado).
+/// "Câmera nas mãos 180°": o quadro gira em 3D seguindo as suas mãos (até 35° para cada lado), sempre preenchendo a tela.
 /// Mão para o lado vira a imagem para o lado, para cima/baixo inclina, as duas mãos giram como um volante. Sem mãos na tela, volta devagar para o normal.
 /// Usado ao vivo na câmera (o arquivo gravado já sai com o efeito) e como estilo "st_maos" na edição.
 final class HandCam: @unchecked Sendable {
@@ -18,7 +18,7 @@ final class HandCam: @unchecked Sendable {
     private var zoom = 1.0
     var intensity: Double = 1
 
-    func debugSpin(_ v: Double) { lock.lock(); spinVel = v; lock.unlock() }
+    func debugTarget(_ x: Double, _ y: Double) { lock.lock(); target = (x, y, 0, true); lastSeenT = 1e9; frameN = 1; lock.unlock() }
     func reset() { lock.lock(); lastT = nil; x = 0; y = 0; roll = 0; spin = 0; spinVel = 0; prevHandX = nil; zoom = 1; lock.unlock() }
 
     /// detecta as mãos num quadro pequeno (rápido o bastante para a câmera ao vivo)
@@ -66,17 +66,19 @@ final class HandCam: @unchecked Sendable {
             let near = (spin / 360).rounded() * 360
             spin += (near - spin) * (1 - exp(-dt * 5)); spinVel = 0
         }
-        zoom += ((target.seen ? 1.08 : 1.0) - zoom) * k
+        zoom += ((target.seen ? 1.04 : 1.0) - zoom) * k
 
         // meia volta (180°): de −85° a +85°, a imagem nunca mostra o verso
-        let yaw = max(-85, min(85, x * 85 + spin)) * .pi / 180 * intensity
-        let pitch = (-y * 24) * .pi / 180 * intensity
-        let rollA = max(-0.9, min(0.9, roll)) * 0.8 * intensity + x * 0.06
+        // o quadro sempre preenche a tela (sem cantos aparecendo): o giro fica até 35° para cada lado,
+        // porque mais que isso exigiria aproximar 2 a 5 vezes e cortaria você
+        let yaw = max(-35, min(35, x * 35)) * .pi / 180 * intensity
+        let pitch = max(-12, min(12, -y * 12)) * .pi / 180 * intensity
+        let rollA = max(-0.17, min(0.17, roll * 0.25)) * intensity + x * 0.03
         if abs(yaw) < 0.002 && abs(pitch) < 0.002 && abs(rollA) < 0.002 && abs(zoom - 1) < 0.002 { return img }
 
         // cantos do quadro girados em 3D e projetados (perspectiva)
         let W = e.width, H = e.height, f = Double(max(W, H)) * 1.5
-        let sc = 0.86 * zoom
+        let sc = 1.0
         func proj(_ px: Double, _ py: Double) -> CGPoint {
             var X = px * sc, Y = py * sc, Z = 0.0
             // giro (volante)
@@ -92,23 +94,25 @@ final class HandCam: @unchecked Sendable {
             return CGPoint(x: Double(e.midX) + X * d, y: Double(e.midY) + Y * d)
         }
         let hw = Double(W) / 2, hh = Double(H) / 2
-        let tl = proj(-hw, hh), tr = proj(hw, hh), bl = proj(-hw, -hh), br = proj(hw, -hh)
+        var q = [proj(-hw, hh), proj(hw, hh), proj(hw, -hh), proj(-hw, -hh)]
+        // aproximação mínima para a tela ficar inteira dentro do quadro girado
+        let c = CGPoint(x: e.midX, y: e.midY)
+        var kz = 1.0
+        let corners = [(-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)]
+        for i in 0..<4 {
+            let a = (Double(q[i].x - c.x), Double(q[i].y - c.y)), b = (Double(q[(i + 1) % 4].x - c.x), Double(q[(i + 1) % 4].y - c.y))
+            let ed = (b.0 - a.0, b.1 - a.1)
+            let C = ed.0 * a.1 - ed.1 * a.0
+            guard abs(C) > 1e-6 else { continue }
+            let sg: Double = C > 0 ? -1 : 1
+            for p in corners { kz = max(kz, -sg * (ed.0 * p.1 - ed.1 * p.0) / abs(C)) }
+        }
+        kz = min(kz, 2.2) * 1.01 * zoom
+        q = q.map { CGPoint(x: c.x + ($0.x - c.x) * CGFloat(kz), y: c.y + ($0.y - c.y) * CGFloat(kz)) }
         let card = img.applyingFilter("CIPerspectiveTransform", parameters: [
-            "inputTopLeft": CIVector(cgPoint: tl), "inputTopRight": CIVector(cgPoint: tr),
-            "inputBottomLeft": CIVector(cgPoint: bl), "inputBottomRight": CIVector(cgPoint: br),
+            "inputTopLeft": CIVector(cgPoint: q[0]), "inputTopRight": CIVector(cgPoint: q[1]),
+            "inputBottomRight": CIVector(cgPoint: q[2]), "inputBottomLeft": CIVector(cgPoint: q[3]),
         ])
-        // atrás: o próprio vídeo ampliado, desfocado e escuro (sem bordas pretas)
-        let bgS: CGFloat = 0.25
-        let back = img.transformed(by: CGAffineTransform(scaleX: bgS, y: bgS)).clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 14])
-            .transformed(by: CGAffineTransform(scaleX: 1 / bgS * 1.15, y: 1 / bgS * 1.15).concatenating(CGAffineTransform(translationX: -W * 0.075, y: -H * 0.075)))
-            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1.3])
-            .cropped(to: e)
-        // sombra suave do cartão
-        let shadow = card.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.55)])
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 22]).transformed(by: CGAffineTransform(translationX: 0, y: -16))
-        return card.composited(over: shadow.composited(over: back)).cropped(to: e)
+        return card.composited(over: img).cropped(to: e)
     }
 }
