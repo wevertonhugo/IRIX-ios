@@ -994,7 +994,7 @@ final class PipelineTests: XCTestCase {
         print("FRAME_diario_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
     }
 
-    /// câmera nas mãos 360°: sem mãos, o quadro fica igual; com o giro em andamento, o quadro aparece inclinado
+    /// câmera nas mãos 180°: sem mãos, o quadro fica igual; com o giro em andamento, o quadro aparece inclinado
     func testHandCam() {
         let W: CGFloat = 540, H: CGFloat = 960
         let ui = UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { _ in
@@ -1009,7 +1009,7 @@ final class PipelineTests: XCTestCase {
         let ctx = CIContext()
         var shots: [UIImage] = []
         // simula o gesto: força uma volta (sem mãos reais no teste)
-        hc.debugSpin(520)
+        hc.debugSpin(300)
         for k in 0..<6 {
             let o = hc.apply(base, t: 0.1 + Double(k) * 0.12)
             shots.append(UIImage(cgImage: ctx.createCGImage(o, from: base.extent)!))

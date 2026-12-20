@@ -418,7 +418,7 @@ struct TeleprompterView: View {
                             }
                         }
                         Button { handCamOn.toggle(); cam.handCam.reset(); applyLook() } label: {
-                            VStack(spacing: 4) { Image(systemName: handCamOn ? "hand.raised.fill" : "hand.raised"); Text("Mãos 360°").font(.caption2.weight(.semibold)) }
+                            VStack(spacing: 4) { Image(systemName: handCamOn ? "hand.raised.fill" : "hand.raised"); Text("Mãos 180°").font(.caption2.weight(.semibold)) }
                                 .font(.title3).foregroundStyle(handCamOn ? IX.gold : .white).frame(minWidth: 58)
                         }
                         tool("textformat", "Texto", "texto"); tool("arrow.up.left.and.arrow.down.right", "Enquadrar", "zoom")
@@ -427,7 +427,7 @@ struct TeleprompterView: View {
                     }.padding(.horizontal, 6)
                 }
             } else if cam.recording {
-                Text(handCamOn ? "● Gravando · Mãos 360° · toque para parar" : "● Gravando · toque para parar").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                Text(handCamOn ? "● Gravando · Mãos 180° · toque para parar" : "● Gravando · toque para parar").font(.caption.weight(.semibold)).foregroundStyle(.white)
             }
         }
         .padding()

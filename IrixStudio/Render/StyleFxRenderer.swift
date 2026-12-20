@@ -24,7 +24,7 @@ final class StyleFxRenderer {
         Info(id: "st_ondas", name: "Ondas de som", color: "#FF9A2F", icon: "waveform", tracking: false),
         Info(id: "st_explosao", name: "Explosão de elementos", color: "#FF6A1A", icon: "sparkles", tracking: false),
         Info(id: "st_painel", name: "Painel de editor", color: "#FF5A1F", icon: "cursorarrow.rays", tracking: false),
-        Info(id: "st_maos", name: "Câmera nas mãos 360°", color: "#E8B931", icon: "hand.raised.fill", tracking: true),
+        Info(id: "st_maos", name: "Câmera nas mãos 180°", color: "#E8B931", icon: "hand.raised.fill", tracking: true),
     ]
     static func isStyle(_ kind: String) -> Bool { kind.hasPrefix("st_") }
     static func info(_ kind: String) -> Info? { items.first { $0.id == kind } }

@@ -2,9 +2,8 @@ import CoreImage
 import Vision
 import UIKit
 
-/// "Câmera nas mãos 360°": o quadro gira em 3D seguindo as suas mãos. Mão para o lado inclina a imagem para o lado,
-/// para cima/baixo inclina para frente/trás, as duas mãos giram como um volante, e um gesto rápido para o lado
-/// dá uma volta inteira de 360°. Sem mãos na tela, volta devagar para o normal.
+/// "Câmera nas mãos 180°": o quadro gira em 3D seguindo as suas mãos, em meia volta (até quase 90° para cada lado).
+/// Mão para o lado vira a imagem para o lado, para cima/baixo inclina, as duas mãos giram como um volante. Sem mãos na tela, volta devagar para o normal.
 /// Usado ao vivo na câmera (o arquivo gravado já sai com o efeito) e como estilo "st_maos" na edição.
 final class HandCam: @unchecked Sendable {
     private let lock = NSLock()
@@ -55,11 +54,6 @@ final class HandCam: @unchecked Sendable {
         if frameN % 2 == 1 || dt > 0.07 {
             if let h = detect(img) {
                 target = (h.x, h.y, h.roll ?? 0, true); lastSeenT = t
-                // gesto rápido para o lado: dá a volta
-                if let px = prevHandX {
-                    let v = (h.x - px) / max(dt * 2, 1 / 60)
-                    if abs(v) > 3.2 && abs(spinVel) < 200 { spinVel += (v > 0 ? 1 : -1) * 520 }
-                }
                 prevHandX = h.x
             } else if t - lastSeenT > 0.6 { target = (0, 0, 0, false); prevHandX = nil }
         }
@@ -74,7 +68,8 @@ final class HandCam: @unchecked Sendable {
         }
         zoom += ((target.seen ? 1.08 : 1.0) - zoom) * k
 
-        let yaw = (x * 38 + spin) * .pi / 180 * intensity
+        // meia volta (180°): de −85° a +85°, a imagem nunca mostra o verso
+        let yaw = max(-85, min(85, x * 85 + spin)) * .pi / 180 * intensity
         let pitch = (-y * 24) * .pi / 180 * intensity
         let rollA = max(-0.9, min(0.9, roll)) * 0.8 * intensity + x * 0.06
         if abs(yaw) < 0.002 && abs(pitch) < 0.002 && abs(rollA) < 0.002 && abs(zoom - 1) < 0.002 { return img }
