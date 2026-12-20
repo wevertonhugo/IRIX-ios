@@ -66,7 +66,8 @@ final class HandCam: @unchecked Sendable {
             } else if t - lastSeenT > 0.6 { target = (0, 0, 0, false); prevHandX = nil }
         }
         // suavização (sem tremer) e volta inteira com atrito, parando certinho em 0°
-        let k = 1 - exp(-dt * 6)
+        // sutil e lento: a imagem leva ~1,5 s para acompanhar a mão
+        let k = 1 - exp(-dt * 1.4)
         x += (target.x - x) * k; y += (target.y - y) * k; roll += (target.roll - roll) * k
         spin += spinVel * dt
         spinVel *= exp(-dt * 1.6)
@@ -74,7 +75,7 @@ final class HandCam: @unchecked Sendable {
             let near = (spin / 360).rounded() * 360
             spin += (near - spin) * (1 - exp(-dt * 5)); spinVel = 0
         }
-        zoom += ((target.seen ? 1.04 : 1.0) - zoom) * k
+        zoom += ((target.seen ? 1.02 : 1.0) - zoom) * k
 
         // meia volta (180°): de −85° a +85°, a imagem nunca mostra o verso
         if outroPending { outroT = t; outroPending = false }
@@ -85,7 +86,7 @@ final class HandCam: @unchecked Sendable {
                 hz += 0.42 * (1 - q); hYaw += 14 * (1 - q); hRoll += -6 * (1 - q); hPitch += 6 * (1 - q)
                 // balanço leve de quem segura o celular
                 let w = t - i0
-                hYaw += 2.2 * sin(w * 0.47) + 0.8 * sin(w * 1.3); hRoll += 1.1 * sin(w * 0.33 + 1); hz += 0.015 * sin(w * 0.6)
+                hYaw += 1.4 * sin(w * 0.3) + 0.4 * sin(w * 0.8); hRoll += 0.6 * sin(w * 0.22 + 1); hz += 0.01 * sin(w * 0.4)
             }
             if let o0 = outroT {
                 let v = max(0, min(1, (t - o0) / 1.15)), q = v * v * (3 - 2 * v)
@@ -94,9 +95,9 @@ final class HandCam: @unchecked Sendable {
         }
         // o quadro sempre preenche a tela (sem cantos aparecendo): o giro fica até 35° para cada lado,
         // porque mais que isso exigiria aproximar 2 a 5 vezes e cortaria você
-        let yaw = (max(-35, min(35, x * 35)) * intensity + hYaw) * .pi / 180
-        let pitch = (max(-12, min(12, -y * 12)) * intensity + hPitch) * .pi / 180
-        let rollA = max(-0.17, min(0.17, roll * 0.25)) * intensity + x * 0.03 + hRoll * .pi / 180
+        let yaw = (max(-12, min(12, x * 12)) * intensity + hYaw) * .pi / 180
+        let pitch = (max(-5, min(5, -y * 5)) * intensity + hPitch) * .pi / 180
+        let rollA = max(-0.06, min(0.06, roll * 0.1)) * intensity + x * 0.012 + hRoll * .pi / 180
         if abs(yaw) < 0.002 && abs(pitch) < 0.002 && abs(rollA) < 0.002 && abs(zoom - 1) < 0.002 && abs(hz - 1) < 0.002 { return img }
 
         // cantos do quadro girados em 3D e projetados (perspectiva)
