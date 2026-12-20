@@ -1009,9 +1009,9 @@ final class PipelineTests: XCTestCase {
         let ctx = CIContext()
         var shots: [UIImage] = []
         // simula o gesto: força uma volta (sem mãos reais no teste)
-        hc.debugTarget(0.9, -0.5)
+        hc.beginIntro(0.05)
         for k in 0..<6 {
-            let o = hc.apply(base, t: 0.1 + Double(k) * 0.12)
+            let o = hc.apply(base, t: 0.1 + Double(k) * 0.3)
             shots.append(UIImage(cgImage: ctx.createCGImage(o, from: base.extent)!))
         }
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: 180 * 6, height: 320)).image { _ in
