@@ -225,7 +225,18 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     }
 
     func stop() {
-        queue.async {
+        // "Mãos 180°": antes de parar, a câmera aproxima como quem pega o celular (1,2 s a mais no vídeo)
+        if look.handCam && started {
+            handCam.beginOutro()
+            queue.asyncAfter(deadline: .now() + 1.2) { self.finishStop() }
+            return
+        }
+        queue.async { self.finishStop() }
+    }
+
+    private func finishStop() {
+        do {
+            defer { handCam.endPhases() }
             guard self.wantRecord, let w = self.writer else { return }
             self.wantRecord = false
             guard self.started else { w.cancelWriting(); self.writer = nil; DispatchQueue.main.async { self.recording = false }; return }
@@ -280,6 +291,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         if wantRecord, let w = writer, let vi = vIn, let ad = adaptor {
             if !started {
                 w.startWriting(); w.startSession(atSourceTime: pts); started = true
+                if look.handCam { handCam.beginIntro(pts.seconds) }
             }
             if vi.isReadyForMoreMediaData { ad.append(out, withPresentationTime: pts) }
         }
