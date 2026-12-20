@@ -153,7 +153,7 @@ struct CardsEditSheet: View {
                     if cards[k].kind == "st_il" {
                         Picker("Ilustração", selection: $cards[k].icon) { ForEach(DiaryPlanner.scenes, id: \.id) { Text($0.name).tag($0.id) } }
                     }
-                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel", "st_look", "st_il", "st_borrado"].contains(cards[k].kind) {
+                    if !["st_dolly", "st_rosto", "st_corpo", "st_explosao", "st_dedo", "st_painel", "st_look", "st_il", "st_borrado", "st_maos"].contains(cards[k].kind) {
                         TextField("Texto", text: $cards[k].title, axis: .vertical)
                     }
                     if cards[k].kind == "st_titulo" {

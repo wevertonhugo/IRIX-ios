@@ -993,4 +993,30 @@ final class PipelineTests: XCTestCase {
         }
         print("FRAME_diario_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
     }
+
+    /// câmera nas mãos 360°: sem mãos, o quadro fica igual; com o giro em andamento, o quadro aparece inclinado
+    func testHandCam() {
+        let W: CGFloat = 540, H: CGFloat = 960
+        let ui = UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { _ in
+            UIColor(red: 0.2, green: 0.45, blue: 0.7, alpha: 1).setFill(); UIRectFill(CGRect(x: 0, y: 0, width: W, height: H))
+            UIColor.white.setFill(); UIBezierPath(ovalIn: CGRect(x: 170, y: 200, width: 200, height: 260)).fill()
+            NSAttributedString(string: "EDITTO", attributes: [.font: UIFont.boldSystemFont(ofSize: 90), .foregroundColor: UIColor.yellow]).draw(at: CGPoint(x: 110, y: 600))
+        }
+        let base = CIImage(cgImage: ui.cgImage!)
+        let hc = HandCam()
+        let same = hc.apply(base, t: 0)
+        XCTAssertEqual(same.extent, base.extent)
+        let ctx = CIContext()
+        var shots: [UIImage] = []
+        // simula o gesto: força uma volta (sem mãos reais no teste)
+        hc.debugSpin(520)
+        for k in 0..<6 {
+            let o = hc.apply(base, t: 0.1 + Double(k) * 0.12)
+            shots.append(UIImage(cgImage: ctx.createCGImage(o, from: base.extent)!))
+        }
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: 180 * 6, height: 320)).image { _ in
+            for (i, s) in shots.enumerated() { s.draw(in: CGRect(x: CGFloat(i) * 180, y: 0, width: 180, height: 320)) }
+        }
+        print("FRAME_maos_BEGIN" + sheet.jpegData(compressionQuality: 0.7)!.base64EncodedString() + "FRAME_END")
+    }
 }

@@ -83,6 +83,7 @@ struct TeleprompterView: View {
     @State private var torch = false
     @State private var oldBrightness: CGFloat = -1
     @State private var showTools = false
+    @AppStorage("camera_maos360") private var handCamOn = false
     @State private var galleryItem: PhotosPickerItem?
     @AppStorage("tp_back") private var backdrop = 0.0
     @AppStorage("tp_speed") private var speed = 40.0
@@ -416,13 +417,17 @@ struct TeleprompterView: View {
                                     .font(.title3).foregroundStyle(cam.dual ? IX.gold : .white).frame(minWidth: 58)
                             }
                         }
+                        Button { handCamOn.toggle(); cam.handCam.reset(); applyLook() } label: {
+                            VStack(spacing: 4) { Image(systemName: handCamOn ? "hand.raised.fill" : "hand.raised"); Text("Mãos 360°").font(.caption2.weight(.semibold)) }
+                                .font(.title3).foregroundStyle(handCamOn ? IX.gold : .white).frame(minWidth: 58)
+                        }
                         tool("textformat", "Texto", "texto"); tool("arrow.up.left.and.arrow.down.right", "Enquadrar", "zoom")
                         tool("person.and.background.dotted", "Desfoque", "blur"); tool("paintpalette", "Fundo", "fundo")
                         tool("camera.filters", "Filtros", "filtros"); tool("text.line.first.and.arrowtriangle.forward", "Rolagem", "rolagem")
                     }.padding(.horizontal, 6)
                 }
             } else if cam.recording {
-                Text("● Gravando · toque para parar").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                Text(handCamOn ? "● Gravando · Mãos 360° · toque para parar" : "● Gravando · toque para parar").font(.caption.weight(.semibold)).foregroundStyle(.white)
             }
         }
         .padding()
@@ -548,6 +553,7 @@ struct TeleprompterView: View {
         l.gradient = (Prompter.ci(g.0), Prompter.ci(g.1))
         l.image = bgImage; if bgMode == "image" && bgImage == nil { l.bg = "none" }
         l.filter = filter
+        l.handCam = handCamOn
         cam.look = l
         if scrollMode == "voz" { cam.hints = voiceHints(); cam.startVoice() }
     }

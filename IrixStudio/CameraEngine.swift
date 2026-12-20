@@ -17,7 +17,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         var gradient = (CIColor(red: 0.3, green: 1, blue: 0.7), CIColor(red: 0.3, green: 0.85, blue: 1))
         var image: CIImage? = nil
         var filter = "none"
+        var handCam = false                   // a imagem gira em 3D seguindo as mãos (gravado já com o efeito)
     }
+    let handCam = HandCam()
 
     private(set) var session = AVCaptureSession()
     // duas câmeras ao mesmo tempo (traseira em tela cheia + você num quadro)
@@ -258,6 +260,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         var img = process(pb)
         if output === dualBackOut, let fr = lastFront { img = Self.pip(fr, over: img) }
+        if look.handCam { img = handCam.apply(img, t: pts.seconds) }
         guard let out = render(img) else { return }
         // tela
         var fmt: CMVideoFormatDescription?

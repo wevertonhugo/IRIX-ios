@@ -24,6 +24,7 @@ final class StyleFxRenderer {
         Info(id: "st_ondas", name: "Ondas de som", color: "#FF9A2F", icon: "waveform", tracking: false),
         Info(id: "st_explosao", name: "Explosão de elementos", color: "#FF6A1A", icon: "sparkles", tracking: false),
         Info(id: "st_painel", name: "Painel de editor", color: "#FF5A1F", icon: "cursorarrow.rays", tracking: false),
+        Info(id: "st_maos", name: "Câmera nas mãos 360°", color: "#E8B931", icon: "hand.raised.fill", tracking: true),
     ]
     static func isStyle(_ kind: String) -> Bool { kind.hasPrefix("st_") }
     static func info(_ kind: String) -> Info? { items.first { $0.id == kind } }
@@ -50,6 +51,7 @@ final class StyleFxRenderer {
     private let clear: CIImage
     private let tl: Timeline
     private var lastTip: CGPoint?
+    private let handCam = HandCam()
     private var lastFace: CGRect?
 
     init(_ tl: Timeline) {
@@ -907,6 +909,9 @@ final class StyleFxRenderer {
             let a = Self.ease(u / 0.5) * min(1, left / 0.3)
             let s = 0.9 + 0.1 * CGFloat(Self.spring(u / 0.6))
             return alpha(place(l, center: CGPoint(x: W / 2, y: H * 0.29 - CGFloat(1 - a) * 20), scale: s), a).composited(over: img).cropped(to: frame)
+
+        case "st_maos":
+            return handCam.apply(img, t: t).cropped(to: frame)
 
         case "st_borrado":
             // a visão embaça: desfoque entra rápido, segura e sai
